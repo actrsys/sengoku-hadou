@@ -47617,9 +47617,21 @@ test('r1020 メッセージ待機9段階・旧保存移行・観戦限定の共�
     for(const invalid of ['invalid','__proto__','constructor','','0.75','3.25','1.1','Infinity','NaN']) {store.set('userMessageSpeed',invalid);ctx.UserSettings.reload();assert.strictEqual(ctx.UserSettings.messageSpeed,1.25);}
     assert.strictEqual(rules.getDelay(watch,1000),1250);
     const html=read('index.html');
-    const slider=html.match(/<div class="qty-control setting-slider-wrap setting-speed-slider">([\s\S]*?)<\/div>/);
-    assert.ok(slider && /早い<\/span>\s*<input type="range" id="setting-message-speed">\s*<span[^>]*>遅い<\/span>/.test(slider[1]));
-    assert.ok(!slider[1].includes('秒') && !html.includes('setting-message-speed-text'));
+    for (const [id,left,right] of [['setting-bgm-volume','小','大'],['setting-se-volume','小','大'],['setting-message-speed','早','遅']]) {
+        const row = [...html.matchAll(/<div class="qty-control setting-slider-wrap">([\s\S]*?)<\/div>/g)].find(m=>m[1].includes(`id="${id}"`));
+        assert.ok(row && row[1].includes(`>${left}</span>`) && row[1].includes(`>${right}</span>`), `${id}: 共通の左右表示`);
+        assert.ok(row[1].indexOf(`>${left}</span>`) < row[1].indexOf(`id="${id}"`) && row[1].indexOf(`id="${id}"`) < row[1].indexOf(`>${right}</span>`));
+        assert.ok(!row[1].includes('秒') && !row[1].includes('％'));
+        assert.ok(html.includes(`for="${id}"`));
+    }
+    assert.ok(!html.includes('setting-message-speed-text') && !html.includes('setting-bgm-text') && !html.includes('setting-se-text'));
+    assert.ok(!read('js/ui_info.js').includes('bgmText.textContent') && !read('js/ui_settings.js').includes('setting-${type}-text'));
+    const audioPanel = html.match(/<section id="settings-panel-audio-display"[^>]*>([\s\S]*?)<\/section>/)[1];
+    const gamePanel = html.match(/<section id="settings-panel-game"[^>]*>([\s\S]*?)<\/section>/)[1];
+    assert.strictEqual((html.match(/id="setting-message-speed"/g) || []).length, 1, '速度設定を複製しない');
+    assert.ok(audioPanel.indexOf('id="setting-message-speed"') > audioPanel.indexOf('id="setting-se-volume"'));
+    assert.ok(audioPanel.indexOf('id="setting-message-speed"') < audioPanel.indexOf('id="btn-display-mode-auto"'));
+    assert.ok(!gamePanel.includes('id="setting-message-speed"'));
 });
 
 test('r1019 会話キューは両APIとも速度設定を使い選択・確認と明示時間を維持', () => {

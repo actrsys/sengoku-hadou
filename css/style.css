@@ -5413,45 +5413,21 @@ body:not(.is-pc) .setting-row {
     font-size: 0.95rem;
     line-height: 1.35;
 }
+/* 音量と送り速度は左右の一文字ラベル・バー幅・余白を共通化する。 */
 .setting-slider-wrap {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding-right: 15px; /* 右側の余白を確保してギリギリになるのを防ぐ */
-}
-.setting-value {
-    width: 50px;
-    text-align: right;
-    display: none;
-    justify-content: flex-end;
-    align-items: baseline;
-    flex-shrink: 0;
-}
-/* 音量と同じバーを使い、速度の両端だけを示す。 */
-.setting-slider-wrap.setting-speed-slider {
     gap: 8px;
     padding-inline: 0;
 }
-.setting-speed-end {
-    flex: 0 0 auto;
+.setting-slider-end {
+    flex: 0 0 1em;
+    text-align: center;
     font-size: 0.85rem;
     line-height: 1.5;
     color: rgba(255,255,255,0.9);
     white-space: nowrap;
     text-shadow: 1px 1px 2px #000;
-}
-.setting-value span:first-child {
-    color: #fff;
-    font-weight: bold;
-    font-size: 1.1rem;
-    font-variant-numeric: tabular-nums;
-    text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000;
-}
-.setting-unit {
-    color: #ffd54f; /* オレンジっぽい黄色 */
-    font-size: 0.9rem;
-    margin-left: 2px;
-    text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000;
 }
 
 .setting-display-mode-control { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

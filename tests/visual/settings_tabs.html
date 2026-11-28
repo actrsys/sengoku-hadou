@@ -14,12 +14,13 @@
         <section id="settings-panel-audio-display" class="settings-panel" role="tabpanel">
           <div class="setting-row">
             <label class="slider-row-label">BGM 音量</label>
-            <div class="qty-control setting-slider-wrap"><input type="range" min="0" max="100" value="100"><div class="setting-value">100％</div></div>
+            <div class="qty-control setting-slider-wrap"><span class="setting-slider-end" aria-hidden="true">小</span><input type="range" id="setting-bgm-volume" min="0" max="100" value="100"><span class="setting-slider-end" aria-hidden="true">大</span></div>
           </div>
           <div class="setting-row">
             <label class="slider-row-label">SE 音量</label>
-            <div class="qty-control setting-slider-wrap"><input type="range" min="0" max="100" value="100"><div class="setting-value">100％</div></div>
+            <div class="qty-control setting-slider-wrap"><span class="setting-slider-end" aria-hidden="true">小</span><input type="range" id="setting-se-volume" min="0" max="100" value="100"><span class="setting-slider-end" aria-hidden="true">大</span></div>
           </div>
+          <div class="setting-row"><label class="slider-row-label" for="setting-message-speed">メッセージ送り速度（観戦時）</label><div class="qty-control setting-slider-wrap"><span class="setting-slider-end" aria-hidden="true">早</span><input type="range" id="setting-message-speed"><span class="setting-slider-end" aria-hidden="true">遅</span></div></div>
           <div class="setting-row setting-display-mode-row">
             <label class="slider-row-label">表示モード</label>
             <div class="setting-display-mode-control">

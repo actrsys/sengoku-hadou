@@ -1621,23 +1621,18 @@ class UIInfoManager {
     showSettingsModal() {
         const modal = document.getElementById('settings-modal');
         const bgmSlider = document.getElementById('setting-bgm-volume');
-        const bgmText = document.getElementById('setting-bgm-text');
         const seSlider = document.getElementById('setting-se-volume');
-        const seText = document.getElementById('setting-se-text');
 
         if (!modal || !bgmSlider || !seSlider) return;
 
         if (window.AudioManager) {
             bgmSlider.value = Math.round(window.AudioManager.userBgmVolume * 100);
-            bgmText.textContent = bgmSlider.value + '%';
             
             seSlider.value = Math.round(window.AudioManager.userSeVolume * 100);
-            seText.textContent = seSlider.value + '%';
         }
 
         bgmSlider.oninput = (e) => {
             const val = e.target.value;
-            bgmText.textContent = val + '%';
             if (window.AudioManager) {
                 window.AudioManager.setBgmVolume(val / 100); 
             }
@@ -1645,7 +1640,6 @@ class UIInfoManager {
 
         seSlider.oninput = (e) => {
             const val = e.target.value;
-            seText.textContent = val + '%';
             if (window.AudioManager) {
                 window.AudioManager.setSeVolume(val / 100);
             }

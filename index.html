@@ -704,18 +704,29 @@
                 <div class="settings-panels">
                     <section id="settings-panel-audio-display" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-audio-display">
                         <div class="setting-row">
-                            <label class="slider-row-label">BGM 音量</label>
+                            <label class="slider-row-label" for="setting-bgm-volume">BGM 音量</label>
                             <div class="qty-control setting-slider-wrap">
+                                <span class="setting-slider-end" aria-hidden="true">小</span>
                                 <input type="range" id="setting-bgm-volume" min="0" max="100" value="100">
-                                <div class="setting-value"><span id="setting-bgm-text">100</span><span class="setting-unit">％</span></div>
+                                <span class="setting-slider-end" aria-hidden="true">大</span>
                             </div>
                         </div>
 
                         <div class="setting-row">
-                            <label class="slider-row-label">SE 音量</label>
+                            <label class="slider-row-label" for="setting-se-volume">SE 音量</label>
                             <div class="qty-control setting-slider-wrap">
+                                <span class="setting-slider-end" aria-hidden="true">小</span>
                                 <input type="range" id="setting-se-volume" min="0" max="100" value="100">
-                                <div class="setting-value"><span id="setting-se-text">100</span><span class="setting-unit">％</span></div>
+                                <span class="setting-slider-end" aria-hidden="true">大</span>
+                            </div>
+                        </div>
+
+                        <div class="setting-row">
+                            <label class="slider-row-label" for="setting-message-speed">メッセージ送り速度（観戦時）</label>
+                            <div class="qty-control setting-slider-wrap">
+                                <span class="setting-slider-end" aria-hidden="true">早</span>
+                                <input type="range" id="setting-message-speed">
+                                <span class="setting-slider-end" aria-hidden="true">遅</span>
                             </div>
                         </div>
 
@@ -746,14 +757,6 @@
                                 <button type="button" class="ui-toggle-btn" data-se="choice.ogg" id="btn-difficulty-beginner" aria-pressed="true">初級</button>
                                 <button type="button" class="ui-toggle-btn" data-se="choice.ogg" id="btn-difficulty-intermediate" aria-pressed="false">中級</button>
                                 <button type="button" class="ui-toggle-btn" data-se="choice.ogg" id="btn-difficulty-advanced" aria-pressed="false">上級</button>
-                            </div>
-                        </div>
-                        <div class="setting-row">
-                            <label class="slider-row-label" for="setting-message-speed">メッセージ送り速度（観戦時）</label>
-                            <div class="qty-control setting-slider-wrap setting-speed-slider">
-                                <span class="setting-speed-end" aria-hidden="true">早い</span>
-                                <input type="range" id="setting-message-speed">
-                                <span class="setting-speed-end" aria-hidden="true">遅い</span>
                             </div>
                         </div>
                         <div class="setting-row">
@@ -818,7 +821,7 @@
     <script src="js/tab_session.js"></script>
     <!-- Round5: Howlerは1本だけ読み込み、min版が無い環境では通常版へフォールバック -->
     <script src="js/howler.min.js"></script>
-    <script src="js/config.js?v=1020"></script>
+    <script src="js/config.js?v=1021"></script>
     <script src="js/constants.js?v=1018"></script>
     <script src="js/game_math.js"></script>
     <script src="js/map_graph.js"></script>
@@ -854,7 +857,7 @@
     <script src="js/faction_system.js"></script>
     <script src="js/strategy_system.js"></script>
     <script src="js/command_catalog.js"></script>
-    <script src="js/guide_data.js?v=1020"></script>
+    <script src="js/guide_data.js?v=1021"></script>
     <script src="js/guide_view.js"></script>
     <script src="js/save_load_view.js"></script>
     <script src="js/war_preparation_controller.js"></script>
@@ -867,11 +870,11 @@
     <script src="js/independence_system.js?v=993"></script>
     <script src="js/affiliation_system.js?v=1001"></script>
     <script src="js/selector_modal_view.js"></script>
-    <script src="js/ui_info.js?v=1005"></script>
+    <script src="js/ui_info.js?v=1021"></script>
     <script src="js/ui_info_busho.js?v=998"></script>
     <script src="js/ui_info_kyoten.js"></script>
     <script src="js/ui_slider.js"></script>
-    <script src="js/ui_settings.js?v=1020"></script>
+    <script src="js/ui_settings.js?v=1021"></script>
     <script src="js/legion_council_view.js?v=998"></script>
     <script src="js/interview_view.js?v=998"></script>
     <script src="js/ui.js?v=1019"></script>
@@ -888,6 +891,6 @@
     <script src="js/turn_manager.js?v=993"></script>
     <script src="js/game.js?v=998"></script>
     </template>
-    <script src="js/startup_loader.js?v=1020"></script>
+    <script src="js/startup_loader.js?v=1021"></script>
 </body>
 </html>

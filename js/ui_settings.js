@@ -38,9 +38,7 @@ function initializeSettingsUi() {
 
     const updateSettingSlider = (type, value) => {
         const range = document.getElementById(`setting-${type}-volume`);
-        const text = document.getElementById(`setting-${type}-text`);
-        if (range && text) {
-            text.textContent = value;
+        if (range) {
             range.style.setProperty('--value', value + '%');
         }
     };
