@@ -10,7 +10,7 @@
  */
 window.GameConfig = {
     Meta: {
-        Version: 'r1015'
+        Version: 'r1017'
     },
 
     Ending: {
@@ -382,6 +382,7 @@ window.GameConfig = {
                 DominantBreakPenalty: 5,
                 TensionMonthlyDrop: 0.5,
                 ClosingFrontMultiplier: 0.75,
+                SoftClosingFrontMultiplier: 0.90, // 婚姻・親善・期限付き和睦は弱い減点
                 // 臣従可能な威信差の主従を維持する圧力補正（友好度で連続的に縮小）。
                 VassalageRestraint: { Initial: 8, Early: 16, Preparation: 24 }
             },

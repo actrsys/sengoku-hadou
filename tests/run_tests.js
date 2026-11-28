@@ -46828,7 +46828,7 @@ test('r991 婚姻計画の現行セーブ往復と消費済み計画の再実行
     Object.assign(f.ctx,{TextEncoder,TextDecoder,Uint8Array,SCENARIOS:[]});
     loadScript(f.ctx,'js/models.js');loadScript(f.ctx,'js/save_manager.js');
     const Clan=vm.runInContext('Clan',f.ctx),saver=new f.ctx.SaveManager(f.game);
-    Object.assign(f.game,{scenarioFolder:'1560_okehazama',scenarioName:'試験',provinces:[],legions:[],kunishuSystem:{kunishus:[]},turnQueue:f.castles,currentIndex:0,historySystem:{serialize:()=>[],record:(text,meta)=>f.entries.push({text,meta})}});
+    Object.assign(f.game,{scenarioFolder:'1560_okehazama',scenarioName:'試験',provinces:[],legions:[],kunishuSystem:{kunishus:[],getKunishusInCastle:()=>[]},turnQueue:f.castles,currentIndex:0,historySystem:{serialize:()=>[],record:(text,meta)=>f.entries.push({text,meta})}});
     const snapshot=JSON.parse(JSON.stringify(await saver._createSaveDataObj({includeThumbnail:false})));
     assert.strictEqual(snapshot.clans[0].currentDiplomacyTarget.action,'marriage');
     // 製品ロードと同じClan初期化→保存計画復元の順序。画像等はこの試験では呼ばない。
@@ -47345,7 +47345,7 @@ test('r1014 月次友好度低下は共通破棄圧力で開始水準を調整�
     assert.strictEqual(dm.getRelation(1,2).sentiment,69.5);
 });
 
-test('r1014 AI締結は最後の拡張先を塞ぐ時だけ減点し、成立可能性とプレイヤー・和睦を維持する',()=>{
+test('r1014 AI締結は最後の拡張先を塞ぐ時だけ減点し、成立可能性とプレイヤー判断を維持する',()=>{
     const f=makeAIExpansionFixture();const {dm,set,game}=f;
     set(1,2,'友好',90);set(1,3,'同盟',90);
     assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2),0.75);
@@ -47353,9 +47353,9 @@ test('r1014 AI締結は最後の拡張先を塞ぐ時だけ減点し、成立可
     f.connect(20,40);set(2,4,'普通');
     const open=dm.getDiplomacyProb(100,20,'alliance');assert.ok(open>0);assert.strictEqual(blocked,open*0.75);
     game.playerClanId=2;assert.strictEqual(dm.getDiplomacyProb(100,20,'alliance'),open);game.playerClanId=99;
-    assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2,null,true),0.75);
+    assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2,null,'dominate',true),0.75);
     set(1,3,'普通');assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2),1);
-    set(2,3,'同盟');assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2,null,true),0.75,'新宗主の関係により残りの戦線も閉じる');
+    set(2,3,'同盟');assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2,null,'dominate',true),0.75,'新宗主の関係により残りの戦線も閉じる');
     set(1,3,'同盟');f.roll(0.80);
     assert.strictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,1,true,0).action,'none');
     f.roll(0.50);assert.strictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,1,true,0).action,'alliance','確率を残す');
@@ -47439,6 +47439,109 @@ test('r1015 月末の継続期間と月初の実臣従イベントを24ヶ月ま
     game.getClan(2).daimyoPrestige=12000;
     f.roll(0.01);await event.execute(game);assert.strictEqual(calls.length,0,'相性差25で1%の境界は不成立');
     f.roll(0.0099);await event.execute(game);assert.deepStrictEqual(calls,[[1,2]]);
+});
+
+
+// r1016: 通常外交の閉塞補正と既存提案件数補正の経路を確認する。
+test('r1016 婚姻・親善・和睦の受諾率は最後の攻撃余地のみ0.90、別の余地・プレイヤー・既存主従を維持',()=>{
+    for(const type of ['marriage','goodwill','truce']){
+        const f=makeAIExpansionFixture();const {dm,set,game}=f;
+        set(1,2,type==='truce'?'敵対':'普通',type==='truce'?30:90);
+        const blocked=dm.getDiplomacyProb(100,20,type);assert.ok(blocked>0,type);
+        game.playerClanId=2;const base=dm.getDiplomacyProb(100,20,type);game.playerClanId=99;
+        assert.ok(Math.abs(blocked-base*0.9)<1e-9,type+' 受諾側のみ');
+        f.connect(20,40);set(2,4,'普通');
+        assert.strictEqual(dm.getDiplomacyProb(100,20,type),base,type+' 他の前線あり');
+        if(type==='truce'){
+            set(2,4,'和睦');assert.strictEqual(dm.getAIExpansionFrontier(2).stalled,false);
+            assert.strictEqual(dm.getAIClosingFrontMultiplier(2,1,null,'truce'),0.9,'既存和睦は現在だけ除外');
+            assert.strictEqual(dm.getAIClosingFrontMultiplier(2,1),1,'恒久閉塞評価は和睦を含む');
+        }
+        f.connect(20,50);assert.strictEqual(dm.getAIClosingFrontMultiplier(2,1,null,type),1,'空き城は攻撃余地');
+    }
+    const f=makeAIExpansionFixture();const {dm,set,game}=f;
+    set(1,2,'従属',99);game.getClan(1).daimyoPrestige=1000;game.getClan(2).daimyoPrestige=12000;
+    dm.getRelation(1,2).subordinateMonths=20;dm.getRelation(2,1).subordinateMonths=20;
+    assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2,null,'goodwill'),1);
+    assert.strictEqual(dm.getAIClosingFrontMultiplier(2,1,null,'goodwill'),1);
+    const p=dm.getDiplomacyProb(100,20,'goodwill');game.playerClanId=2;assert.strictEqual(dm.getDiplomacyProb(100,20,'goodwill'),p);
+});
+test('r1016 通常婚姻・親善の提案に弱い閉塞補正を追加し、既存件数補正を重複させない',()=>{
+    const m=makeAIOrdinaryMarriageFixture();
+    const decide=()=>m.dm.determineAIDiplomacyAction(1,2,5000,10000,10000,60,1,false,0).action;
+    m.random.random=()=>0.95;assert.notStrictEqual(decide(),'marriage');
+    m.random.random=()=>0.85;assert.strictEqual(decide(),'marriage');
+    m.castles.push({id:50,ownerClan:0,adjacentCastleIds:[10],soldiers:0});m.castles[0].adjacentCastleIds.push(50);
+    m.random.random=()=>0.95;assert.strictEqual(decide(),'marriage');
+    const f=makeAIExpansionFixture();const {dm,set,game}=f;
+    set(1,2,'普通',60);set(1,3,'同盟',90);
+    const goodwill=()=>dm.determineAIDiplomacyAction(1,2,10000,10000,10000,80,1,true,dm.getAllyCount(1)).action;
+    f.roll(0.95);assert.strictEqual(goodwill(),'none');
+    f.roll(0.85);assert.strictEqual(goodwill(),'goodwill');
+    f.connect(10,50);f.roll(0.95);assert.strictEqual(goodwill(),'goodwill');
+    set(1,4,'同盟');assert.strictEqual(dm.getAllyCount(1),2);
+    f.roll(0.81);assert.strictEqual(goodwill(),'none');f.roll(0.79);assert.strictEqual(goodwill(),'goodwill','0.8を二重適用しない');
+    set(1,2,'従属',99);game.getClan(1).daimyoPrestige=1000;game.getClan(2).daimyoPrestige=12000;
+    dm.getRelation(1,2).subordinateMonths=20;dm.getRelation(2,1).subordinateMonths=20;
+    f.roll(0.1);assert.strictEqual(goodwill(),'goodwill','臣従準備の親善は維持');
+});
+test('r1016 支配要求・通常和睦・朝廷和睦に従来の提案側関係数補正を接続する',()=>{
+    const f=makeAIExpansionFixture();const {dm,set,game,castles}=f;
+    castles.forEach(c=>c.provinceId=c.id);set(1,2,'普通',60);set(1,3,'同盟');
+    const dominate=()=>dm.determineAIDiplomacyAction(1,2,10000,1000,1000,50,0,false,dm.getAllyCount(1)).action;
+    f.roll(0.035);assert.strictEqual(dominate(),'dominate');
+    set(1,4,'同盟');assert.strictEqual(dm.getAllyCount(1),2);assert.strictEqual(dominate(),'none');
+    f.roll(0.029);assert.strictEqual(dominate(),'dominate');
+    const t=makeAIExpansionFixture();const td=t.dm;
+    t.set(1,2,'敵対',30);t.set(1,3,'敵対',30);t.set(1,4,'同盟');
+    const truce=()=>td.determineAIDiplomacyAction(1,2,10000,10000,10000,50,0,false,td.getAllyCount(1)).action;
+    t.roll(0.18);assert.strictEqual(truce(),'truce');
+    t.game.clans.push({id:5,diplomacyValue:{},daimyoPrestige:10000});t.set(1,5,'同盟');
+    assert.strictEqual(td.getAllyCount(1),2);assert.strictEqual(truce(),'none');
+    t.roll(0.15);assert.strictEqual(truce(),'truce');
+    t.game.getClan(1).courtTrust=500;assert.strictEqual(truce(),'court_truce');
+    t.roll(0.18);assert.strictEqual(truce(),'none');
+});
+test('r1016 受諾側の既存件数補正はそのまま、提案側の件数は受諾式へ混ぜない',()=>{
+    const f=makeAIExpansionFixture();const {dm,set,leaders}=f;f.connect(20,50);
+    leaders[0].diplomacy=90; // 和睦も件数による成功点閾値を超える条件で純粋な20点減を比較。
+    for(const [type,sentiment,expected] of [['marriage',90,20],['goodwill',40,20],['alliance',90,20],['subordinate',90,20],['truce',30,20]]){
+        set(1,2,type==='truce'?'敵対':'普通',sentiment);set(2,3,'普通');set(2,4,'普通');set(1,3,'普通');set(1,4,'普通');
+        const base=dm.getDiplomacyProb(100,20,type);assert.ok(base>0,type);
+        set(1,3,'同盟');set(1,4,'同盟');assert.strictEqual(dm.getDiplomacyProb(100,20,type),base,type+' 提案側件数を成功式へ混ぜない');
+        set(2,3,'同盟');set(2,4,'同盟');assert.strictEqual(dm.getAllyCount(2),2);
+        assert.strictEqual(dm.getDiplomacyProb(100,20,type),base-expected,type+' 既存受諾減点を二重化しない');
+    }
+});
+
+test('r1017 主家の期限付き和睦も従属家の現在の攻撃余地から除く',()=>{
+    const f=makeAIExpansionFixture();const {dm,set,game}=f;
+    // 甲家の前線は乙・丙。遠方の丁が甲の主家。丙は丁との和睦で攻撃禁止。
+    set(1,4,'従属',90);set(1,2,'敵対',30);set(1,3,'敵対',30);set(4,3,'和睦',50);
+    const frontier=dm.getAIExpansionFrontier(1);
+    assert.strictEqual(frontier.stalled,false,'期限付き和睦は恒久閉塞ではない');
+    assert.strictEqual(dm.canAttemptAITruce(1,2),true);
+    assert.strictEqual(dm.isNonAggression(dm.getRelation(4,3).status),true,'主家の不可侵は作戦資格で除外');
+    assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2,frontier,'truce'),0.9,'現在の最後の攻撃先への和睦');
+    assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2,frontier,'alliance'),1,'恒久閉塞は将来の前線を含む');
+    // 2敵対、関係数1、基本提案率0.20。閉塞補正により0.18となる。
+    f.roll(0.19);
+    assert.notStrictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,0,false,dm.getAllyCount(1),frontier).action,'truce');
+    f.roll(0.17);
+    assert.strictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,0,false,dm.getAllyCount(1),frontier).action,'truce');
+    game.getClan(1).courtTrust=500;
+    f.roll(0.19);
+    assert.notStrictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,0,false,dm.getAllyCount(1),frontier).action,'court_truce');
+    f.roll(0.17);
+    assert.strictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,0,false,dm.getAllyCount(1),frontier).action,'court_truce');
+    // 受諾側としての甲も最後の前線を閉じる時は同じ0.90。
+    const prob = dm.getDiplomacyProb(200,10,'truce');
+    game.playerClanId=1;const base=dm.getDiplomacyProb(200,10,'truce');game.playerClanId=99;
+    assert.ok(base>0);assert.ok(Math.abs(prob-base*0.9)<1e-9);
+    set(4,3,'普通',50);
+    assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2,null,'truce'),1,'主家和睦解除で前線復帰');
+    set(4,3,'和睦',50);f.connect(10,50);
+    assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2,null,'truce'),1,'空き城があれば補正なし');
 });
 
 Promise.all(pendingTests).then(() => {

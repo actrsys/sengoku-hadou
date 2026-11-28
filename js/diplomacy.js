@@ -1072,8 +1072,8 @@ class DiplomacyManager {
             }
         }
 
-        if (finalProb > 0 && (type === 'alliance' || type === 'subordinate' || type === 'dominate')) {
-            finalProb *= this.getAIClosingFrontMultiplier(targetClanId, doerClanId, null, type === 'dominate');
+        if (finalProb > 0) {
+            finalProb *= this.getAIClosingFrontMultiplier(targetClanId, doerClanId, null, type, type === 'dominate');
         }
         return finalProb;
     }
@@ -3709,6 +3709,10 @@ class DiplomacyManager {
             }
         }
         
+        // 同盟・主従の既存件数による提案率補正は一度だけ計算する。
+        // 既存主従の平和的対等化は新規の外交関係を増やさない別動機なので対象外。
+        const sendProbModifier = allyCount >= 2 ? Math.max(0.1, 1.0 - (allyCount - 1) * 0.2) : 1;
+
         // AI和睦は現在の前線相手だけを対象にする。
         // 二段先まで広げた一般外交候補から、領地が接していない敵対勢力へ和睦を打診しない。
         // 前線敵の数と和睦資格は、同じ瞬間の直接隣接一覧で判断する。
@@ -3744,7 +3748,8 @@ class DiplomacyManager {
                 }
             }
             if (!isAttackTarget) {
-                let truceProb = (enemyCount - 1) * 0.2;
+                const truceProb = Math.min(1, (enemyCount - 1) * 0.2) * sendProbModifier
+                    * this.getAIClosingFrontMultiplier(myClanId, targetClanId, expansionFrontier, 'truce');
                 if (Math.random() < truceProb) {
                     if (courtTrust >= 500) {
                         return { action: 'court_truce', gold: 2000 };
@@ -3761,17 +3766,12 @@ class DiplomacyManager {
             }
         }
 
-        // 仲良しが2つ以上なら、外交する確率を下げる魔法（1つ増えるごとに20%ダウン）
-        let sendProbModifier = 1.0;
-        if (allyCount >= 2) {
-            sendProbModifier = Math.max(0.1, 1.0 - (allyCount - 1) * 0.2); 
-        }
-
         // 劣勢の家だけが通常婚姻を検討する。和睦の緊急判断は優先し、
         // 成功見込みがなければ親善・同盟など既存の外交へ進む。
         const marriagePair = this.getAIMarriagePair(myClanId, targetClanId, myPower, targetClanTotal);
         if (marriagePair && this.getDiplomacyProb(myDaimyo.id, marriagePair.targetCastle.id, 'marriage') > 0
-            && Math.random() < smartness * sendProbModifier) {
+            && Math.random() < smartness * sendProbModifier
+                * this.getAIClosingFrontMultiplier(myClanId, targetClanId, expansionFrontier, 'marriage')) {
             return { action: 'marriage', gold: 0 };
         }
 
@@ -3882,7 +3882,7 @@ class DiplomacyManager {
                 }
             }
 
-            if (isDirectlyAdjacent && isSafeToDominate && Math.random() < 0.05 * this.getAIClosingFrontMultiplier(myClanId, targetClanId, expansionFrontier)) { 
+            if (isDirectlyAdjacent && isSafeToDominate && Math.random() < 0.05 * sendProbModifier * this.getAIClosingFrontMultiplier(myClanId, targetClanId, expansionFrontier, 'dominate')) { 
                 return { action: 'dominate', gold: 0 };
             }
         }
@@ -3953,6 +3953,9 @@ class DiplomacyManager {
                          if (rel.sentiment >= 100) {
                              return { action: 'none', gold: 0 };
                          }
+
+                         const multiplier = this.getAIClosingFrontMultiplier(myClanId, targetClanId, expansionFrontier, 'goodwill');
+                         if (multiplier < 1 && Math.random() >= multiplier) return { action: 'none', gold: 0 };
 
                          let goodwillGold = 300; 
                          if (ratio >= 3.0) {
@@ -4035,14 +4038,19 @@ class DiplomacyManager {
         const boss = (this.game.clans || []).find(c => c && Number(c.id) > 0 && Number(c.id) !== id && !c.isDestroyed
             && (ownRelations?.[c.id]?.status === '従属'
                 || c.diplomacyValue?.[id]?.status === '支配'));
-        const openClanIds = [...neighbors].filter(target => {
-            const rel = this.getRelation(id, target);
-            // 和睦は期限が来れば攻撃余地へ戻るため、閉塞の理由にしない。
-            if (rel && window.DiplomacyRules.isAllianceOrVassal(rel.status)) return false;
-            if (boss && Number(boss.id) !== target && window.DiplomacyRules.isAllianceOrVassal(this.getRelation(boss.id, target)?.status)) return false;
-            return true;
-        });
-        return { neighborClanIds: [...neighbors], openClanIds, otherTarget,
+        const openClanIds = [];
+        const currentOpenClanIds = [];
+        const rules = window.DiplomacyRules;
+        for (const target of neighbors) {
+            const status = this.getRelation(id, target)?.status;
+            const bossStatus = boss && Number(boss.id) !== target ? this.getRelation(boss.id, target)?.status : null;
+            // 和睦は期限が来れば攻撃余地へ戻るため、恒久的な閉塞の理由にしない。
+            if (rules.isAllianceOrVassal(status) || rules.isAllianceOrVassal(bossStatus)) continue;
+            openClanIds.push(target);
+            // 現在の和睦評価では自家と主家の双方の不可侵制約を考慮する。
+            if (!rules.isProtectedFromImmediateAttack(status) && !rules.isProtectedFromImmediateAttack(bossStatus)) currentOpenClanIds.push(target);
+        }
+        return { neighborClanIds: [...neighbors], openClanIds, currentOpenClanIds, otherTarget,
             stalled: neighbors.size > 0 && openClanIds.length === 0 && !otherTarget };
     }
 
@@ -4096,14 +4104,22 @@ class DiplomacyManager {
         return min;
     }
 
-    // 最後の攻撃余地を恒久的な不可侵関係で閉じる場合だけ、外交の評価を緩やかに下げる。
-    getAIClosingFrontMultiplier(clanId, targetId, frontier = null, becomesSubordinate = false) {
+    // 最後の攻撃余地に対する外交評価。恒久的な不可侵と、関係改善・期限付き和睦を区別する。
+    // 既存主従への親善など、すでに閉じた相手への関係維持は減点しない。
+    getAIClosingFrontMultiplier(clanId, targetId, frontier = null, type = 'alliance', becomesSubordinate = false) {
         if (Number(clanId) === Number(this.game.playerClanId)) return 1;
+        const soft = type === 'marriage' || type === 'goodwill' || type === 'truce';
+        if (!soft && type !== 'alliance' && type !== 'subordinate' && type !== 'dominate') return 1;
         const state = frontier || this.getAIExpansionFrontier(clanId);
         if (state.otherTarget || !state.openClanIds.length) return 1;
-        const remaining = state.openClanIds.filter(id => id !== Number(targetId) && !(becomesSubordinate
+        // 和睦の評価時のみ、自家・主家双方の期限付き和睦を現在の攻撃余地から除く。
+        // 恒久的閉塞・破棄圧力の判定では従来どおり将来の攻撃余地に含める。
+        const open = type === 'truce' ? state.currentOpenClanIds : state.openClanIds;
+        if (!open.length) return 1;
+        const remaining = open.filter(id => id !== Number(targetId) && !(becomesSubordinate
             && window.DiplomacyRules.isAllianceOrVassal(this.getRelation(targetId, id)?.status)));
-        return remaining.length === 0 ? window.AIParams.AI.DiplomaticExpansion.ClosingFrontMultiplier : 1;
+        const cfg = window.AIParams.AI.DiplomaticExpansion;
+        return remaining.length === 0 ? (soft ? cfg.SoftClosingFrontMultiplier : cfg.ClosingFrontMultiplier) : 1;
     }
 
     // 月初の不満更新。特殊外交statusを直接変更しない。
