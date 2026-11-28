@@ -47680,6 +47680,44 @@ test('r1019 災害地図は速度に応じた待機・手動タップ・中断�
     pending=ctx.EventMapEffects.waitForDismiss(game,overlay);abort();assert.strictEqual(await pending,false);assert.strictEqual(timers.size,0);assert.strictEqual(listeners.size,0);
 });
 
+// 途中観戦の通常コマンドから、AI作戦準備の完了を共通暗幕へ返す。
+test('r1022 観戦開始確認はAI作戦準備のPromiseを引き継ぎ、旧世代を再開しない', async () => {
+    const ctx = createContext({addEventListener: () => {}, console: {...console, error() {}}});
+    for (const script of ['js/game.js', 'js/command_system.js', 'js/ai_operation.js']) loadScript(ctx, script);
+    const {GameManager, CommandSystem, AIOperationManager} = vm.runInContext('({GameManager, CommandSystem, AIOperationManager})', ctx);
+    for (const outcome of ['success', 'rejected', 'expired']) {
+        let confirm, opts, resolvePreparation, rejectPreparation, generation = 1, schedules = 0;
+        const castle = {id: 10, ownerClan: 1, legionId: 0};
+        const preparation = new Promise((resolve, reject) => {resolvePreparation = resolve; rejectPreparation = reject;});
+        const game = Object.assign(Object.create(GameManager.prototype), {
+            phase: 'game', year: 1560, month: 4, playerClanId: 1, currentIndex: 0, turnQueue: [castle],
+            getClan: () => ({id: 1}), getClanCastles: () => [castle], getDaimyoHomeCastle: () => castle,
+            turnManager: {captureTurnFlowGeneration: () => generation, isTurnFlowGenerationCurrent: g => g === generation,
+                scheduleTurnFlowContinuation: (cb, delay, options) => {schedules++; assert.strictEqual(delay, 0); assert.strictEqual(options.expectedCastle, castle);}},
+            ui: {showDialog: (_m, _c, cb, _cancel, options) => {confirm = cb; opts = options;}, clearCommandMenu() {}, hideWatchReturnReserved() {}}
+        });
+        game.aiOperationManager = new AIOperationManager(game);
+        game.aiOperationManager.generateOperation = (id, legion) => {assert.strictEqual(id, 1); assert.strictEqual(legion, 0); return preparation;};
+        new CommandSystem(game).executeSystemCommand('watch');
+        assert.strictEqual(opts.closeBeforeOk, true);
+        const action = confirm();
+        // UIManagerのcloseBeforeOkはこの戻り値がthenableの場合だけ暗幕を保持する。
+        assert.ok(action && typeof action.then === 'function', '確認から作戦準備の完了Promiseが返る');
+        let finished = false;
+        action.then(() => {finished = true;});
+        await Promise.resolve();
+        assert.strictEqual(finished, false);
+        assert.strictEqual(schedules, 0);
+        assert.strictEqual(game.isWatchMode, true);
+        if (outcome === 'expired') generation++;
+        if (outcome === 'rejected') rejectPreparation(new Error('fixture preparation failure'));
+        else resolvePreparation();
+        await action;
+        assert.strictEqual(finished, true);
+        assert.strictEqual(schedules, outcome === 'expired' ? 0 : 1);
+    }
+});
+
 Promise.all(pendingTests).then(() => {
     console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);
     if (failed > 0) process.exit(1);

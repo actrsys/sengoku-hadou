@@ -789,7 +789,7 @@ class CommandSystem {
                 break;
             case 'watch':
                 this._showCommandConfirmation("AI同士の戦いを観戦しますか？\n（画面の右クリック、または長押しで中断できます）", () => {
-                    this.game.startWatchMode();
+                    return this.game.startWatchMode();
                 }, null, { okText: '観戦する', okClass: 'btn-primary', cancelText: 'やめる', closeBeforeOk: true, closeBeforeCancel: true });
                 break;
             case 'title':

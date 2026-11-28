@@ -1490,7 +1490,8 @@ class GameManager {
         const prepare = this.aiOperationManager && typeof this.aiOperationManager.onClanBecameAIControlled === 'function'
             ? this.aiOperationManager.onClanBecameAIControlled(previousPlayerClanId)
             : null;
-        Promise.resolve(prepare)
+        // 確認ダイアログの共通暗幕へ、非同期の作戦準備完了を返す。
+        return Promise.resolve(prepare)
             .catch(error => console.error('観戦開始時のAI作戦準備に失敗しました:', error))
             .finally(() => {
                 // AI作戦準備は大勢力では協調yieldを挟む。待機中にロード／タイトル復帰が入った場合、
