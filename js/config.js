@@ -10,7 +10,7 @@
  */
 window.GameConfig = {
     Meta: {
-        Version: 'r1012'
+        Version: 'r1015'
     },
 
     Ending: {
@@ -78,6 +78,14 @@ window.GameConfig = {
             BasicSentiment: {
                 FriendlyMin: 70,
                 HostileMax: 30
+            },
+            // 自発臣従と、それを目指すAI外交が共有する成立条件・準備時期。
+            Vassalage: {
+                PrestigeRatio: 12,
+                EarlyMonths: 12,
+                PreparationMonths: 20,
+                MinimumMonths: 24,
+                RequiredSentiment: 100
             },
             Marriage: {
                 // 婚姻は基本外交状態を上書きせず、両家の関係に重なる恒久的な補正として扱う。
@@ -367,6 +375,16 @@ window.GameConfig = {
             GoodwillThreshold: 69,
             AllianceThreshold: 70,
             BreakAllianceDutyFactor: 0.5,
+            DiplomaticExpansion: {
+                BlockedBonus: 6, // 外交による拡張先消失時の加点
+                AffinityWeight: 0.20, // 相性差25を中立として±5点
+                BreakSentiment: 50,
+                DominantBreakPenalty: 5,
+                TensionMonthlyDrop: 0.5,
+                ClosingFrontMultiplier: 0.75,
+                // 臣従可能な威信差の主従を維持する圧力補正（友好度で連続的に縮小）。
+                VassalageRestraint: { Initial: 8, Early: 16, Preparation: 24 }
+            },
             VassalIndependence: {
                 // 独立意欲は野望を主軸に、対主家戦力・友好度・従属期間を補助要因とする。
                 DesireThreshold: 55,

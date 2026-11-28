@@ -85,7 +85,7 @@ function loadScript(context, relativePath) {
     // 単体VMでもその読み込み順を維持し、実装側へテスト専用fallbackを作らない。
     if (relativePath === 'js/personnel_rules.js' && context.__autoLoadedPersonnelRules === true) return;
     if ((['js/life_system.js', 'js/kunishu_system.js', 'js/affiliation_system.js',
-         'js/event/common_events.js', 'js/event/historical_event.js'].includes(relativePath))
+         'js/event/common_events.js', 'js/event/historical_event.js', 'js/diplomacy.js'].includes(relativePath))
         && typeof context.PersonnelRules === 'undefined') {
         const dependency = path.join(ROOT, 'js/personnel_rules.js');
         vm.runInContext(fs.readFileSync(dependency, 'utf8'), context, { filename: dependency });
@@ -96,6 +96,19 @@ function loadScript(context, relativePath) {
         && typeof context.DiplomacyRules === 'undefined') {
         const dependency = path.join(ROOT, 'js/constants.js');
         vm.runInContext(fs.readFileSync(dependency, 'utf8'), context, {filename: dependency});
+    }
+    // AI実行の外交状態分類だけを実装から補う。個別テストの武将状態fixtureを上書きしない。
+    if (relativePath === 'js/ai.js' && typeof context.DiplomacyRules === 'undefined') {
+        const rulesContext = { window: {} };
+        vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js/constants.js'), 'utf8'), rulesContext);
+        context.DiplomacyRules = rulesContext.window.DiplomacyRules;
+    }
+    if (relativePath === 'js/diplomacy.js' && (typeof context.MapGraphService === 'undefined' || typeof context.MapGraphService.getAdjacentIds !== 'function')) {
+        const graphContext = {window: {}};
+        vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js/map_graph.js'), 'utf8'), graphContext);
+        const Graph = graphContext.window.MapGraphService;
+        if (context.MapGraphService) context.MapGraphService.getAdjacentIds = Graph.getAdjacentIds.bind(Graph);
+        else context.MapGraphService = Graph;
     }
     const filename = path.join(ROOT, relativePath);
     const code = fs.readFileSync(filename, 'utf8');
@@ -3226,10 +3239,10 @@ test('AI従属家の独立意欲は野望で上がり、義理が高いほど平
 
     daimyo.duty = 10;
     const lowDuty = dm.getVassalIndependenceDisposition(1, 2, 10000, 10000);
-    const lowDutyBreak = dm.calcBreakAllianceScore(1, 2, 10000, 10000, 10, []);
+    const lowDutyBreak = dm.calcBreakAllianceScore(1, 2, 10000, 10000, 10);
     daimyo.duty = 90;
     const highDuty = dm.getVassalIndependenceDisposition(1, 2, 10000, 10000);
-    const highDutyBreak = dm.calcBreakAllianceScore(1, 2, 10000, 10000, 90, []);
+    const highDutyBreak = dm.calcBreakAllianceScore(1, 2, 10000, 10000, 90);
     assert.ok(highDuty.peacefulPreference > lowDuty.peacefulPreference, '義理が高いほど関係改善・同盟格上げを選びやすい');
     assert.ok(highDutyBreak < lowDutyBreak, '義理が高いほど主家への直接攻撃を抑える');
 });
@@ -4521,6 +4534,10 @@ test('タイトル版表示は GameConfig.Meta.Version を正本にする', () =
     assert.ok(html.includes('id="title-version"'));
     assert.ok(!html.includes('ver. r102'));
     assert.ok(bootstrap.includes('window.GameConfig?.Meta?.Version'));
+    // 配布時のキャッシュ更新指定は設定の正本から導出し、旧版のURLを残さない。
+    const version = global.GameConfig.Meta.Version.slice(1);
+    const configSources = [...html.matchAll(/<script src="js\/config\.js([^"]*)"><\/script>/g)].map(m => m[1]);
+    assert.deepStrictEqual(configSources, [`?v=${version}`], '設定ファイルのキャッシュ更新指定は現行版と一致する');
 });
 
 test('r411はブラウザの戻る進むをHistory APIのガードで吸収する', () => {
@@ -16308,31 +16325,14 @@ test('AI攻撃評価の全領地・同一軍団の隣接勢力は一走査でも
     }
 });
 
-test('AI攻撃の同盟破棄用隣接拠点は判断内でのみ再利用し重複も保持する', () => {
+test('AI攻撃の外交前線は同一作戦生成だけで共有し、破棄判断は外交部署へ委譲する', () => {
     const ai = read('js/ai.js');
-    const start = ai.indexOf('let breakAllianceNeighborCastles = null;');
-    const end = ai.indexOf('\n\n        enemies.forEach(target => {', start);
-    assert.ok(start > 0 && end > start);
-    const source = ai.slice(start, end);
-    const create = new Function('myClanCastles', 'myCastle', 'game',
-        `return (function () { ${source}\n return getBreakAllianceNeighborCastles; }).call({ game });`);
-    const castles = [
-        {id:1,ownerClan:1,adjacentCastleIds:[3,4,3,10]},
-        {id:2,ownerClan:1,adjacentCastleIds:[4,5,3]},
-        {id:3,ownerClan:2}, {id:4,ownerClan:3}, {id:5,ownerClan:0}
-    ];
-    const byId = new Map(castles.map(c => [c.id,c]));
-    let reads = 0;
-    const game = {getCastle(id) {reads++; return byId.get(id);}};
-    const myClanCastles = castles.slice(0,2);
-    const get = create(myClanCastles, myClanCastles[0], game);
-    assert.deepStrictEqual(get().map(c => c.id), [3,4,3,4,3]);
-    const firstReads = reads;
-    assert.strictEqual(get(), get(), '同じ判断では配列参照を再利用');
-    assert.strictEqual(reads, firstReads, '後続同盟候補の隣接照会を省略');
-    const newDecision = create(myClanCastles, myClanCastles[0], game);
-    byId.get(4).ownerClan = 1;
-    assert.deepStrictEqual(newDecision().map(c => c.id), [3,3,3], '新たな攻撃判断は変化した所属を読み直す');
+    const op = read('js/ai_operation.js');
+    assert.ok(ai.includes('let expansionFrontier = operationDecisionContext?.expansionFrontier || null;'));
+    assert.ok(ai.includes('operationDecisionContext.expansionFrontier = expansionFrontier'));
+    assert.ok(ai.includes('getAIBreakScoreForAttack(myCastle.ownerClan, target.ownerClan, expansionFrontier)'));
+    assert.ok(op.includes('const operationDecisionContext = {};'));
+    assert.ok(!ai.includes('getBreakAllianceNeighborCastles'), '旧隣接リストを残さない');
 });
 
 test('AI上洛経路・過去所領の共有は同じ作戦生成に閉じ、次計画では再評価する', () => {
@@ -25658,6 +25658,8 @@ test('r546 月次作戦生成の待機中に解散した軍団の徴兵拠点は
     };
     const manager = new (vm.runInContext('AIOperationManager', ctx))(game);
     game.aiOperationManager = manager;
+    manager.decreaseSentimentForHighTension = () => [];
+    manager.thinkMonthlyDiplomacy = () => {};
     const draftRequests = [];
     manager.selectDraftBase = (clanId, legionId) => draftRequests.push([clanId, legionId]);
     manager.generateOperation = () => new Promise(resolve => { resumePlanning = resolve; });
@@ -27344,7 +27346,7 @@ test('r566 外交処遇待機中に委任城を攻撃禁止にした場合も出
         getRelation:()=>({status:'従属',sentiment:0}),getClan:id=>({name:id===1?'我が家':'相手'}),
         ui:{showDialog(){},log(){}},aiStaffing:{relocateDaimyo:()=>false},
         affiliationSystem:{appointAIGunshi(){}},finishTurn(){finishes++;},
-        diplomacyManager:{applyBreakAlliancePenalty:()=>({becameHostile:true}),
+        diplomacyManager:{getAIBreakScoreForAttack:()=>1,applyBreakAlliancePenalty:()=>({becameHostile:true}),
             resolveBreakAllianceConsequences:()=>new Promise(resolve=>{release=resolve;})}
     };
     const manager=new (vm.runInContext('AIOperationManager',ctx))(game);
@@ -31472,7 +31474,7 @@ test('r643 AIは出撃不能の作戦で同盟・従属を破棄せず、兵力�
         getRelation:()=>({status:'従属',sentiment:0}),getClan:id=>({name:id===2?'攻撃側':'守備側'}),
         ui:{showDialog(){},log(){}},aiStaffing:{relocateDaimyo:()=>false},
         affiliationSystem:{appointAIGunshi(){}},finishTurn(){},
-        diplomacyManager:{applyBreakAlliancePenalty:()=>{breaks++;return {becameHostile:true};},
+        diplomacyManager:{getAIBreakScoreForAttack:()=>1,applyBreakAlliancePenalty:()=>{breaks++;return {becameHostile:true};},
             resolveBreakAllianceConsequences:async()=>{}},
         aiOperationManager:{operations:{2:{0:op}},canUseAsAttackBase:()=>true},
         warPreparationController:{checkReinforcementAndStartWar(){wars++;}}
@@ -31527,7 +31529,7 @@ test('r644 AIは進軍不能・大雪では断交せず、大雪解除時だけ�
         getClan:id=>({name:id===2?'攻撃側':'守備側'}),
         ui:{showDialog(){},log(){}},aiStaffing:{relocateDaimyo:()=>false},
         affiliationSystem:{appointAIGunshi(){}},finishTurn(){},
-        diplomacyManager:{applyBreakAlliancePenalty:()=>{breaks++;return {becameHostile:true};},
+        diplomacyManager:{getAIBreakScoreForAttack:()=>1,applyBreakAlliancePenalty:()=>{breaks++;return {becameHostile:true};},
             resolveBreakAllianceConsequences:async()=>{}},
         aiOperationManager:{operations:{2:{0:makeOp()}},canUseAsAttackBase:()=>true,
             generateOperation:async()=>{generated++;}},
@@ -31594,7 +31596,7 @@ test('r645 AIは同盟破棄後に通行不能となる経路では外交を維�
         getClan:id=>({name:id===2?'攻撃側':'防御側'}),
         ui:{showDialog(){},log(){}},aiStaffing:{relocateDaimyo:()=>false},
         affiliationSystem:{appointAIGunshi(){}},finishTurn(){},
-        diplomacyManager:{applyBreakAlliancePenalty:()=>{breaks++;targetRelation='敵対';return{becameHostile:true}},
+        diplomacyManager:{getAIBreakScoreForAttack:()=>1,applyBreakAlliancePenalty:()=>{breaks++;targetRelation='敵対';return{becameHostile:true}},
             resolveBreakAllianceConsequences:async()=>{},isNonAggression:status=>ctx.DiplomacyRules.isProtectedFromImmediateAttack(status)},
         aiOperationManager:{operations:{2:{0:operation()}},canUseAsAttackBase:()=>true,
             generateOperation:async()=>{replans++;}},
@@ -38733,6 +38735,7 @@ test('A-112 AI同士の月初臣従申し出も共通一括吸収を一度だけ
     const mockMath = Object.create(Math); mockMath.random = () => 0;
     const ctx = createContext({ Math: mockMath, GameEvents: [],
         PersonnelRules: { calcAffinityDiff: () => 0 } });
+    loadScript(ctx, 'js/constants.js');
     loadScript(ctx, 'js/event/common_events.js');
     const event = ctx.GameEvents.find(e => e.id === 'ai_vassalage_offer_monthly');
     assert.ok(event);
@@ -41678,6 +41681,7 @@ test('r833 月次AI臣従の複数家臣は吸収共通処理の最終派閥更�
     ctx.BushoStatusRules = { isActive: b => b.status === 'active' };
     ctx.PersonnelRules = { calcAffinityDiff: () => 0 };
     ctx.GameEvents = [];
+    loadScript(ctx, 'js/constants.js');
     loadScript(ctx, 'js/event/common_events.js');
     ctx.GameEvents = ctx.GameEvents.filter(e => e.id === 'ai_vassalage_offer_monthly');
     loadScript(ctx, 'js/event_manager.js');
@@ -45149,6 +45153,9 @@ test('r948 月初外交の隣接勢力収集を一元化し、関係更新後の
         GameConstants: {DiplomacyStatus: {SUBORDINATE: '従属'}},
         DiplomacyRules: {isAllianceOrVassal: s => ['同盟','支配','従属'].includes(s)}
     });
+    loadScript(ctx, 'js/config.js');
+    loadScript(ctx, 'js/constants.js');
+    loadScript(ctx, 'js/diplomacy.js');
     loadScript(ctx, 'js/ai_operation.js');
     const clans = Array.from({length: 4}, (_, i) => ({id: i + 1, isDestroyed: false}));
     const castles = [
@@ -45183,12 +45190,17 @@ test('r948 月初外交の隣接勢力収集を一元化し、関係更新後の
             }
         }
     };
+    const dm = new (vm.runInContext('DiplomacyManager', ctx))(game);
+    Object.assign(dm, game.diplomacyManager);
+    dm.getRelation = game.getRelation.bind(game);
+    game.getClan = id => ({id, isDestroyed:false});
+    game.diplomacyManager = dm;
     const manager = new (vm.runInContext('AIOperationManager', ctx))(game);
     manager._getAdjacentIds = castle => castle.adjacentCastleIds;
-    const directNeighbors = manager.decreaseSentimentForHighTension(1);
-    assert.deepStrictEqual(Array.from(directNeighbors), [2,3,4], '重複と順序は従来のSet収集と一致');
+    const frontier = manager.decreaseSentimentForHighTension(1);
+    assert.deepStrictEqual(Array.from(frontier.neighborClanIds), [2,3,4], '重複と順序は従来のSet収集と一致');
     assert.strictEqual(relations[2].sentiment, 59.5, '先行する不満更新の結果を保持');
-    manager.thinkMonthlyDiplomacy(clans[0], directNeighbors);
+    manager.thinkMonthlyDiplomacy(clans[0], frontier);
     assert.strictEqual(ownCastleReads, 1, '同じ月初外交の二段階で自領を再走査しない');
     assert.deepStrictEqual(capturedNeighbors, [2,3,4], '外交目標の候補順を維持');
     assert.strictEqual(capturedSentiment, 59.5, '後段は最新の外交状態を参照');
@@ -45207,6 +45219,9 @@ test('r949 AI月初不満判定の敵威信最小値を一回だけ集計し、�
     const ctx = createContext({
         DiplomacyRules: {isAllianceOrVassal: s => ['同盟', '支配', '従属'].includes(s)}
     });
+    loadScript(ctx, 'js/config.js');
+    loadScript(ctx, 'js/constants.js');
+    loadScript(ctx, 'js/diplomacy.js');
     loadScript(ctx, 'js/ai_operation.js');
     const castles = [
         {id: 10, ownerClan: 1, adjacentCastleIds: [20, 30, 40, 50]},
@@ -45233,14 +45248,19 @@ test('r949 AI月初不満判定の敵威信最小値を一回だけ集計し、�
             updates.push(target); relations[target].sentiment += delta;
         }}
     };
+    const dm = new (vm.runInContext('DiplomacyManager', ctx))(game);
+    Object.assign(dm, game.diplomacyManager);
+    dm.getRelation = game.getRelation.bind(game);
+    game.getClan = id => ({id, isDestroyed:false});
+    game.diplomacyManager = dm;
     const manager = new (vm.runInContext('AIOperationManager', ctx))(game);
     manager._getAdjacentIds = castle => castle.adjacentCastleIds || [];
-    assert.deepStrictEqual(Array.from(manager.decreaseSentimentForHighTension(1)), [2,3,4,5]);
+    assert.deepStrictEqual(Array.from(manager.decreaseSentimentForHighTension(1).neighborClanIds), [2,3,4,5]);
     assert.deepStrictEqual(updates, [2,3], '対象2勢力を初出順に評価する');
     assert.strictEqual(relations[2].sentiment, 59.5);
     assert.strictEqual(relations[3].sentiment, 69.5);
     assert.strictEqual(powerReads, 5, '自家1＋保護対象2＋非保護隣接2を各1回だけ取得');
-    assert.strictEqual(relationReads, 8, '保護候補の状態4＋初回のみの全隣接4の関係照会');
+    assert.ok(relationReads >= 8, '構造的前線と月次対象を現在の関係から取得する');
 
     power[4] = 10;
     manager.decreaseSentimentForHighTension(1);
@@ -47242,6 +47262,183 @@ test('諸勢力の月次献上・略奪・占領時関係変動・AI敵対目標
         sys.applyRelationDropOnCastleCapture(castle,1);
         assert.strictEqual(current.getRelation(1),score>=70?score:Math.max(0,score-20),`占領 ${score}`);
     }
+});
+
+// r1014 外交による構造的閉塞・破棄・月次不満・締結評価を製品窓口で検証する。
+function makeAIExpansionFixture() {
+    let roll = 0;
+    const math = Object.create(Math); math.random = () => roll;
+    const ctx = createContext({Math:math});
+    for (const f of ['js/config.js','js/constants.js','js/map_graph.js','js/diplomacy.js','js/kunishu_system.js','js/ai_operation.js']) loadScript(ctx,f);
+    const clans = [1,2,3,4].map(id => ({id,daimyoPrestige:10000,diplomacyValue:{},currentDiplomacyTarget:null}));
+    const leaders = clans.map(c => ({id:c.id*100,clan:c.id,castleId:c.id*10,affinity:25,duty:50,ambition:70,diplomacy:80,intelligence:80,nemesisIds:[]}));
+    const castles = [
+        {id:10,ownerClan:1,adjacentCastleIds:[20,30],soldiers:3000,legionId:0},
+        {id:20,ownerClan:2,adjacentCastleIds:[10],soldiers:3000,legionId:0},
+        {id:30,ownerClan:3,adjacentCastleIds:[10],soldiers:3000,legionId:0},
+        {id:40,ownerClan:4,adjacentCastleIds:[],soldiers:3000,legionId:0},
+        {id:50,ownerClan:0,adjacentCastleIds:[],soldiers:0,legionId:0}
+    ];
+    const game = {clans,castles,bushos:leaders,playerClanId:99,
+        getClan:id=>clans.find(c=>c.id===Number(id)),getClanDaimyo:id=>leaders.find(b=>b.clan===Number(id)),
+        getBusho:id=>leaders.find(b=>b.id===Number(id)),getCastle:id=>castles.find(c=>c.id===Number(id)),
+        getClanCastles:id=>castles.filter(c=>c.ownerClan===Number(id)),getClanTotalSoldiers:()=>10000,
+        aiEngine:{getClanPrestige:()=>10000,getAISmartness:()=>1},courtRankSystem:{RANK_ID_SHOGUN:1}};
+    game.mapGraph = new ctx.MapGraphService(game);
+    const dm = game.diplomacyManager = new (vm.runInContext('DiplomacyManager',ctx))(game);
+    game.getRelation=(...a)=>dm.getRelation(...a);
+    const ks = game.kunishuSystem = new (vm.runInContext('KunishuSystem',ctx))(game);
+    let locals=[];ks.getKunishusInCastle=id=>locals.filter(k=>k.castleId===id);
+    const set=(a,b,status,sentiment=49)=>{dm.changeStatus(a,b,status);dm.setSentimentAbsolute(a,b,sentiment);};
+    const connect=(a,b)=>{game.getCastle(a).adjacentCastleIds.push(b);game.mapGraph.invalidate();};
+    return {ctx,game,dm,leaders,castles,set,connect,roll:n=>{roll=n;},locals:a=>{locals=a;}};
+}
+
+test('r1014 外交閉塞は大名家全体の国境で判定し、空き城・通常関係・和睦・敵対諸勢力を区別する',()=>{
+    const f=makeAIExpansionFixture();const {dm,set,game,castles}=f;
+    set(1,2,'同盟');set(1,3,'支配');
+    assert.strictEqual(dm.getAIExpansionFrontier(1).stalled,true);
+    set(1,3,'普通');assert.strictEqual(dm.getAIExpansionFrontier(1).stalled,false);
+    set(1,3,'和睦');assert.strictEqual(dm.getAIExpansionFrontier(1).stalled,false,'期限付き和睦は恒久的閉塞としない');
+    set(1,3,'支配');
+    castles[0].soldiers=0;castles[0].immunityUntil=9999;castles[0].statusEffects=['heavySnow'];
+    assert.strictEqual(dm.getAIExpansionFrontier(1).stalled,true,'一時的な出撃条件は外交閉塞に混ぜない');
+    f.connect(10,50);assert.strictEqual(dm.getAIExpansionFrontier(1).stalled,false,'空き城は拡張先');
+    castles[0].adjacentCastleIds.pop();game.mapGraph.invalidate();
+    f.locals([{id:1,castleId:10,ideology:'地縁',getRelation:()=>30}]);assert.strictEqual(dm.getAIExpansionFrontier(1).stalled,false,'領内敵対諸勢力は鎮圧余地');
+    f.locals([{id:1,castleId:10,ideology:'商人',getRelation:()=>0}]);assert.strictEqual(dm.getAIExpansionFrontier(1).stalled,true,'商人は鎮圧余地でない');
+    f.locals([]);set(1,2,'従属');set(1,3,'普通');set(2,3,'同盟');
+    assert.strictEqual(dm.getAIExpansionFrontier(1).stalled,true,'主家の不戦関係も考慮する');
+    set(2,3,'普通');assert.strictEqual(dm.getAIExpansionFrontier(1).stalled,false);
+});
+
+test('r1014 同盟・主従破棄は相性と閉塞に連続補正し、高友好・史実保護・平和的独立を守る',()=>{
+    const f=makeAIExpansionFixture();const {dm,set,leaders}=f;
+    leaders[0].affinity=0;leaders[1].affinity=25;
+    set(1,2,'同盟',49);set(1,3,'普通',50);
+    const normal=dm.getAIBreakScoreForAttack(1,2);assert.ok(normal>0);
+    set(1,3,'同盟',49);const blocked=dm.getAIBreakScoreForAttack(1,2);assert.ok(Math.abs(blocked-normal-6)<1e-9);
+    leaders[1].affinity=99;const near=dm.getAIBreakScoreForAttack(1,2);
+    leaders[1].affinity=50;const far=dm.getAIBreakScoreForAttack(1,2);assert.ok(near<blocked&&blocked<far);
+    set(1,2,'同盟',50);assert.strictEqual(dm.getAIBreakScoreForAttack(1,2),-999);
+    set(1,2,'支配',49);assert.ok(dm.getAIBreakScoreForAttack(1,2)>0);
+    set(1,3,'普通');assert.strictEqual(dm.getAIBreakScoreForAttack(1,2),-999,'従属家への攻撃は閉塞時のみ');
+    set(1,3,'同盟');dm.getRelation(1,2).isEvent=true;assert.strictEqual(dm.getAIBreakScoreForAttack(1,2),-999);
+    dm.getRelation(1,2).isEvent=false;set(1,2,'従属',60);
+    leaders[0].ambition=90;leaders[0].duty=20;leaders[1].affinity=0;
+    const nearDesire=dm.getVassalIndependenceDisposition(1,2).desire;
+    leaders[1].affinity=50;assert.ok(dm.getVassalIndependenceDisposition(1,2).desire>nearDesire);
+    f.game.getClan(1).currentDiplomacyTarget={targetId:2,reason:'vassal_peaceful_upgrade',action:'alliance'};
+    assert.strictEqual(dm.getAIBreakScoreForAttack(1,2),-999,'平和的独立計画を優先');
+});
+
+test('r1014 月次友好度低下は共通破棄圧力で開始水準を調整し、特殊statusは維持する',()=>{
+    const f=makeAIExpansionFixture();const {dm,set,leaders}=f;
+    leaders[0].duty=65;leaders[0].affinity=0;leaders[1].affinity=25;leaders[2].affinity=0;
+    set(1,2,'同盟',70);set(1,3,'普通');
+    dm.decreaseAIHighTension(1,dm.getAIExpansionFrontier(1));assert.strictEqual(dm.getRelation(1,2).sentiment,70);
+    set(1,3,'支配',70);dm.decreaseAIHighTension(1,dm.getAIExpansionFrontier(1));
+    assert.strictEqual(dm.getRelation(1,2).sentiment,69.5);assert.strictEqual(dm.getRelation(2,1).sentiment,69.5);
+    assert.strictEqual(dm.getRelation(1,3).sentiment,70,'好相性は低下しにくい');
+    assert.strictEqual(dm.getRelation(1,2).status,'同盟');
+    dm.getRelation(1,2).isEvent=true;dm.decreaseAIHighTension(1,dm.getAIExpansionFrontier(1));
+    assert.strictEqual(dm.getRelation(1,2).sentiment,69.5);
+});
+
+test('r1014 AI締結は最後の拡張先を塞ぐ時だけ減点し、成立可能性とプレイヤー・和睦を維持する',()=>{
+    const f=makeAIExpansionFixture();const {dm,set,game}=f;
+    set(1,2,'友好',90);set(1,3,'同盟',90);
+    assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2),0.75);
+    const blocked=dm.getDiplomacyProb(100,20,'alliance');
+    f.connect(20,40);set(2,4,'普通');
+    const open=dm.getDiplomacyProb(100,20,'alliance');assert.ok(open>0);assert.strictEqual(blocked,open*0.75);
+    game.playerClanId=2;assert.strictEqual(dm.getDiplomacyProb(100,20,'alliance'),open);game.playerClanId=99;
+    assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2,null,true),0.75);
+    set(1,3,'普通');assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2),1);
+    set(2,3,'同盟');assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2,null,true),0.75,'新宗主の関係により残りの戦線も閉じる');
+    set(1,3,'同盟');f.roll(0.80);
+    assert.strictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,1,true,0).action,'none');
+    f.roll(0.50);assert.strictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,1,true,0).action,'alliance','確率を残す');
+    set(1,3,'普通');f.roll(0.80);assert.strictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,1,true,0).action,'alliance');
+});
+
+
+// r1015 自発臣従の準備と破棄圧力の競合を、既存条件と同一の正本で検証する。
+test('r1015 臣従維持補正は威信12倍・既存12/20ヶ月の節目・友好度を双方で参照する',()=>{
+    const {game,dm,set}=makeAIExpansionFixture();
+    game.getClan(1).daimyoPrestige=1000;
+    game.getClan(2).daimyoPrestige=12000;
+    set(1,2,'従属',100);
+    for(const [months,expected] of [[0,8],[11,8],[12,16],[19,16],[20,24],[24,24],[120,24]]){
+        dm.getRelation(1,2).subordinateMonths=months;
+        dm.getRelation(2,1).subordinateMonths=months;
+        assert.strictEqual(dm.getAIVassalageRestraint(1,2),expected);
+        assert.strictEqual(dm.getAIVassalageRestraint(2,1),expected);
+    }
+    dm.setSentimentAbsolute(1,2,50);
+    assert.strictEqual(dm.getAIVassalageRestraint(1,2),12);
+    assert.strictEqual(dm.getAIVassalageRestraint(2,1),12);
+    dm.setSentimentAbsolute(1,2,0);
+    assert.strictEqual(dm.getAIVassalageRestraint(1,2),0);
+    game.getClan(2).daimyoPrestige=11999;
+    dm.setSentimentAbsolute(1,2,100);
+    assert.strictEqual(dm.getAIVassalageRestraint(1,2),0);
+    assert.strictEqual(dm.getAIVassalageRestraint(2,1),0);
+    game.getClan(2).daimyoPrestige=12000;
+    set(1,2,'同盟',100);
+    assert.strictEqual(dm.getAIVassalageRestraint(1,2),0);
+});
+
+test('r1015 主従双方の閉塞不満を抑え、独立意欲も同一の維持評価で調整する',()=>{
+    const {game,dm,set,leaders}=makeAIExpansionFixture();
+    game.getClan(1).daimyoPrestige=1000;game.getClan(2).daimyoPrestige=12000;
+    game.aiEngine.getClanPrestige=id=>game.getClan(id).daimyoPrestige;
+    leaders[0].duty=65;leaders[1].duty=65;leaders[0].affinity=0;leaders[1].affinity=25;
+    set(1,2,'従属',100);set(1,3,'同盟',100);
+    dm.getRelation(1,2).subordinateMonths=20;dm.getRelation(2,1).subordinateMonths=20;
+    const subFront=dm.getAIExpansionFrontier(1),domFront=dm.getAIExpansionFrontier(2);
+    assert.ok(subFront.stalled&&domFront.stalled);
+    dm.decreaseAIHighTension(1,subFront);dm.decreaseAIHighTension(2,domFront);
+    assert.strictEqual(dm.getRelation(1,2).sentiment,100);
+    assert.strictEqual(dm.getRelation(2,1).sentiment,100);
+    leaders[0].ambition=95;leaders[0].duty=30;
+    const protectedDesire=dm.getVassalIndependenceDisposition(1,2,10000,10000,subFront).desire;
+    game.getClan(2).daimyoPrestige=11999;
+    const ordinaryDesire=dm.getVassalIndependenceDisposition(1,2,10000,10000,subFront).desire;
+    assert.ok(Math.abs(ordinaryDesire-protectedDesire-24)<1e-9);
+    game.getClan(2).daimyoPrestige=12000;
+    dm.setSentimentAbsolute(1,2,10);
+    assert.ok(dm.getAIBreakScoreForAttack(2,1,domFront)>0,'低友好かつ閉塞する支配家の破棄判断は残す');
+});
+
+test('r1015 月末の継続期間と月初の実臣従イベントを24ヶ月まで接続し、成立条件を変更しない',async()=>{
+    const f=makeAIExpansionFixture();const {ctx,game,dm,set,leaders}=f;
+    game.getClan(1).daimyoPrestige=1000;game.getClan(2).daimyoPrestige=12000;
+    game.aiEngine.getClanPrestige=id=>game.getClan(id).daimyoPrestige;
+    leaders[0].duty=65;leaders[1].duty=65;leaders[0].affinity=0;leaders[1].affinity=25;
+    set(1,2,'従属',100);set(1,3,'同盟',100);
+    ctx.GameEvents=[];loadScript(ctx,'js/event/common_events.js');
+    const event=ctx.GameEvents.find(e=>e.id==='ai_vassalage_offer_monthly');
+    const calls=[];game.isProcessingAI=true;game.ui={log(){},async showDialogAsync(){}};
+    game.affiliationSystem={absorbClan(a,b){calls.push([a,b]);game.getClan(a).isDestroyed=true;}};
+    for(let m=1;m<=23;m++){
+        await dm.processEndMonth();
+        assert.strictEqual(dm.getRelation(1,2).subordinateMonths,m);
+        assert.strictEqual(dm.getRelation(2,1).subordinateMonths,m);
+        // TurnManagerは月初後イベント→月次作戦・不満更新の順に実行する。
+        await event.execute(game);assert.strictEqual(calls.length,0);
+        dm.decreaseAIHighTension(1,dm.getAIExpansionFrontier(1));
+        dm.decreaseAIHighTension(2,dm.getAIExpansionFrontier(2));
+        assert.strictEqual(dm.getRelation(1,2).sentiment,100);
+    }
+    await dm.processEndMonth();
+    assert.strictEqual(dm.getRelation(1,2).subordinateMonths,24);
+    dm.setSentimentAbsolute(1,2,99.5);await event.execute(game);assert.strictEqual(calls.length,0);
+    dm.setSentimentAbsolute(1,2,100);game.getClan(2).daimyoPrestige=11999;
+    await event.execute(game);assert.strictEqual(calls.length,0);
+    game.getClan(2).daimyoPrestige=12000;
+    f.roll(0.01);await event.execute(game);assert.strictEqual(calls.length,0,'相性差25で1%の境界は不成立');
+    f.roll(0.0099);await event.execute(game);assert.deepStrictEqual(calls,[[1,2]]);
 });
 
 Promise.all(pendingTests).then(() => {

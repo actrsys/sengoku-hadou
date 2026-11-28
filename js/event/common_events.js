@@ -2130,12 +2130,11 @@ window.GameEvents.push({
                         const targetDaimyo = game.getClanDaimyo(targetId);
                         if (!targetClan || targetClan.isDestroyed || !targetDaimyo) return;
 
-                        // 従属・支配期間のカウントが24未満なら飛ばします
-                        if (diplomacyData.subordinateMonths < 24) return;
-                        // 相手との関係値が100じゃないなら飛ばします
-                        if (diplomacyData.sentiment !== 100) return;
-                        // 相手の威信が自分の威信の12倍未満なら飛ばします
-                        if (targetClan.daimyoPrestige < clan.daimyoPrestige * 12) return;
+                        // AIの臣従準備と共通の威信差・継続期間を参照する。
+                        const cfg = window.GameConfig.Main.Diplomacy.Vassalage;
+                        const months = window.DiplomacyRules.getVassalageProgress(diplomacyData,
+                            clan.daimyoPrestige, targetClan.daimyoPrestige);
+                        if (months === null || months < cfg.MinimumMonths || diplomacyData.sentiment !== cfg.RequiredSentiment) return;
 
                         // 大名同士の相性のズレを計算します（0〜50の数字になります）
                         const affDiff = PersonnelRules.calcAffinityDiff(targetDaimyo.affinity, aiDaimyo.affinity);
@@ -2143,7 +2142,7 @@ window.GameEvents.push({
                         // 確率の計算です（相性差50で0%、0で2%になります）
                         let prob = 2.0 * (1.0 - (affDiff / 50));
                         // さらに、従属期間が長いほど確率をアップさせます（最大3%まで）
-                        prob += Math.min(3.0, Math.max(0, diplomacyData.subordinateMonths - 24) * 0.03);
+                        prob += Math.min(3.0, Math.max(0, months - cfg.MinimumMonths) * 0.03);
 
                         // サイコロを振って当たった場合、臣従先の候補に入れます
                         if (Math.random() * 100 < prob) {

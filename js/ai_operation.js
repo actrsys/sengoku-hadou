@@ -362,12 +362,12 @@ class AIOperationManager {
 
             // ★変更：外交などの全体方針は、プレイヤー大名家以外の時だけAIに考えさせます
             if (!isPlayerClan) {
-                // ★追加：毎月、同盟や自分を支配している相手への不満を溜める魔法です！
-                const directNeighborClanIds = this.decreaseSentimentForHighTension(clan.id);
+                // 月初の外交的不満を更新し、同じ前線情報で外交計画を立てる。
+                const expansionFrontier = this.decreaseSentimentForHighTension(clan.id);
 
                 // 友好度は更新されても隣接勢力の顔ぶれは変わらないため、同じ順序で渡す。
                 // 外交状態の判定は後段の専門処理で改めて行う。
-                this.thinkMonthlyDiplomacy(clan, directNeighborClanIds);
+                this.thinkMonthlyDiplomacy(clan, expansionFrontier);
             }
             if (this.game && typeof this.game.writeSystemDiagnostic === 'function') {
                 this.game.writeSystemDiagnostic(`month_start:operations:clan_${clan.id}:diplomacy_done`);
@@ -635,76 +635,11 @@ class AIOperationManager {
         }
     }
 
-    // 月初外交の二段階で重複していた隣接勢力収集の共通窓口。
-    // 元の拠点配列・隣接配列の走査順とownerClanの厳密比較を維持する。
-    // 関係・威信など変動する情報は収集しない。
-    _collectDirectNeighborClanIds(clanId) {
-        const neighboringClanIds = new Set();
-        this.game.getClanCastles(clanId).forEach(myCastle => {
-            const adjacentIds = this._getAdjacentIds(myCastle);
-            if (adjacentIds.length) {
-                adjacentIds.forEach(adjId => {
-                    const adjCastle = this.game.getCastle(adjId);
-                    if (adjCastle && adjCastle.ownerClan !== 0 && adjCastle.ownerClan !== clanId) {
-                        neighboringClanIds.add(adjCastle.ownerClan);
-                    }
-                });
-            }
-        });
-        return [...neighboringClanIds];
-    }
-
-    // ★追加：同盟や支配されている相手に攻撃したいけど友好度が高くて我慢している時に、友好度を1下げる魔法です
+    // 月初不満と外交計画は同一の構造的前線を共有する。既存のAI隣接順を保つ。
     decreaseSentimentForHighTension(clanId) {
-        const myPower = this.game.aiEngine.getClanPrestige(clanId);
-        const myDaimyo = this.game.getClanDaimyo(clanId) || { duty: 50 };
-
-        const adjacentClans = this._collectDirectNeighborClanIds(clanId);
-        // 同じ不満判定中に変わるのは友好度だけで、隣接勢力と威信の比較対象は不変。
-        // 対象が実際に見つかった時だけ初回計算し、後続の同盟・主家にも同じ値を使う。
-        // 月や勢力をまたいで保持せず、各相手の友好度・statusは従来どおりその都度読む。
-        let minEnemyPower = -1;
-        let enemyPowerChecked = false;
-
-        adjacentClans.forEach(targetClanId => {
-            const rel = this.game.getRelation(clanId, targetClanId);
-            // 相手が「同盟」か、自分を支配している（自分の視点で相手が「支配」）場合で、友好度が50以上
-            // ★追加：ただし、イベントによる関係（isEvent）の場合はストレスを溜めません
-            if (rel && (rel.status === '同盟' || rel.status === '支配') && rel.sentiment >= 50 && !rel.isEvent) {
-                const targetPower = this.game.aiEngine.getClanPrestige(targetClanId);
-                
-                let breakScore = 0;
-                if (!enemyPowerChecked) {
-                    adjacentClans.forEach(cId => {
-                        const r = this.game.getRelation(clanId, cId);
-                        if (r && !window.DiplomacyRules.isAllianceOrVassal(r.status)) {
-                            const p = this.game.aiEngine.getClanPrestige(cId);
-                            if (minEnemyPower === -1 || p < minEnemyPower) {
-                                minEnemyPower = p;
-                            }
-                        }
-                    });
-                    enemyPowerChecked = true;
-                }
-
-                let comparePower = minEnemyPower !== -1 ? minEnemyPower : myPower;
-                const powerRatio = targetPower / comparePower;
-                
-                // 相手が相対的に弱いほど攻撃したくなります
-                if (powerRatio < 1.0) {
-                    breakScore += (1.0 - powerRatio) * 2.5;
-                }
-                
-                // 自分の義理が低いほど攻撃したくなります
-                breakScore += (50 - myDaimyo.duty) * 0.3;
-
-                // 攻撃したいスコア（0より大きい）なら、我慢しているストレスで友好度を1下げます！
-                if (breakScore > 0) {
-                    this.game.diplomacyManager.updateSentiment(clanId, targetClanId, -0.5);
-                }
-            }
-        });
-        return adjacentClans;
+        const frontier = this.game.diplomacyManager.getAIExpansionFrontier(clanId, castle => this._getAdjacentIds(castle));
+        this.game.diplomacyManager.decreaseAIHighTension(clanId, frontier);
+        return frontier;
     }
 
     // ★ここから追加：徴兵用の拠点を選ぶ魔法です
@@ -785,7 +720,7 @@ class AIOperationManager {
     }
 
     // ★今回追加：毎月1回だけ、大名家として外交の狙いを1つに絞って覚えておく魔法です！
-    thinkMonthlyDiplomacy(clan, directNeighborClanIds = null) {
+    thinkMonthlyDiplomacy(clan, expansionFrontier = null) {
         // 一旦、今までの記憶を忘れます
         clan.currentDiplomacyTarget = null;
 
@@ -796,8 +731,8 @@ class AIOperationManager {
 
         // 毎月の不満更新で収集済みなら同じ順序の配列を使う。
         // 単独での外交判断も既存の入口を維持し、未指定時だけ再収集する。
-        const directNeighbors = Array.isArray(directNeighborClanIds)
-            ? directNeighborClanIds : this._collectDirectNeighborClanIds(myClanId);
+        const frontier = expansionFrontier || this.game.diplomacyManager.getAIExpansionFrontier(myClanId, castle => this._getAdjacentIds(castle));
+        const directNeighbors = frontier.neighborClanIds;
         let diplomacyCandidates = [...directNeighbors];
 
         // 従属先とは領地が離れていても主従関係そのものが外交経路になる。
@@ -865,7 +800,7 @@ class AIOperationManager {
             // 外交の専門部署に、この相手に何をするか相談します
             const decision = this.game.diplomacyManager.determineAIDiplomacyAction(
                 myClanId, targetClanId, myPower, targetClanTotal, perceivedTargetTotal, 
-                myDaimyo.duty, smartness, targetData.isStrategicPartner, allyCount
+                myDaimyo.duty, smartness, targetData.isStrategicPartner, allyCount, frontier
             );
 
             // もし「何もしない」以外なら、これを今月の目標に決定します！
@@ -1075,9 +1010,11 @@ class AIOperationManager {
                 const isProtected = rel && this.game.diplomacyManager.isNonAggression(rel.status);
                 
                 // ★書き換え：同盟国と従属先も、破棄して攻撃する候補として特別に入れます！
-                // ただし和睦期間中や、自分が支配している相手には攻め込みません
+                // 和睦は除外し、支配先は外交閉塞時のみ破棄評価へ進めます
                 if (isProtected) {
-                    if (rel.status === '和睦' || rel.status === '支配') return false; 
+                    if (rel.status === '和睦') return false;
+                    if (rel.status === '支配' && !this.game.diplomacyManager.getAIExpansionBonus(clanId, target.ownerClan,
+                        operationDecisionContext.expansionFrontier ||= this.game.diplomacyManager.getAIExpansionFrontier(clanId))) return false; 
                 } else if ((target.immunityUntil || 0) >= this.game.getCurrentTurnId()) {
                     return false;
                 }

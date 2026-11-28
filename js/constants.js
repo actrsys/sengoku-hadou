@@ -116,6 +116,15 @@ window.DiplomacyRules = Object.freeze({
         return status === S.DOMINANT || status === S.SUBORDINATE;
     },
 
+    // 自発臣従の威信差を満たす従属関係の継続月数。対象外はnull。
+    getVassalageProgress(relation, subordinatePrestige, dominantPrestige) {
+        const cfg = window.GameConfig.Main.Diplomacy.Vassalage;
+        if (!relation || relation.status !== window.GameConstants.DiplomacyStatus.SUBORDINATE
+            || !Number.isFinite(subordinatePrestige) || !Number.isFinite(dominantPrestige)
+            || dominantPrestige < subordinatePrestige * cfg.PrestigeRatio) return null;
+        return Number(relation.subordinateMonths || 0);
+    },
+
     isHostile(status) {
         return status === window.GameConstants.DiplomacyStatus.HOSTILE;
     },

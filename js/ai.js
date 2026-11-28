@@ -270,9 +270,9 @@ class AIEngine {
                                             const rel = this.game.getRelation(castle.ownerClan, targetCastle.ownerClan);
                                             
                                             // ★今回変更：もし出陣のタイミングで相手が「同盟」や「従属」なら、破棄できるか最終確認します！
-                                            if (rel && (rel.status === '同盟' || rel.status === '従属')) {
-                                                // ★修正：同盟の場合、友好度が50以上の「仲良し」なら絶対に破棄しません（作戦中止）
-                                                if (rel.status === '同盟' && rel.sentiment >= 50) {
+                                            if (rel && window.DiplomacyRules.isAllianceOrVassal(rel.status)) {
+                                                // 計画時と同じ破棄評価を、出撃直前の外交状況で再確認する。
+                                                if (this.game.diplomacyManager.getAIBreakScoreForAttack(castle.ownerClan, targetCastle.ownerClan) <= 0) {
                                                     isStillEnemy = false; 
                                                 } else if (isHeavySnow) {
                                                     // 大雪なら作戦は保持するが、同盟・従属は破棄しない。
@@ -295,6 +295,8 @@ class AIEngine {
                                                         breakMsg = `${myClanName}が${targetClanName}との同盟を破棄しました！`;
                                                     } else if (rel.status === '従属') {
                                                         breakMsg = `${myClanName}が${targetClanName}の従属下から独立しました！`;
+                                                    } else if (rel.status === '支配') {
+                                                        breakMsg = `${myClanName}が${targetClanName}との主従関係を破棄しました！`;
                                                     }
                                                     
                                                     // 画面のログ（文字の履歴）やダイアログにお知らせを出します
@@ -858,25 +860,8 @@ class AIEngine {
             return count;
         };
 
-        // 同盟破棄の比較だけが必要とする隣接拠点リスト。重複も元の順序も保持し、
-        // 同じ攻撃判断で複数の同盟候補を比較する際だけ再利用する。
-        let breakAllianceNeighborCastles = null;
-        const getBreakAllianceNeighborCastles = () => {
-            if (breakAllianceNeighborCastles !== null) return breakAllianceNeighborCastles;
-            const neighbors = [];
-            myClanCastles.forEach(myC => {
-                if (myC.adjacentCastleIds) {
-                    myC.adjacentCastleIds.forEach(adjId => {
-                        const adjCastle = this.game.getCastle(adjId);
-                        if (adjCastle && adjCastle.ownerClan !== 0 && adjCastle.ownerClan !== myCastle.ownerClan) {
-                            neighbors.push(adjCastle);
-                        }
-                    });
-                }
-            });
-            breakAllianceNeighborCastles = neighbors;
-            return neighbors;
-        };
+        // 同一作戦生成中だけ構造的な前線情報を共有する。
+        let expansionFrontier = operationDecisionContext?.expansionFrontier || null;
 
         enemies.forEach(target => {
             // ★目的地が大雪か調べます！
@@ -981,13 +966,12 @@ class AIEngine {
             }
             
             // ★今回追加：もし相手が同盟国や従属先だったら、特別に「破棄して攻撃するかのスコア」を計算します！
-            if (rel && (rel.status === '同盟' || rel.status === '従属')) {
-                const neighborCastles = getBreakAllianceNeighborCastles();
-
-                const myPower = this.getClanPrestige(myCastle.ownerClan);
-                const targetPower = this.getClanPrestige(target.ownerClan);
-                
-                let breakScore = this.game.diplomacyManager.calcBreakAllianceScore(myCastle.ownerClan, target.ownerClan, myPower, targetPower, myDaimyo.duty, neighborCastles);
+            if (rel && window.DiplomacyRules.isAllianceOrVassal(rel.status)) {
+                if (!expansionFrontier) {
+                    expansionFrontier = this.game.diplomacyManager.getAIExpansionFrontier(myCastle.ownerClan);
+                    if (operationDecisionContext) operationDecisionContext.expansionFrontier = expansionFrontier;
+                }
+                const breakScore = this.game.diplomacyManager.getAIBreakScoreForAttack(myCastle.ownerClan, target.ownerClan, expansionFrontier);
 
                 // もしスコアが足切り（マイナス）なら、この相手は諦めて次の相手を計算します
                 if (breakScore <= 0) {

@@ -859,20 +859,12 @@ class DiplomacyManager {
             }
 
             // ★追加：臣従イベントを目指す相手への優先度（スコア）アップ！
-            if (rel.status === '従属' && rel.sentiment < 100) {
-                const myClanData = this.game.getClan(myClanId);
-                const targetClanData = this.game.getClan(targetClanId);
-                if (myClanData && targetClanData) {
-                    // 相手の威信が自分の12倍以上あるかを調べます
-                    if (targetClanData.daimyoPrestige >= myClanData.daimyoPrestige * 12) {
-                        // 従属期間が長いほど、臣従を急ぐためスコアを高くします
-                        if ((rel.subordinateMonths || 0) >= 20) {
-                            priority += 150; // 24ヶ月に近いので大きく加点して最優先に！
-                        } else if ((rel.subordinateMonths || 0) >= 12) {
-                            priority += 50;  // 期間が近づいてきたら少し加点して意識し始めます
-                        }
-                    }
-                }
+            const vassalageCfg = window.GameConfig.Main.Diplomacy.Vassalage;
+            if (rel.status === '従属' && rel.sentiment < vassalageCfg.RequiredSentiment) {
+                const months = window.DiplomacyRules.getVassalageProgress(rel,
+                    this.game.getClan(myClanId)?.daimyoPrestige, this.game.getClan(targetClanId)?.daimyoPrestige);
+                if (months !== null && months >= vassalageCfg.PreparationMonths) priority += 150;
+                else if (months !== null && months >= vassalageCfg.EarlyMonths) priority += 50;
             }
             
             diplomacyTargets.push({ 
@@ -1080,6 +1072,9 @@ class DiplomacyManager {
             }
         }
 
+        if (finalProb > 0 && (type === 'alliance' || type === 'subordinate' || type === 'dominate')) {
+            finalProb *= this.getAIClosingFrontMultiplier(targetClanId, doerClanId, null, type === 'dominate');
+        }
         return finalProb;
     }
     
@@ -3631,7 +3626,7 @@ class DiplomacyManager {
         return (Math.random() * 100) < prob;
     }
 
-    getVassalIndependenceDisposition(subordinateClanId, dominantClanId, subordinatePower = null, dominantPower = null) {
+    getVassalIndependenceDisposition(subordinateClanId, dominantClanId, subordinatePower = null, dominantPower = null, frontier = null) {
         const rel = this.getRelation(subordinateClanId, dominantClanId);
         if (!rel || rel.status !== window.GameConstants.DiplomacyStatus.SUBORDINATE || rel.isEvent) {
             return { desire: 0, peacefulPreference: 100, wantsIndependence: false, prefersPeaceful: true };
@@ -3656,6 +3651,9 @@ class DiplomacyManager {
             + lowSentimentBonus
             + monthsBonus
             - duty * cfg.DutyRestraintWeight
+            + this.getAIBreakAffinityBonus(subordinateClanId, dominantClanId)
+            + this.getAIExpansionBonus(subordinateClanId, dominantClanId, frontier || this.getAIExpansionFrontier(subordinateClanId))
+            - this.getAIVassalageRestraint(subordinateClanId, dominantClanId, rel)
         ));
 
         let peacefulPreference = duty * cfg.PeacefulDutyWeight
@@ -3679,7 +3677,7 @@ class DiplomacyManager {
      * AIが特定の相手に対して、どの外交コマンドを実行するか判定して返す魔法です
      */
      
-    determineAIDiplomacyAction(myClanId, targetClanId, myPower, targetClanTotal, perceivedTargetTotal, myDaimyoDuty, smartness, isStrategicPartner, allyCount) {
+    determineAIDiplomacyAction(myClanId, targetClanId, myPower, targetClanTotal, perceivedTargetTotal, myDaimyoDuty, smartness, isStrategicPartner, allyCount, expansionFrontier = null) {
         const rel = this.getRelation(myClanId, targetClanId);
 
         // ★追加：相手の大名から「宿敵」として恨まれている場合、交渉しても失敗しやすいので外交対象から外します！
@@ -3693,7 +3691,7 @@ class DiplomacyManager {
         // 従属家が対等化を望む場合、義理が高いほどいきなり主家へ刃を向けず、
         // まず親善を重ねてから「従属→同盟」への平和的な格上げを申し入れる。
         if (rel && rel.status === window.GameConstants.DiplomacyStatus.SUBORDINATE && !rel.isEvent) {
-            const disposition = this.getVassalIndependenceDisposition(myClanId, targetClanId, myPower, targetClanTotal);
+            const disposition = this.getVassalIndependenceDisposition(myClanId, targetClanId, myPower, targetClanTotal, expansionFrontier);
             if (disposition.wantsIndependence && disposition.prefersPeaceful) {
                 const cfg = window.AIParams.AI.VassalIndependence;
                 const excessDesire = Math.max(0, disposition.desire - cfg.DesireThreshold);
@@ -3884,7 +3882,7 @@ class DiplomacyManager {
                 }
             }
 
-            if (isDirectlyAdjacent && isSafeToDominate && Math.random() < 0.05) { 
+            if (isDirectlyAdjacent && isSafeToDominate && Math.random() < 0.05 * this.getAIClosingFrontMultiplier(myClanId, targetClanId, expansionFrontier)) { 
                 return { action: 'dominate', gold: 0 };
             }
         }
@@ -3892,15 +3890,12 @@ class DiplomacyManager {
         // 親善・同盟の判定
         // ★修正：同盟や支配・従属状態の相手でも、条件を満たせば親善を行うようにしました！
 
-        // ★追加：臣従イベントの条件（相手の威信12倍以上、従属期間20ヶ月以上）を満たしているか調べます
-        let isAimingVassalage = false;
-        if (rel.status === '従属' && rel.sentiment < 100) {
-            const myClanData = this.game.getClan(myClanId);
-            const targetClanData = this.game.getClan(targetClanId);
-            if (myClanData && targetClanData && targetClanData.daimyoPrestige >= myClanData.daimyoPrestige * 12 && (rel.subordinateMonths || 0) >= 20) {
-                isAimingVassalage = true;
-            }
-        }
+        // 自発臣従の準備時期はイベントと同じ威信条件・継続期間から判断する。
+        const vassalageCfg = window.GameConfig.Main.Diplomacy.Vassalage;
+        const vassalageMonths = window.DiplomacyRules.getVassalageProgress(rel,
+            this.game.getClan(myClanId)?.daimyoPrestige, this.game.getClan(targetClanId)?.daimyoPrestige);
+        const isAimingVassalage = vassalageMonths !== null && vassalageMonths >= vassalageCfg.PreparationMonths
+            && rel.sentiment < vassalageCfg.RequiredSentiment;
         
         // ★修正：臣従を目指している場合も、外交の土俵に上がれるように条件に追加します
         if (myPower < perceivedTargetTotal * 0.8 || isStrategicPartner || isAimingVassalage) {
@@ -4001,7 +3996,8 @@ class DiplomacyManager {
                 } else if (rel.sentiment > allianceThreshold) {
                      // ★追加：すでに同盟や支配をしている相手には、新しく「同盟」の提案はしません
                      if (!window.DiplomacyRules.isAllianceOrVassal(rel.status)) {
-                         return { action: 'alliance', gold: 0 };
+                         const multiplier = this.getAIClosingFrontMultiplier(myClanId, targetClanId, expansionFrontier);
+                         if (multiplier === 1 || Math.random() < multiplier) return { action: 'alliance', gold: 0 };
                      }
                 }
             }
@@ -4010,74 +4006,153 @@ class DiplomacyManager {
         return { action: 'none', gold: 0 };
     }
     
-    /**
-     * ★今回追加：同盟や従属を破棄して攻撃する時の、破棄スコア（やりたさ）を計算する魔法です！
-     * いままでの確率の計算式をそのまま使って、100点満点のスコアにしてお返しします。
-     */
-    calcBreakAllianceScore(myClanId, targetClanId, myPower, targetClanTotal, myDaimyoDuty, neighbors) {
-        const rel = this.getRelation(myClanId, targetClanId);
-        if (!rel) return -999;
-
-        // 自分が相手に従属している時の独立判断。
-        // 野望が低い大名は独立そのものを考えにくく、義理が高い大名は同盟格上げを優先して直接攻撃を抑える。
-        if (rel.status === '従属') {
-            const myClan = this.game.getClan(myClanId);
-            const diplomacyPlan = myClan && myClan.currentDiplomacyTarget;
-            if (diplomacyPlan
-                && Number(diplomacyPlan.targetId) === Number(targetClanId)
-                && diplomacyPlan.reason === 'vassal_peaceful_upgrade'
-                && (diplomacyPlan.action === 'goodwill' || diplomacyPlan.action === 'alliance')) {
-                return -999;
+    // 大名家全体の構造的な攻撃余地。雪・兵力・行動済み・一時的な和睦や免疫は
+    // 永続的な外交封鎖と区別する。領内の敵対非商人諸勢力と空き城も攻撃余地とする。
+    getAIExpansionFrontier(clanId, adjacentIdsFor = null) {
+        const id = Number(clanId);
+        const own = this.game.getClanCastles ? this.game.getClanCastles(id) : [];
+        const neighbors = new Set();
+        let otherTarget = false;
+        for (const castle of own) {
+            const adjacentIds = adjacentIdsFor ? adjacentIdsFor(castle) : MapGraphService.getAdjacentIds(this.game, castle);
+            for (const adjacentId of adjacentIds) {
+                const adjacent = this.game.getCastle(adjacentId);
+                if (!adjacent || Number(adjacent.ownerClan) === id) continue;
+                const owner = Number(adjacent.ownerClan);
+                if (owner === 0) otherTarget = true;
+                else if (owner > 0) {
+                    const clan = this.game.getClan(owner);
+                    if (clan && !clan.isDestroyed) neighbors.add(owner);
+                }
             }
+            if (this.game.kunishuSystem && this.game.kunishuSystem.getKunishusInCastle(castle.id).some(k =>
+                window.DiplomacyRules.isHostile(window.DiplomacyRules.getBasicStatusForSentiment(k.getRelation(id)))
+                && this.game.kunishuSystem.getSubjugationEligibility(k, id, castle, new Set([Number(castle.id)])).eligible)) {
+                otherTarget = true;
+            }
+        }
+        const ownRelations = this.game.getClan(id)?.diplomacyValue;
+        const boss = (this.game.clans || []).find(c => c && Number(c.id) > 0 && Number(c.id) !== id && !c.isDestroyed
+            && (ownRelations?.[c.id]?.status === '従属'
+                || c.diplomacyValue?.[id]?.status === '支配'));
+        const openClanIds = [...neighbors].filter(target => {
+            const rel = this.getRelation(id, target);
+            // 和睦は期限が来れば攻撃余地へ戻るため、閉塞の理由にしない。
+            if (rel && window.DiplomacyRules.isAllianceOrVassal(rel.status)) return false;
+            if (boss && Number(boss.id) !== target && window.DiplomacyRules.isAllianceOrVassal(this.getRelation(boss.id, target)?.status)) return false;
+            return true;
+        });
+        return { neighborClanIds: [...neighbors], openClanIds, otherTarget,
+            stalled: neighbors.size > 0 && openClanIds.length === 0 && !otherTarget };
+    }
 
-            const disposition = this.getVassalIndependenceDisposition(myClanId, targetClanId, myPower, targetClanTotal);
+    // 既存の円環相性差を利用。人物不明の場合は相性補正なし。
+    getAIBreakAffinityBonus(clanId, targetId) {
+        const a = this.game.getClanDaimyo(clanId), b = this.game.getClanDaimyo(targetId);
+        if (!a || !b || a.affinity == null || b.affinity == null) return 0;
+        return (PersonnelRules.calcAffinityDiff(a.affinity, b.affinity) - 25) * window.AIParams.AI.DiplomaticExpansion.AffinityWeight;
+    }
+
+    getAIExpansionBonus(clanId, targetId, frontier) {
+        return Number(clanId) !== Number(this.game.playerClanId) && frontier.stalled
+            && frontier.neighborClanIds.includes(Number(targetId)) ? window.AIParams.AI.DiplomaticExpansion.BlockedBonus : 0;
+    }
+
+    // 臣従可能な威信差にある主従関係の維持評価。支配側・従属側の双方で
+    // 同じ従属側の継続月数を参照し、同盟や威信差不足には適用しない。
+    getAIVassalageRestraint(clanId, targetId, rel = this.getRelation(clanId, targetId)) {
+        if (!rel || !window.DiplomacyRules.isVassalRelation(rel.status)) return 0;
+        const isDominant = rel.status === window.GameConstants.DiplomacyStatus.DOMINANT;
+        const subId = isDominant ? targetId : clanId;
+        const domId = isDominant ? clanId : targetId;
+        const sub = this.game.getClan(subId), dom = this.game.getClan(domId);
+        if (!sub || !dom || sub.isDestroyed || dom.isDestroyed) return 0;
+        const subRel = isDominant ? this.getRelation(subId, domId) : rel;
+        const months = window.DiplomacyRules.getVassalageProgress(subRel, sub.daimyoPrestige, dom.daimyoPrestige);
+        if (months === null) return 0;
+        const cfg = window.GameConfig.Main.Diplomacy.Vassalage;
+        const restraint = window.AIParams.AI.DiplomaticExpansion.VassalageRestraint;
+        const base = months >= cfg.PreparationMonths ? restraint.Preparation
+            : months >= cfg.EarlyMonths ? restraint.Early : restraint.Initial;
+        return base * Math.max(0, Math.min(1, Number(subRel.sentiment) / cfg.RequiredSentiment));
+    }
+
+    // 同盟破棄と月次不満は同一の基礎評価を使用。友好度による破棄加点は別段階。
+    calcAIBreakPressure(clanId, targetId, myPower, targetPower, duty, frontier, minEnemyPower) {
+        const ratio = targetPower / Math.max(1, minEnemyPower ?? myPower);
+        return Math.max(0, 1 - ratio) * 2.5 + (50 - duty) * 0.3
+            + this.getAIBreakAffinityBonus(clanId, targetId) + this.getAIExpansionBonus(clanId, targetId, frontier)
+            - this.getAIVassalageRestraint(clanId, targetId);
+    }
+
+    getAIMinFrontPower(frontier) {
+        if (Object.prototype.hasOwnProperty.call(frontier, 'minEnemyPower')) return frontier.minEnemyPower;
+        let min = null;
+        for (const id of frontier.openClanIds) {
+            const power = this.game.aiEngine.getClanPrestige(id);
+            min = min === null ? power : Math.min(min, power);
+        }
+        frontier.minEnemyPower = min;
+        return min;
+    }
+
+    // 最後の攻撃余地を恒久的な不可侵関係で閉じる場合だけ、外交の評価を緩やかに下げる。
+    getAIClosingFrontMultiplier(clanId, targetId, frontier = null, becomesSubordinate = false) {
+        if (Number(clanId) === Number(this.game.playerClanId)) return 1;
+        const state = frontier || this.getAIExpansionFrontier(clanId);
+        if (state.otherTarget || !state.openClanIds.length) return 1;
+        const remaining = state.openClanIds.filter(id => id !== Number(targetId) && !(becomesSubordinate
+            && window.DiplomacyRules.isAllianceOrVassal(this.getRelation(targetId, id)?.status)));
+        return remaining.length === 0 ? window.AIParams.AI.DiplomaticExpansion.ClosingFrontMultiplier : 1;
+    }
+
+    // 月初の不満更新。特殊外交statusを直接変更しない。
+    decreaseAIHighTension(clanId, frontier) {
+        const cfg = window.AIParams.AI.DiplomaticExpansion;
+        const myPower = this.game.aiEngine.getClanPrestige(clanId);
+        const duty = this.game.getClanDaimyo(clanId)?.duty ?? 50;
+        for (const targetId of frontier.neighborClanIds) {
+            const rel = this.getRelation(clanId, targetId);
+            if (!rel || rel.isEvent || !window.DiplomacyRules.isAllianceOrVassal(rel.status) || rel.sentiment < cfg.BreakSentiment) continue;
+            const targetPower = this.game.aiEngine.getClanPrestige(targetId);
+            if (this.calcAIBreakPressure(clanId, targetId, myPower, targetPower, duty, frontier, this.getAIMinFrontPower(frontier)) > 0) {
+                this.updateSentiment(clanId, targetId, -cfg.TensionMonthlyDrop);
+            }
+        }
+    }
+
+    /** 破棄判断の正本。計画・出撃直前で共用する。 */
+    calcBreakAllianceScore(myClanId, targetClanId, myPower, targetClanTotal, myDaimyoDuty, frontier = null) {
+        const rel = this.getRelation(myClanId, targetClanId);
+        if (!rel || rel.isEvent) return -999;
+        const cfg = window.AIParams.AI.DiplomaticExpansion;
+        const state = frontier || this.getAIExpansionFrontier(myClanId);
+
+        if (rel.status === '従属') {
+            const plan = this.game.getClan(myClanId)?.currentDiplomacyTarget;
+            if (plan && Number(plan.targetId) === Number(targetClanId) && plan.reason === 'vassal_peaceful_upgrade'
+                && (plan.action === 'goodwill' || plan.action === 'alliance')) return -999;
+            const disposition = this.getVassalIndependenceDisposition(myClanId, targetClanId, myPower, targetClanTotal, state);
             if (!disposition.wantsIndependence) return -999;
-
-            const cfg = window.AIParams.AI.VassalIndependence;
-            let directness = 1 - (disposition.duty / 100) * cfg.DirectBreakDutySuppression;
+            const independence = window.AIParams.AI.VassalIndependence;
+            let directness = 1 - (disposition.duty / 100) * independence.DirectBreakDutySuppression;
             if (disposition.prefersPeaceful) directness *= 0.45;
-            const score = (15 + Math.max(0, disposition.desire - cfg.DesireThreshold)) * directness;
+            const score = (15 + Math.max(0, disposition.desire - independence.DesireThreshold)) * directness;
             return score > 0 ? score : -999;
         }
+        if (rel.status !== '同盟' && rel.status !== '支配') return -999;
+        if (rel.sentiment >= cfg.BreakSentiment) return -999;
+        const dominant = rel.status === '支配';
+        if (dominant && !this.getAIExpansionBonus(myClanId, targetClanId, state)) return -999;
+        const score = this.calcAIBreakPressure(myClanId, targetClanId, myPower, targetClanTotal, myDaimyoDuty, state, this.getAIMinFrontPower(state))
+            + (cfg.BreakSentiment - rel.sentiment) * 0.3 - (dominant ? cfg.DominantBreakPenalty : 0);
+        return score > 0 ? score : -999;
+    }
 
-        // 相手が同盟している時の計算です
-        if (rel.status === '同盟') {
-            if (rel.sentiment >= 50) return -999; // 仲良し度50以上なら絶対に裏切りません！
-
-            let breakScore = 0; 
-            let minEnemyPower = -1; 
-            
-            const uniqueClans = [...new Set(neighbors.map(c => c.ownerClan))];
-            uniqueClans.forEach(clanId => {
-                const clan = this.game.getClan(clanId);
-                if (!clan || clan.isDestroyed) return;
-                
-                const r = this.getRelation(myClanId, clanId);
-                if (r && !window.DiplomacyRules.isAllianceOrVassal(r.status)) {
-                    const p = Math.max(1, clan.daimyoPrestige);
-                    if (minEnemyPower === -1 || p < minEnemyPower) {
-                        minEnemyPower = p;
-                    }
-                }
-            });
-
-            let comparePower = minEnemyPower !== -1 ? minEnemyPower : myPower;
-            const powerRatio = targetClanTotal / comparePower;
-            
-            if (powerRatio < 1.0) {
-                breakScore += (1.0 - powerRatio) * 2.5; // (0.025 * 100)
-            }
-
-            if (rel.sentiment < 50) {
-                breakScore += (50 - rel.sentiment) * 0.3; 
-            }
-
-            breakScore += (50 - myDaimyoDuty) * 0.3;
-
-            return breakScore > 0 ? breakScore : -999;
-        }
-
-        return -999;
+    getAIBreakScoreForAttack(clanId, targetId, frontier = null) {
+        const duty = this.game.getClanDaimyo(clanId)?.duty ?? 50;
+        return this.calcBreakAllianceScore(clanId, targetId, this.game.aiEngine.getClanPrestige(clanId),
+            this.game.aiEngine.getClanPrestige(targetId), duty, frontier);
     }
 
     /**
