@@ -884,18 +884,7 @@ class AIOperationManager {
             return;
         }
         
-        // 親大名は存続勢力だけから探す。滅亡した旧主への外交記録は
-        // 履歴として残り得るが、現在の主家による不戦判定に使わない。
-        let myBossId = 0;
-        for (const c of this.game.clans) {
-            if (c && c.id !== clanId && !c.isDestroyed) {
-                const r = this.game.getRelation(clanId, c.id);
-                if (r && r.status === '従属') {
-                    myBossId = c.id;
-                    break;
-                }
-            }
-        }
+        const myBossId = window.DiplomacyRules.getLivingSuzerainId(this.game.clans, clanId);
 
         // ★追加：周りの敵対勢力の数を数えます！
         const adjacentEnemyClans = new Set();
@@ -1019,12 +1008,8 @@ class AIOperationManager {
                     return false;
                 }
 
-                if (myBossId !== 0) {
-                    const bossRel = this.game.getRelation(myBossId, target.ownerClan);
-                    if (bossRel && this.game.diplomacyManager.isNonAggression(bossRel.status)) {
-                        return false;
-                    }
-                }
+                if (window.DiplomacyRules.isProtectedFromImmediateAttack(
+                    window.DiplomacyRules.getSuzerainRelationStatus(myBossId, target.ownerClan, (a, b) => this.game.getRelation(a, b)))) return false;
                 return true;
             });
 

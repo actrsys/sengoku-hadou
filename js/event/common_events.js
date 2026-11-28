@@ -608,7 +608,8 @@ window.EventMapEffects = window.EventMapEffects || (() => {
             if (turnManager && generation !== null && typeof turnManager.subscribeTurnFlowAbort === 'function') {
                 unsubscribeAbort = turnManager.subscribeTurnFlowAbort(generation, () => finish(false));
             }
-            if (game && game.isWatchMode) autoDismissTimer = setTimeout(onTouch, 1000);
+            const autoDismissDelay = MessageAutoAdvanceRules.getDelay(game, 1000);
+            if (autoDismissDelay > 0) autoDismissTimer = setTimeout(onTouch, autoDismissDelay);
         });
     };
 

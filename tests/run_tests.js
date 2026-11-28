@@ -97,11 +97,12 @@ function loadScript(context, relativePath) {
         const dependency = path.join(ROOT, 'js/constants.js');
         vm.runInContext(fs.readFileSync(dependency, 'utf8'), context, {filename: dependency});
     }
-    // AI実行の外交状態分類だけを実装から補う。個別テストの武将状態fixtureを上書きしない。
-    if (relativePath === 'js/ai.js' && typeof context.DiplomacyRules === 'undefined') {
+    // AI作戦・出撃・通常出陣候補の外交Rulesは実装から補う。個別テストの武将状態fixtureを上書きしない。
+    if (['js/ai.js', 'js/ai_operation.js', 'js/war_effort.js'].includes(relativePath) &&
+        typeof context.DiplomacyRules?.getLivingSuzerainId !== 'function') {
         const rulesContext = { window: {} };
         vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js/constants.js'), 'utf8'), rulesContext);
-        context.DiplomacyRules = rulesContext.window.DiplomacyRules;
+        context.DiplomacyRules = context.DiplomacyRules ? { ...rulesContext.window.DiplomacyRules, ...context.DiplomacyRules } : rulesContext.window.DiplomacyRules;
     }
     if (relativePath === 'js/diplomacy.js' && (typeof context.MapGraphService === 'undefined' || typeof context.MapGraphService.getAdjacentIds !== 'function')) {
         const graphContext = {window: {}};
@@ -109,6 +110,12 @@ function loadScript(context, relativePath) {
         const Graph = graphContext.window.MapGraphService;
         if (context.MapGraphService) context.MapGraphService.getAdjacentIds = Graph.getAdjacentIds.bind(Graph);
         else context.MapGraphService = Graph;
+    }
+    // 自動送りを使うViewも本番のUserSettings/Rulesを読み込む。既存の設定fixtureは保持する。
+    if (['js/ui.js', 'js/war_effort.js', 'js/event/common_events.js'].includes(relativePath) && !context.MessageAutoAdvanceRules) {
+        const suppliedSettings = context.UserSettings;
+        vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/user_settings.js'), 'utf8'), context);
+        if (suppliedSettings) context.UserSettings = suppliedSettings;
     }
     const filename = path.join(ROOT, relativePath);
     const code = fs.readFileSync(filename, 'utf8');
@@ -6223,7 +6230,8 @@ test('指南書は合戦を野戦・攻城戦・兵科へ分け、内部倍率�
     assert.ok(guide.includes("{ id: 'battle_teppo', label: '鉄砲' }"));
     assert.ok(guide.includes('移動した直後は攻撃できず'));
     assert.ok(guide.includes('雨や雪では遠距離射撃ができず'));
-    assert.ok(!guide.includes('1.5倍') && !guide.includes('0.7倍'), '指南書へ内部戦闘倍率を露出しない');
+    const battleTopics = guide.slice(guide.indexOf('const GUIDE_TOPIC_DOCS = {'), guide.indexOf('const GUIDE_COMMAND_DOCS = {'));
+    assert.ok(battleTopics.includes('battle_teppo:') && !battleTopics.includes('1.5倍') && !battleTopics.includes('0.7倍'), '合戦解説へ内部戦闘倍率を露出しない');
 });
 
 test('取引メニューは実際に成立する購入・売却数量がある場合だけ有効にする', () => {
@@ -16593,7 +16601,8 @@ test('イベント地図の観戦自動送りtimerは先行タップ時に解放
     const block = events.slice(at, at + 2800);
     assert.ok(block.includes('let autoDismissTimer = null;'));
     assert.ok(block.includes('clearTimeout(autoDismissTimer);'));
-    assert.ok(block.includes('autoDismissTimer = setTimeout(onTouch, 1000)'));
+    assert.ok(block.includes('MessageAutoAdvanceRules.getDelay(game, 1000)'));
+    assert.ok(block.includes('autoDismissTimer = setTimeout(onTouch, autoDismissDelay)'));
 });
 
 test('イベント地図の入力待ちはturn-flow中断でlistenerとtimerを解放する', () => {
@@ -27301,6 +27310,7 @@ test('r566 月初の攻撃作戦が残っていても、委任城を城攻め禁
         isKunishuTarget:false, requiredForce:1000, requiredRice:1000};
     let dispatches=0, domestic=0, finishes=0;
     const game = {
+        clans:[{id:1},{id:2}],
         phase:'game', isRestoringSave:false, year:1570, month:4, currentIndex:0, turnQueue:[castle], playerClanId:1,
         turnManager:{captureTurnFlowGeneration:()=>1,isTurnFlowGenerationCurrent:()=>true},
         updateClanPrestige(){}, getBusho:()=>general, getCastle:id=>Number(id)===10?castle:target,
@@ -27339,7 +27349,7 @@ test('r566 外交処遇待機中に委任城を攻撃禁止にした場合も出
     const operation={type:'攻撃',status:'実行中',stagingBase:10,targetId:20,isKunishuTarget:false,
         requiredForce:1000,requiredRice:1000};
     let release,dispatches=0,domestic=0,finishes=0;
-    const game={phase:'game',isRestoringSave:false,year:1570,month:4,currentIndex:0,turnQueue:[castle],playerClanId:1,
+    const game={clans:[{id:1,diplomacyValue:{2:{status:'従属'}}},{id:2}],phase:'game',isRestoringSave:false,year:1570,month:4,currentIndex:0,turnQueue:[castle],playerClanId:1,
         turnManager:{captureTurnFlowGeneration:()=>1,isTurnFlowGenerationCurrent:()=>true},
         updateClanPrestige(){},getBusho:()=>general,getCastle:id=>Number(id)===10?castle:target,
         getProvince:()=>null,getCurrentTurnId:()=>123,getCastleBushos:()=>[general],
@@ -31467,7 +31477,7 @@ test('r643 AIは出撃不能の作戦で同盟・従属を破棄せず、兵力�
     const op={type:'攻撃',status:'実行中',stagingBase:10,targetId:20,isKunishuTarget:false,
         requiredForce:1000,requiredRice:1000};
     let breaks=0,wars=0,domestic=0;
-    const game={phase:'game',isRestoringSave:false,year:1570,month:4,currentIndex:0,turnQueue:[castle],playerClanId:1,
+    const game={clans:[{id:2,diplomacyValue:{3:{status:'従属'}}},{id:3}],phase:'game',isRestoringSave:false,year:1570,month:4,currentIndex:0,turnQueue:[castle],playerClanId:1,
         turnManager:{captureTurnFlowGeneration:()=>1,isTurnFlowGenerationCurrent:()=>true},
         updateClanPrestige(){},getBusho:()=>general,getCastle:id=>Number(id)===10?castle:target,
         getCastleBushos:()=>[general],getProvince:()=>null,getCurrentTurnId:()=>123,
@@ -31521,7 +31531,7 @@ test('r644 AIは進軍不能・大雪では断交せず、大雪解除時だけ�
     const makeOp = () => ({type:'攻撃',status:'実行中',stagingBase:10,targetId:20,
         isKunishuTarget:false,requiredForce:1000,requiredRice:1000});
     let breaks=0,wars=0,domestic=0,generated=0;
-    const game = {phase:'game',isRestoringSave:false,year:1570,month:1,currentIndex:0,
+    const game = {clans:[{id:2},{id:3}],phase:'game',isRestoringSave:false,year:1570,month:1,currentIndex:0,
         turnQueue:[castle],playerClanId:1,turnManager:{captureTurnFlowGeneration:()=>1,isTurnFlowGenerationCurrent:()=>true},
         updateClanPrestige(){},getBusho:()=>general,getCastle:id=>Number(id)===10?castle:target,
         getCastleBushos:()=>[general],getProvince:id=>({id,statusEffects:snowy && id===snowyProvince?['heavySnow']:[]}),
@@ -31586,7 +31596,7 @@ test('r645 AIは同盟破棄後に通行不能となる経路では外交を維�
     const operation=()=>({type:'攻撃',status:'実行中',stagingBase:10,targetId:20,
         isKunishuTarget:false,requiredForce:1000,requiredRice:1000});
     let targetRelation='同盟',breaks=0,wars=0,domestic=0,replans=0;
-    const game={phase:'game',isRestoringSave:false,year:1570,month:4,
+    const game={clans:[{id:2},{id:3},{id:4}],phase:'game',isRestoringSave:false,year:1570,month:4,
         currentIndex:0,turnQueue:[castle],playerClanId:1,castles,
         turnManager:{captureTurnFlowGeneration:()=>1,isTurnFlowGenerationCurrent:()=>true},
         updateClanPrestige(){},getBusho:()=>general,
@@ -35024,8 +35034,8 @@ test('r714 AI作戦は滅亡旧宗主を除外し現存主家の不戦関係だ�
 const context={console,Math:Object.create(Math),setTimeout,clearTimeout};
 context.Math.random=()=>0;context.window=context;
 context.MainParams={StartYear:1560,StartMonth:1};
-context.DiplomacyRules={isProtectedFromImmediateAttack:s=>['同盟','支配','従属','和睦'].includes(s)};
 vm.createContext(context);
+vm.runInContext(read('js/constants.js'),context,{filename:'js/constants.js'});
 vm.runInContext(read('js/ai_operation.js'),context,{filename:'js/ai_operation.js'});
 async function run({deadFormerLord=true,oldLordRelation='同盟',livingBoss=false,livingBossRelation='同盟',oldRelation=true}){
  const clans=[{id:1,isDestroyed:deadFormerLord,name:'B'}, {id:2,name:'A'}, {id:3,name:'C'}, {id:4,name:'D'}];
@@ -35035,6 +35045,7 @@ async function run({deadFormerLord=true,oldLordRelation='同盟',livingBoss=fals
   '3:4':livingBossRelation,'4:3':livingBossRelation};
  if(oldRelation)relations['2:1']='従属';
  if(livingBoss)relations['2:3']='従属';
+ clans[1].diplomacyValue=Object.fromEntries(Object.entries(relations).filter(([k])=>k.startsWith('2:')).map(([k,status])=>[k.split(':')[1],{status}]));
  const game={clans,provinces:[],month:4,year:1561,gameStartYear:1560,gameStartMonth:1,playerClanId:99,
   getClan:id=>clans.find(c=>c.id===id),getClanCastles:id=>[castleA,castleD].filter(c=>c.ownerClan===id),
   getCastle:id=>[castleA,castleD].find(c=>c.id===id),getBusho:id=>id===200?{id:200,isActionDone:false}:null,
@@ -35100,6 +35111,7 @@ test('r715 出陣対象は滅亡旧宗主を除外し現存宗主の外交保護
             getRelation: (from, to) => ({ status: relations[`${from}:${to}`] || '敵対' }),
             diplomacyManager: { isNonAggression: status => ['同盟', '支配', '従属', '和睦'].includes(status) }
         };
+        game.clans[1].diplomacyValue=Object.fromEntries(Object.entries(relations).filter(([k])=>k.startsWith('2:')).map(([k,status])=>[k.split(':')[1],{status}]));
         context.game = game;
         game.warManager = vm.runInContext('new WarManager(game)', context);
         const command = vm.runInContext('new CommandSystem(game)', context);
@@ -35599,6 +35611,8 @@ test('A-041 顔画像decode中に古い閉鎖処理が会話を消さない', as
         clearTimeout: () => {}, queueMicrotask, Promise,
         requestAnimationFrame: callback => { frames.push(callback); return frames.length; }
     });
+    vm.runInContext(read('js/user_settings.js'), ctx);
+    ctx.MessageAutoAdvanceRules = ctx.window.MessageAutoAdvanceRules;
     vm.runInContext('class TestUI {\n' + source.slice(startHandoff, endHandoff) + '\n'
         + source.slice(startCover, endCover) + '\n' + source.slice(startDialog, endDialog)
         + '\n} this.TestUI = TestUI;', ctx);
@@ -45239,6 +45253,7 @@ test('r949 AI月初不満判定の敵威信最小値を一回だけ集計し、�
     const power = {1:300,2:30,3:40,4:100,5:200};
     const updates = [];
     const game = {
+        clans:[{id:1,diplomacyValue:relations},{id:2},{id:3},{id:4},{id:5}],
         getClanCastles(id) {return castles.filter(c => c.ownerClan === id);},
         getCastle(id) {return castles.find(c => c.id === id);},
         getClanDaimyo() {return {duty:0};},
@@ -47542,6 +47557,115 @@ test('r1017 主家の期限付き和睦も従属家の現在の攻撃余地か�
     assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2,null,'truce'),1,'主家和睦解除で前線復帰');
     set(4,3,'和睦',50);f.connect(10,50);
     assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2,null,'truce'),1,'空き城があれば補正なし');
+});
+
+// r1018: 月中の外交変化で主家の不可侵対象になった旧作戦を実行しない。
+test('r1018 AI出撃直前は現存主家の最新不可侵を再確認し、第三者との断交も開始しない',async()=>{
+    const f=makeAIExpansionFixture();const {ctx,game,dm,set,castles,leaders}=f;
+    ctx.setTimeout=fn=>{fn();return 1;};
+    ctx.TroopAllocationService={clampArmySoldiers:(n,bs,stock)=>Math.min(n,stock,bs.length*2000)};
+    loadScript(ctx,'js/ai.js');
+    const home=castles[0],target=castles[1],general=leaders[0];
+    Object.assign(home,{castellanId:general.id,rice:3000,provinceId:1,isDelegated:false});
+    Object.assign(target,{provinceId:1,immunityUntil:0});
+    Object.assign(general,{status:'active',isActionDone:false,leadership:80,strength:80,duty:0,affinity:0});
+    const makeOp=(event=false)=>({type:'攻撃',status:'実行中',stagingBase:home.id,targetId:target.id,requiredForce:1000,requiredRice:1000,isEventOperation:event});
+    let breaks=0,wars=0,replans=0,domestic=0;
+    Object.assign(game,{phase:'game',isRestoringSave:false,year:1570,month:4,currentIndex:0,turnQueue:[home],
+        turnManager:{captureTurnFlowGeneration:()=>1,isTurnFlowGenerationCurrent:()=>true},
+        updateClanPrestige(){},getCastleBushos:()=>[general],getProvince:()=>null,getCurrentTurnId:()=>123,
+        ui:{showDialog(){},log(){}},aiStaffing:{relocateDaimyo:()=>false},affiliationSystem:{appointAIGunshi(){}},finishTurn(){},
+        aiOperationManager:{operations:{1:{0:makeOp()}},canUseAsAttackBase:()=>true,generateOperation:async()=>{replans++;}}});
+    const ai=new (vm.runInContext('AIEngine',ctx))(game);game.aiEngine=ai;
+    ai.execInternalAffairs=async()=>{domestic++;};ai.executeAttack=()=>{wars++;};
+    dm.applyBreakAlliancePenalty=(a,b)=>{breaks++;set(a,b,'敵対',0);return {becameHostile:true};};
+    dm.resolveBreakAllianceConsequences=async()=>{};
+    set(1,4,'従属',90);set(1,2,'敵対',20);set(4,2,'普通',50);
+    // 作戦立案後、主家が対象家と外交関係を変更する。
+    for(const status of ['同盟','支配','従属','和睦']){
+        set(4,2,status,70);game.aiOperationManager.operations[1][0]=makeOp();
+        const before=replans;
+        await ai.execAI(home);
+        assert.strictEqual(wars,0,`${status}: 主家の不可侵下で通常攻撃しない`);
+        assert.strictEqual(replans,before+1,`${status}: 旧作戦を再検討`);
+    }
+    set(4,2,'同盟',90);set(1,2,'同盟',20);game.aiOperationManager.operations[1][0]=makeOp();
+    assert.ok(dm.getAIBreakScoreForAttack(1,2)>0,'破棄評価自体は正値の条件');
+    await ai.execAI(home);assert.strictEqual(breaks,0,'主家保護下では断交すら始めない');assert.strictEqual(wars,0);
+    set(4,2,'普通',50);game.aiOperationManager.operations[1][0]=makeOp();
+    await ai.execAI(home);assert.strictEqual(breaks,1,'保護解除後は従来の断交');assert.strictEqual(wars,1);
+    // 滅亡済み主家の履歴、強制史実作戦を通常の制約に混ぜない。
+    set(4,2,'和睦',50);game.getClan(4).isDestroyed=true;game.aiOperationManager.operations[1][0]=makeOp();
+    await ai.execAI(home);assert.strictEqual(wars,2);
+    game.getClan(4).isDestroyed=false;game.aiOperationManager.operations[1][0]=makeOp(true);
+    await ai.execAI(home);assert.strictEqual(wars,3);assert.strictEqual(breaks,1);
+});
+
+test('r1020 メッセージ待機9段階・旧保存移行・観戦限定の共通方針', () => {
+    const store = new Map();
+    const storage = { getItem:k=>store.get(k)??null, setItem:(k,v)=>store.set(k,v) };
+    const ctx=createContext({localStorage:storage});loadScript(ctx,'js/user_settings.js');
+    const rules=ctx.MessageAutoAdvanceRules, watch={isWatchMode:true};
+    assert.strictEqual(ctx.UserSettings.messageSpeed,1.25);assert.strictEqual(store.size,0);
+    for(const speed of [1,1.25,1.5,1.75,2,2.25,2.5,2.75,3]) {
+        const dialog=1000*speed, war=1500*speed;
+        ctx.UserSettings.setMessageSpeed(speed);assert.strictEqual(new ctx.UserSettingsManager(storage).messageSpeed,speed);
+        assert.strictEqual(rules.getDelay(watch,1000),dialog);assert.strictEqual(rules.getDelay(watch,1500),war);
+        assert.strictEqual(rules.getDelay({isWatchMode:false},1000),0);assert.strictEqual(rules.getDelay(watch,1500,false),0);
+    }
+    for(const [legacy,seconds] of [['fast',1],['normal',1.25],['slow',1.5]]) {store.set('userMessageSpeed',legacy);ctx.UserSettings.reload();assert.strictEqual(ctx.UserSettings.messageSpeed,seconds);assert.strictEqual(store.get('userMessageSpeed'),legacy);}
+    for(const invalid of ['invalid','__proto__','constructor','','0.75','3.25','1.1','Infinity','NaN']) {store.set('userMessageSpeed',invalid);ctx.UserSettings.reload();assert.strictEqual(ctx.UserSettings.messageSpeed,1.25);}
+    assert.strictEqual(rules.getDelay(watch,1000),1250);
+    const html=read('index.html');
+    const slider=html.match(/<div class="qty-control setting-slider-wrap setting-speed-slider">([\s\S]*?)<\/div>/);
+    assert.ok(slider && /早い<\/span>\s*<input type="range" id="setting-message-speed">\s*<span[^>]*>遅い<\/span>/.test(slider[1]));
+    assert.ok(!slider[1].includes('秒') && !html.includes('setting-message-speed-text'));
+});
+
+test('r1019 会話キューは両APIとも速度設定を使い選択・確認と明示時間を維持', () => {
+    const ctx=createContext();loadScript(ctx,'js/ui.js');
+    const ui=Object.create(vm.runInContext('UIManager',ctx).prototype);
+    Object.assign(ui,{game:{isWatchMode:true},dialogQueue:[],isDialogShowing:true,_prepareDialogFaces:()=>null});
+    for(const speed of [1,1.25,1.5,1.75,2,2.25,2.5,2.75,3]) {
+        const delay=1000*speed;
+        ctx.UserSettings.setMessageSpeed(speed);ui.showDialog('通知',false,()=>{});ui.showDialogAsync('通知');
+        ui.showDialog('確認',true,()=>{});ui.showDialogAsync('選択',false,0,{choices:[{}]});ui.showDialogAsync('明示',false,777);
+        assert.deepStrictEqual(ui.dialogQueue.splice(0).map(d=>d.autoCloseTime),[delay,delay,0,0,777]);
+    }
+    ui.game.isWatchMode=false;ui.showDialog('手動',false,()=>{});ui.showDialogAsync('手動');
+    assert.deepStrictEqual(ui.dialogQueue.map(d=>d.autoCloseTime),[0,0]);
+});
+
+test('r1019 戦争結果の同期・非同期通知は観戦と非操作戦だけに速度を適用', async () => {
+    const ctx=createContext();loadScript(ctx,'js/war.js');loadScript(ctx,'js/war_effort.js');
+    const war=Object.create(vm.runInContext('WarManager',ctx).prototype);
+    const delays=[];war.game={isWatchMode:true,ui:{showWarResult:(d,cb,t)=>delays.push(t),showWarResultAsync:async(d,t)=>delays.push(t)}};
+    war.state={isPlayerInvolved:false};war.createWarResultPresentation=()=>({});
+    for(const speed of [1,1.25,1.5,1.75,2,2.25,2.5,2.75,3]) {
+        const delay=1500*speed;
+        ctx.UserSettings.setMessageSpeed(speed);war.showWarOutcome('',true,false,()=>{});await war.showWarOutcomeAsync('',true,false);
+        assert.deepStrictEqual(delays.splice(0),[delay,delay]);
+    }
+    war.state.isPlayerInvolved=true;war.showWarOutcome('',true,false);await war.showWarOutcomeAsync('',true,false);
+    war.state.isPlayerInvolved=false;war.game.isWatchMode=false;war.showWarOutcome('',true,false);await war.showWarOutcomeAsync('',true,false);
+    assert.deepStrictEqual(delays,[0,0,0,0]);
+});
+
+test('r1019 災害地図は速度に応じた待機・手動タップ・中断でtimerを解放',async()=>{
+    const timers=new Map();let serial=0;const ctx=createContext({GameEvents:[],setTimeout:(fn,ms)=>{timers.set(++serial,{fn,ms});return serial;},clearTimeout:id=>timers.delete(id)});
+    loadScript(ctx,'js/event/common_events.js');
+    const listeners=new Map();const overlay={addEventListener:(key,fn)=>listeners.set(key,fn),removeEventListener:key=>listeners.delete(key)};
+    const game={isWatchMode:true};
+    for(const speed of [1,1.25,1.5,1.75,2,2.25,2.5,2.75,3]) {
+        const delay=1000*speed;
+        ctx.UserSettings.setMessageSpeed(speed);const pending=ctx.EventMapEffects.waitForDismiss(game,overlay);
+        assert.strictEqual(timers.size,1);assert.strictEqual([...timers.values()][0].ms,delay);
+        listeners.get('click')();assert.strictEqual(await pending,true);assert.strictEqual(timers.size,0);assert.strictEqual(listeners.size,0);
+    }
+    game.isWatchMode=false;let pending=ctx.EventMapEffects.waitForDismiss(game,overlay);assert.strictEqual(timers.size,0);listeners.get('click')();await pending;
+    game.isWatchMode=true;game._watchReturnRequested=true;assert.strictEqual(await ctx.EventMapEffects.waitForDismiss(game,overlay),true);assert.strictEqual(timers.size,0);
+    game._watchReturnRequested=false;let abort;game.turnManager={captureTurnFlowGeneration:()=>1,subscribeTurnFlowAbort:(g,cb)=>{abort=cb;return()=>{};}};
+    pending=ctx.EventMapEffects.waitForDismiss(game,overlay);abort();assert.strictEqual(await pending,false);assert.strictEqual(timers.size,0);assert.strictEqual(listeners.size,0);
 });
 
 Promise.all(pendingTests).then(() => {

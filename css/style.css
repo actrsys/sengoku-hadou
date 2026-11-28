@@ -5299,6 +5299,8 @@ body:not(.is-pc) .interview-session-footer > button {
    ========================================================= */
 #settings-modal .modal-content.modal-small {
     justify-content: flex-start;
+    overflow: hidden !important;
+    min-height: 0;
 }
 #settings-modal .settings-title,
 #settings-modal .modal-footer {
@@ -5310,6 +5312,11 @@ body:not(.is-pc) .interview-session-footer > button {
 .settings-panels {
     width: 100%;
     min-width: 0;
+    min-height: 0;
+    flex: 0 1 auto;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
 }
 .settings-panel {
     display: block;
@@ -5361,9 +5368,7 @@ body:not(.is-pc) #settings-modal .settings-panels {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto;
-    flex: 0 0 auto;
-    min-height: 0;
-    overflow: hidden;
+    align-items: start;
 }
 body:not(.is-pc) #settings-modal .settings-panel {
     display: block;
@@ -5421,6 +5426,19 @@ body:not(.is-pc) .setting-row {
     justify-content: flex-end;
     align-items: baseline;
     flex-shrink: 0;
+}
+/* 音量と同じバーを使い、速度の両端だけを示す。 */
+.setting-slider-wrap.setting-speed-slider {
+    gap: 8px;
+    padding-inline: 0;
+}
+.setting-speed-end {
+    flex: 0 0 auto;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: rgba(255,255,255,0.9);
+    white-space: nowrap;
+    text-shadow: 1px 1px 2px #000;
 }
 .setting-value span:first-child {
     color: #fff;

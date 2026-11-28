@@ -88,14 +88,14 @@ Object.assign(WarManager.prototype, {
         const data = this.createWarResultPresentation(message, attackerWon, isRetreat);
         // 結果のSEは専用リザルトの公開時にだけ鳴らす。確認後のBGM復帰は従来の終了窓口に任せる。
         data.onOpen = () => this.prepareWarResultAudio(data.playerWon);
-        const autoCloseTime = this.game.isWatchMode && !this.state.isPlayerInvolved ? 1500 : 0;
+        const autoCloseTime = MessageAutoAdvanceRules.getDelay(this.game, 1500, !this.state.isPlayerInvolved);
         this.game.ui.showWarResult(data, onConfirm, autoCloseTime);
     },
 
     async showWarOutcomeAsync(message, attackerWon, isRetreat) {
         const data = this.createWarResultPresentation(message, attackerWon, isRetreat);
         data.onOpen = () => this.prepareWarResultAudio(data.playerWon);
-        const autoCloseTime = this.game.isWatchMode && !this.state.isPlayerInvolved ? 1500 : 0;
+        const autoCloseTime = MessageAutoAdvanceRules.getDelay(this.game, 1500, !this.state.isPlayerInvolved);
         return this.game.ui.showWarResultAsync(data, autoCloseTime);
     },
 
@@ -756,18 +756,7 @@ Object.assign(WarManager.prototype, {
     
     getValidWarTargets(currentCastle) {
         const myClanId = this.game.playerClanId;
-        let myBossId = 0;
-        for (const c of this.game.clans) {
-            // ★バリア追加：中立(0)を除外します
-            // 滅亡した旧宗主への従属履歴は現在の主家の出陣制限に使わない。
-            if (c.id !== myClanId && c.id !== 0 && !c.isDestroyed) {
-                const r = this.game.getRelation(myClanId, c.id);
-                if (r && r.status === '従属') {
-                    myBossId = c.id;
-                    break;
-                }
-            }
-        }
+        const myBossId = window.DiplomacyRules.getLivingSuzerainId(this.game.clans, myClanId);
 
         return this.game.castles.filter(target => {
             if (!MapGraphService.isReachable(this.game, currentCastle, target, myClanId)) return false;
@@ -778,13 +767,8 @@ Object.assign(WarManager.prototype, {
                 // ★修正：外交専用の魔法を使います！
                 if (rel && this.game.diplomacyManager.isNonAggression(rel.status)) return false;
 
-                if (myBossId !== 0) {
-                    const bossRel = this.game.getRelation(myBossId, target.ownerClan);
-                    // ★修正：親大名の関係も同じ魔法でチェックします！
-                    if (bossRel && this.game.diplomacyManager.isNonAggression(bossRel.status)) {
-                        return false; 
-                    }
-                }
+                if (window.DiplomacyRules.isProtectedFromImmediateAttack(
+                    window.DiplomacyRules.getSuzerainRelationStatus(myBossId, target.ownerClan, (a, b) => this.game.getRelation(a, b)))) return false;
             }
             return true;
         }).map(t => t.id);

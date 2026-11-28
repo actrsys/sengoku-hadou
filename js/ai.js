@@ -266,7 +266,11 @@ class AIEngine {
                                     if (targetCastle.ownerClan !== castle.ownerClan) {
                                         if (targetCastle.ownerClan === 0) {
                                             isStillEnemy = true; // 空き城なら攻撃OKです
-                                        } else {
+                                        } else if (!window.DiplomacyRules.isProtectedFromImmediateAttack(
+                                            window.DiplomacyRules.getSuzerainRelationStatus(
+                                                window.DiplomacyRules.getLivingSuzerainId(this.game.clans, castle.ownerClan), targetCastle.ownerClan,
+                                                (a, b) => this.game.getRelation(a, b)))) {
+                                            // 立案後の主家の外交変更も確認してから、攻撃・断交の可否を判定する。
                                             const rel = this.game.getRelation(castle.ownerClan, targetCastle.ownerClan);
                                             
                                             // ★今回変更：もし出陣のタイミングで相手が「同盟」や「従属」なら、破棄できるか最終確認します！

@@ -111,6 +111,23 @@ window.DiplomacyRules = Object.freeze({
         return this.isAllianceOrVassal(status) || status === window.GameConstants.DiplomacyStatus.TRUCE;
     },
 
+    // 現存する主家の検索と、その主家から見た第三者の外交状態。
+    // 旧主家の滅亡履歴や主家自身への独立攻撃は主家の不可侵制約に含めない。
+    getLivingSuzerainId(clans, clanId) {
+        const id = Number(clanId);
+        const own = clans.find(c => c && Number(c.id) === id)?.diplomacyValue;
+        const S = window.GameConstants.DiplomacyStatus;
+        // getRelationの遅延初期化を起こさず、既存の片側記録の反転規則も維持する。
+        const boss = clans.find(c => c && Number(c.id) > 0 && Number(c.id) !== id && !c.isDestroyed
+            && (own?.[c.id] ? own[c.id].status === S.SUBORDINATE : c.diplomacyValue?.[id]?.status === S.DOMINANT));
+        return boss ? Number(boss.id) : 0;
+    },
+
+    getSuzerainRelationStatus(bossId, targetId, relationFor) {
+        return bossId > 0 && Number(bossId) !== Number(targetId)
+            ? relationFor(bossId, targetId)?.status : null;
+    },
+
     isVassalRelation(status) {
         const S = window.GameConstants.DiplomacyStatus;
         return status === S.DOMINANT || status === S.SUBORDINATE;

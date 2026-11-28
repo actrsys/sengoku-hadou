@@ -4034,16 +4034,13 @@ class DiplomacyManager {
                 otherTarget = true;
             }
         }
-        const ownRelations = this.game.getClan(id)?.diplomacyValue;
-        const boss = (this.game.clans || []).find(c => c && Number(c.id) > 0 && Number(c.id) !== id && !c.isDestroyed
-            && (ownRelations?.[c.id]?.status === '従属'
-                || c.diplomacyValue?.[id]?.status === '支配'));
+        const bossId = window.DiplomacyRules.getLivingSuzerainId(this.game.clans, id);
         const openClanIds = [];
         const currentOpenClanIds = [];
         const rules = window.DiplomacyRules;
         for (const target of neighbors) {
             const status = this.getRelation(id, target)?.status;
-            const bossStatus = boss && Number(boss.id) !== target ? this.getRelation(boss.id, target)?.status : null;
+            const bossStatus = rules.getSuzerainRelationStatus(bossId, target, (a, b) => this.getRelation(a, b));
             // 和睦は期限が来れば攻撃余地へ戻るため、恒久的な閉塞の理由にしない。
             if (rules.isAllianceOrVassal(status) || rules.isAllianceOrVassal(bossStatus)) continue;
             openClanIds.push(target);

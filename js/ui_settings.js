@@ -10,8 +10,10 @@ function initializeSettingsUi() {
     // スマホ設定画面は表示だけを2タブに分ける。設定値の正本・保存処理は従来どおりUserSettingsに委譲する。
     const settingsTabButtons = Array.from(document.querySelectorAll('[data-settings-tab]'));
     const settingsPanels = Array.from(document.querySelectorAll('.settings-panel'));
+    const settingsPanelContainer = document.querySelector('#settings-modal .settings-panels');
     const setSettingsTab = (tabName) => {
         const normalized = tabName === 'game' ? 'game' : 'audio-display';
+        if (settingsPanelContainer) settingsPanelContainer.scrollTop = 0;
         settingsTabButtons.forEach(button => {
             const active = button.dataset.settingsTab === normalized;
             button.classList.toggle('active', active);
@@ -110,25 +112,48 @@ function initializeSettingsUi() {
     updateDisplayModeSetting(settings ? settings.displayMode : 'auto', false);
 
     // 選択結果は保存の正本から読み直す。画面を開くだけで設定を書き換えない。
-    const difficultyButtons = window.UserSettingsManager.DIFFICULTIES.map(difficulty => ({
-        difficulty, button: document.getElementById(`btn-difficulty-${difficulty}`)
-    }));
-    const renderDifficultySetting = () => {
-        difficultyButtons.forEach(({difficulty, button}) => {
+    const bindThreeWaySetting = (prefix, values, readValue, writeValue) => {
+        const buttons = values.map(value => ({ value, button: document.getElementById(`btn-${prefix}-${value}`) }));
+        const render = () => {
+            buttons.forEach(({value, button}) => {
+                if (!button) return;
+                const active = value === readValue();
+                button.classList.toggle('active', active);
+                button.setAttribute('aria-pressed', String(active));
+            });
+        };
+        buttons.forEach(({value, button}) => {
             if (!button) return;
-            const active = difficulty === settings.difficulty;
-            button.classList.toggle('active', active);
-            button.setAttribute('aria-pressed', String(active));
+            button.addEventListener('click', () => {
+                writeValue(value);
+                render();
+            });
         });
+        render();
+        return render;
     };
-    difficultyButtons.forEach(({difficulty, button}) => {
-        if (!button) return;
-        button.addEventListener('click', () => {
-            settings.setDifficulty(difficulty);
-            renderDifficultySetting();
+    const renderDifficultySetting = bindThreeWaySetting('difficulty', window.UserSettingsManager.DIFFICULTIES,
+        () => settings.difficulty, value => settings.setDifficulty(value));
+    const messageRange = document.getElementById('setting-message-speed');
+    const renderMessageSpeedSetting = () => {
+        if (!messageRange) return;
+        const { min, max } = window.UserSettingsManager.MESSAGE_DELAY;
+        const seconds = settings.messageSpeed;
+        messageRange.value = seconds;
+        messageRange.style.setProperty('--value', `${(seconds - min) / (max - min) * 100}%`);
+        messageRange.setAttribute('aria-valuetext', `${seconds.toFixed(2)}秒`);
+    };
+    if (messageRange) {
+        const { min, max, step } = window.UserSettingsManager.MESSAGE_DELAY;
+        Object.assign(messageRange, { min, max, step });
+        messageRange.addEventListener('input', () => {
+            settings.setMessageSpeed(messageRange.value);
+            renderMessageSpeedSetting();
         });
-    });
-    renderDifficultySetting();
+        messageRange.addEventListener('touchstart', e => e.stopPropagation(), { passive: true });
+        messageRange.addEventListener('touchmove', e => e.stopPropagation(), { passive: true });
+    }
+    renderMessageSpeedSetting();
 
     // UserSettings は user_settings.js の読込時に localStorage から復元済み。
     updateToggleSetting('notify', settings ? settings.aiWarNotify : true, false);
@@ -150,6 +175,7 @@ function initializeSettingsUi() {
             // 設定画面は開くたびに基準タブへ戻す。前回閉じたタブ状態は持ち越さない。
             setSettingsTab('game');
             renderDifficultySetting();
+            renderMessageSpeedSetting();
             ['bgm', 'se'].forEach(type => {
                 const range = document.getElementById(`setting-${type}-volume`);
                 if (range) updateSettingSlider(type, range.value);

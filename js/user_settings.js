@@ -13,7 +13,8 @@ class UserSettingsManager {
         bgmVolume: 1.0,
         seVolume: 1.0,
         displayMode: 'auto',
-        difficulty: 'beginner'
+        difficulty: 'beginner',
+        messageSpeed: 1.25
     });
 
     static STORAGE_KEYS = Object.freeze({
@@ -23,10 +24,29 @@ class UserSettingsManager {
         bgmVolume: 'userBgmVolume',
         seVolume: 'userSeVolume',
         displayMode: 'userDisplayMode',
-        difficulty: 'userDifficulty'
+        difficulty: 'userDifficulty',
+        messageSpeed: 'userMessageSpeed'
     });
 
     static DIFFICULTIES = Object.freeze(['beginner', 'intermediate', 'advanced']);
+
+    // 会話・災害地図の基準秒数。合戦結果は既存の1.5倍の比率を維持する。
+    static MESSAGE_DELAY = Object.freeze({ min: 1, max: 3, step: 0.25 });
+
+    static normalizeMessageSpeed(value) {
+        const { min, max, step } = this.MESSAGE_DELAY;
+        if (typeof value !== 'number' && typeof value !== 'string') return this.DEFAULTS.messageSpeed;
+        if (typeof value === 'string' && value.trim() === '') return this.DEFAULTS.messageSpeed;
+        const seconds = Number(value);
+        return Number.isFinite(seconds) && seconds >= min && seconds <= max && (seconds - min) % step === 0
+            ? seconds : this.DEFAULTS.messageSpeed;
+    }
+
+    static restoreMessageSpeed(value) {
+        // r1019の三択保存値を読み取り時だけ移行。次の操作で数値を同じキーへ保存する。
+        const legacy = { fast: 1, normal: 1.25, slow: 1.5 };
+        return this.normalizeMessageSpeed(Object.prototype.hasOwnProperty.call(legacy, value) ? legacy[value] : value);
+    }
 
     static normalizeDifficulty(value) {
         return this.DIFFICULTIES.includes(value) ? value : this.DEFAULTS.difficulty;
@@ -93,7 +113,14 @@ class UserSettingsManager {
         this.seVolume = this._readVolume('seVolume');
         this.displayMode = this._readDisplayMode();
         this.difficulty = UserSettingsManager.normalizeDifficulty(this._read(UserSettingsManager.STORAGE_KEYS.difficulty));
+        this.messageSpeed = UserSettingsManager.restoreMessageSpeed(this._read(UserSettingsManager.STORAGE_KEYS.messageSpeed));
         return this;
+    }
+
+    setMessageSpeed(value) {
+        this.messageSpeed = UserSettingsManager.normalizeMessageSpeed(value);
+        this._write(UserSettingsManager.STORAGE_KEYS.messageSpeed, this.messageSpeed);
+        return this.messageSpeed;
     }
 
     setAiWarNotify(value) {
@@ -148,6 +175,19 @@ class UserSettingsManager {
         return this.seVolume;
     }
 }
+
+// 自動送りの有効条件と速度選択は別責務。将来、通常プレイの自動送りを追加する際は
+// isEnabled の条件だけを拡張し、確認・選択画面などの各Viewの資格判定は維持する。
+window.MessageAutoAdvanceRules = Object.freeze({
+    isEnabled(game) {
+        return !!(game && game.isWatchMode);
+    },
+    getDelay(game, baseMs, eligible = true) {
+        if (!eligible || !this.isEnabled(game)) return 0;
+        const seconds = window.UserSettings.messageSpeed;
+        return Math.round(baseMs * seconds);
+    }
+});
 
 window.UserSettingsManager = UserSettingsManager;
 window.UserSettings = new UserSettingsManager();

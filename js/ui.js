@@ -1224,13 +1224,9 @@ class UIManager {
     }
 
     showDialogAsync(msg, isConfirm = false, autoCloseTime = 0, customOpts = null) {
-        // ★追加：確認ダイアログ（はい/いいえ等）や、複数の選択肢があるかをチェックします
+        // 明示された専用待機は維持し、通常の自動送りのみ共通方針に委ねる。
         const hasChoices = isConfirm || (customOpts && customOpts.choices && customOpts.choices.length > 0);
-        
-        // ★変更：観戦モード中でも、選択肢がない時だけ自動で閉じるようにします
-        if (this.game && this.game.isWatchMode && autoCloseTime === 0 && !hasChoices) {
-            autoCloseTime = 1000;
-        }
+        if (autoCloseTime === 0) autoCloseTime = MessageAutoAdvanceRules.getDelay(this.game, 1000, !hasChoices);
         const faceLoadPromise = this._prepareDialogFaces(customOpts);
         const normalizedMsg = window.DialogueTextRules
             ? window.DialogueTextRules.normalizeConversationText(msg)
@@ -1245,14 +1241,8 @@ class UIManager {
     }
 
     showDialog(msg, isConfirm, onOk, onCancel = null, customOpts = null) {
-        let autoCloseTime = 0;
-        // ★追加：確認ダイアログ（はい/いいえ等）や、複数の選択肢があるかをチェックします
         const hasChoices = isConfirm || (customOpts && customOpts.choices && customOpts.choices.length > 0);
-        
-        // ★変更：観戦モード中でも、選択肢がない時だけ自動で閉じるようにします
-        if (this.game && this.game.isWatchMode && !hasChoices) {
-            autoCloseTime = 1000;
-        }
+        const autoCloseTime = MessageAutoAdvanceRules.getDelay(this.game, 1000, !hasChoices);
         const faceLoadPromise = this._prepareDialogFaces(customOpts);
         const normalizedMsg = window.DialogueTextRules
             ? window.DialogueTextRules.normalizeConversationText(msg)
