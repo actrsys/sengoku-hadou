@@ -609,11 +609,13 @@ class DataManager {
                 ctx.clearRect(0, 0, width, canvas.height);
                 ctx.drawImage(img, 0, yStart, width, stripHeight, 0, 0, width, stripHeight);
                 let imageData = ctx.getImageData(0, 0, width, stripHeight);
-                await onStrip(imageData.data, width, stripHeight, yStart, height);
+                // 呼出側が必要な全データを確定した場合だけ、残りの帯を省略する。
+                const complete = (await onStrip(imageData.data, width, stripHeight, yStart, height)) === false;
                 imageData = null;
                 if (!isCurrent()) return null;
-                if (onProgress) onProgress((yStart + stripHeight) / height);
+                if (onProgress) onProgress(complete ? 1 : (yStart + stripHeight) / height);
                 await this.yieldToBrowser();
+                if (complete) break;
             }
 
             if (!isCurrent()) return null;
@@ -673,7 +675,7 @@ class DataManager {
                     castle.pixelY = yStart + localY;
                 }
                 foundIds.add(castleId);
-                if (foundIds.size >= colorToCastleId.size) break;
+                if (foundIds.size >= colorToCastleId.size) return false;
             }
         }, options);
 
@@ -886,6 +888,9 @@ class DataManager {
             }
         }
 
+        // BFSが完了した時点で一時キューを解放し、後続の飛び地走査には持ち越さない。
+        queue = null;
+
         // 種点のない飛び地など、BFSで到達できなかった部分だけ同じ国の最寄り城へ割り当てます。
         const rowsPerChunk = isPC ? 128 : 24;
         for (let yStart = 0; yStart < height; yStart += rowsPerChunk) {
@@ -915,8 +920,7 @@ class DataManager {
             if (!isCurrent()) return;
         }
 
-        // 一時BFSキューはここで参照を切り、ゲーム中は国ID＋城IDの2本だけを保持します。
-        queue = null;
+        // ゲーム中は国ID＋城IDの2本だけを保持します。
         const centersByCastleId = centerStatsByCastleId.map((stat, id) => {
             if (stat && stat.count > 0) {
                 return { x: stat.sumX / stat.count, y: stat.sumY / stat.count };

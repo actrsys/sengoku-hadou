@@ -75,6 +75,8 @@
         // 初回幕を開ける前に共通BINと不変の地理データを準備する。
         await window.DataManager.prepareInitialData();
         await window.GameApp.prepareCommonAssets();
+        // タッチ端末の音声解禁はAudioManagerの方針で従来境界に残す。
+        if (window.AudioManager) await window.AudioManager.prepareCommonSe(undefined, undefined, true);
         // 専用フォントの配置確定（または固定した代替書体への移行）後に
         // 2回の描画機会を渡す。表示後のフォント切替を起こさない。
         await givePaintOpportunity();

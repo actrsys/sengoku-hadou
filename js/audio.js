@@ -398,20 +398,27 @@ class AudioManager {
         finally { if (this._preparedGameAudioPromise === task) this._preparedGameAudioPromise = null; }
     }
 
-    async _prepareGameAudioOnce(onProgress, isCurrent) {
+    // 短尺SEはページ寿命。初回と開始時の失敗復旧に同じ窓口を使う。
+    // タッチ端末ではユーザー操作前のAudioContext/HTML5音声準備を増やさない。
+    async prepareCommonSe(onProgress = () => {}, isCurrent = () => true, beforeGesture = false) {
+        if (beforeGesture && this._isTouchAudioDevice()) return false;
         try { await this._howlerReadyPromise; }
         catch (error) { console.warn('効果音の事前読込を実行できません:', error); return false; }
         if (!isCurrent()) return false;
-        const names = Object.keys(this.seList);
-        // WebAudioで全SEを保持しても素材は1MiB未満。古い端末は同時decodeを2本へ制限。
+        const names = Object.keys(this.seList).filter(name => !this._preparedSe.has(name));
         const batchSize = this._isMobileLowMemoryAudioMode() ? 2 : 4;
         for (let i = 0; i < names.length; i += batchSize) {
             if (!isCurrent()) return false;
             await Promise.all(names.slice(i, i + batchSize).map(name => this._prepareSingleSe(name)));
             if (!isCurrent()) return false;
-            onProgress(0.55 * Math.min(1, (i + batchSize) / names.length));
+            onProgress(Math.min(1, (i + batchSize) / names.length));
         }
-        if (!isCurrent()) return false;
+        if (!names.length) onProgress(1);
+        return isCurrent();
+    }
+
+    async _prepareGameAudioOnce(onProgress, isCurrent) {
+        if (!await this.prepareCommonSe(fraction => onProgress(0.55 * fraction), isCurrent)) return false;
         // メインBGMは開始後すぐ鳴らすのでここで一度decodeする。
         // HTML5ストリーミングが必要な端末では従来どおり常駐decodeを行わない。
         await this._prepareMainBgm(isCurrent);

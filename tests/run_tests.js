@@ -27312,6 +27312,53 @@ test('r564 音声は先行ロードして共有し、SEの初回再生で再生�
 });
 
 // r565: 音源の先読み成果は、通常のBGM切替・fade終了でも失わない。
+test('r1037 非タッチ初回SE共有と失敗分だけの復旧、タッチは従来境界', async () => {
+    for (const touch of [false, true]) {
+        const requested = [], warm = [];
+        let failOnce = true;
+        class MockHowl {
+            constructor(opts) {
+                this.opts = opts;
+                const name = opts.src[0].split('/').pop(); requested.push(name);
+                this._state = 'loaded'; this.plays = 0;
+                if (name === 'decision.ogg' && failOnce) {
+                    failOnce = false; this._state = 'loading';
+                    Promise.resolve().then(() => opts.onloaderror());
+                }
+            }
+            state() { return this._state; }
+            once() { return this; }
+            off() { return this; }
+            unload() { this._state = 'unloaded'; }
+            stop() { return this; }
+            volume() { return this; }
+            play() { this.plays++; return 1; }
+        }
+        const ctx=createContext({Howl:MockHowl,Howler:{codecs:()=>true},navigator:{userAgent:touch?'iPhone':'desktop',maxTouchPoints:touch?1:0},document:{},fetch:async url=>{warm.push(url);return {ok:true,arrayBuffer:async()=>new ArrayBuffer(4)};}});
+        // Mock Howlerには実端末unlockを設置しない。音声取得境界だけを比較。
+        loadScript(ctx,'js/audio.js');const audio=ctx.AudioManager;
+        const names=Object.keys(audio.seList);
+        assert.strictEqual(await audio.prepareCommonSe(undefined,undefined,true),!touch);
+        assert.strictEqual(requested.length,touch?0:names.length);
+        assert.strictEqual(warm.length,0,'初回に長尺BGMを追加取得しない');
+        assert.strictEqual(audio._preparedGameBgm,null);
+        if (!touch) {
+            const before=requested.length;
+            assert.strictEqual(await audio.prepareGameAudio(),true);
+            assert.deepStrictEqual(requested.slice(before),['decision.ogg','SC_ex_Town2_Fortress.ogg']);
+        } else {
+            assert.strictEqual(await audio.prepareGameAudio(),true);
+            assert.strictEqual(await audio.prepareGameAudio(),true,'初回失敗分を次の準備で復旧');
+        }
+        assert.strictEqual(audio._preparedSe.size,names.length);
+        const count=requested.length;
+        const cached=audio._preparedSe.get('victory.ogg');
+        await audio.prepareGameAudio();
+        assert.strictEqual(requested.length,count);
+        assert.strictEqual(audio._preparedSe.get('victory.ogg'),cached);
+    }
+});
+
 test('r565 本編BGMは合戦曲の往復でもデコード済みHowlを再利用しタイトルで解放する', async () => {
     let created = 0;
     const players = [];
@@ -46733,8 +46780,8 @@ test('版付きgame.jsを含む実際の起動manifestをStartupLoaderが受理�
     const fakeDocument={getElementById:id=>({'startup-loading-screen':overlay,'startup-error':errorPanel,'startup-script-manifest':{content:{querySelectorAll:()=>sources.map(src=>({getAttribute:()=>src}))}}}[id]||null),
         createElement:()=>({}),head:{appendChild(el){el.onload();}},body:{appendChild(el){loaded.push(el.src);el.onload();}}};
     Object.defineProperty(overlay,'hidden',{set(v){if(v)done(true);},get(){return false;}});
-    const ctx=createContext({document:fakeDocument,GameApp:{ui:{},async prepareCommonAssets(){loaded.push('assets');}},DataManager:{async prepareInitialData(){loaded.push('common');}},setTimeout:fn=>fn(),requestAnimationFrame:fn=>fn(),console:{...console,error(){done(false);}}});
-    loadScript(ctx,'js/startup_loader.js');assert.strictEqual(await complete,true);assert.deepStrictEqual(loaded,[...sources,'common','assets']);assert.strictEqual(errorPanel.hidden,true);
+    const ctx=createContext({document:fakeDocument,GameApp:{ui:{},async prepareCommonAssets(){loaded.push('assets');}},AudioManager:{async prepareCommonSe(a,b,beforeGesture){assert.strictEqual(beforeGesture,true);loaded.push('se');}},DataManager:{async prepareInitialData(){loaded.push('common');}},setTimeout:fn=>fn(),requestAnimationFrame:fn=>fn(),console:{...console,error(){done(false);}}});
+    loadScript(ctx,'js/startup_loader.js');assert.strictEqual(await complete,true);assert.deepStrictEqual(loaded,[...sources,'common','assets','se']);assert.strictEqual(errorPanel.hidden,true);
 });
 
 test('新規開始月の攻撃作戦は即時出撃だけ翌月へ繰り延べ、予備目標・期限・積雪・競合を維持する', async () => {
@@ -48268,6 +48315,60 @@ test('r1036 共通顔の復旧成功だけ昇格し、失効・表示失敗・�
     assert.ok(revoked.includes(extra));assert.ok(!revoked.includes(recovered));
     game.bushos=[];const n=fetched.length;await game.preloadFaceIcons();
     assert.strictEqual(fetched.length,n);assert.strictEqual(game.getPreparedFaceUrl('a.webp'),recovered);assert.ok(game._facePreloadedImages.size<=12);
+});
+
+test('r1038 共通顔候補の走査は一回で、実行時顔を元の順序で追加する', async () => {
+    let reads = 0;
+    const master = {get faceIcon(){reads++;return 'a.webp|1570:b.webp';}};
+    const ctx=createContext({document:{body:{classList:{contains:()=>true}}},
+        DataManager:{commonDataCache:{warriorsMaster:[master],princessMaster:[{faceIcon:'p.webp'}]},yieldToBrowser:async()=>{}},addEventListener(){}});
+    loadScript(ctx,'js/game.js');
+    const game=Object.create(vm.runInContext('GameManager',ctx).prototype);
+    game.bushos=[{faceIcon:'a.webp',faceChange:'1570:c.webp'},{faceIcon:'d.webp'}];
+    game.princesses=[{faceIcon:'p2.webp'}];
+    const decoded=[];game._loadAssetImage=async src=>{decoded.push(src.split('/').pop());return {src};};
+    assert.strictEqual(await game.preloadFaceIcons(),true);
+    assert.strictEqual(reads,1,'共通武将の顔候補を二重走査しない');
+    assert.deepStrictEqual(decoded,['unknown_face.webp','unknown_princess_face.webp','koshou.webp','kochou.webp','takugen_souon.webp','a.webp','b.webp','p.webp','c.webp','d.webp','p2.webp']);
+    assert.deepStrictEqual(Array.from(game._facePreloadedImages.keys()),decoded);
+    game.bushos=[{faceIcon:'e.webp'}];decoded.length=0;
+    await game.preloadFaceIcons();assert.strictEqual(reads,2);
+    assert.ok(decoded.includes('e.webp'));assert.ok(!decoded.includes('d.webp'));
+});
+
+test('城種点の全件確定時だけ帯解析を終了し、部分結果・国境・失効は従来どおり扱う', async () => {
+    let reads = 0, stripY = 0, img, canvas;
+    const ctx = createContext({console:{...console,warn(){}}, document:{body:{classList:{contains:()=>false}},createElement(){
+        canvas = {width:0,height:0,getContext:()=>({clearRect(){},drawImage(_img,_x,y){stripY=y;},getImageData(_x,_y,w,h){
+            reads++; const data=new Uint8ClampedArray(w*h*4);
+            if(stripY===0){data.set([1,2,3,255]);data.set([4,5,6,255],4);}
+            if(stripY===64){data.set([1,2,3,255]);data.set([7,8,9,255],4);}
+            return {data};
+        }})};return canvas;
+    }}});
+    loadScript(ctx,'js/data_manager.js');const dm=ctx.DataManager;
+    dm.loadImageElement=async()=>img={naturalWidth:2,naturalHeight:96,src:'map.png'};
+    dm.yieldToBrowser=async()=>{};
+    const seedUrl='./data/images/map/japan_colorcode_map.png';
+    const master=[{id:1,castlesColorCode:'#010203'},{id:2,castlesColorCode:'#040506'}];
+    dm.commonDataCache={castlesMaster:master};
+    const progress=[];const rows=master.map(c=>({...c}));
+    await dm.loadCastleSeedPoints(seedUrl,rows,{onProgress:r=>progress.push(r)});
+    assert.strictEqual(reads,1,'全城確定後は残りの帯を描画しない');
+    assert.deepStrictEqual(rows.map(c=>[c.pixelX,c.pixelY]),[[0,0],[1,0]]);
+    assert.deepStrictEqual(progress,[1]);assert.strictEqual(dm.commonCastleSeeds.seeds.size,2);
+    assert.strictEqual(img.src,'');assert.strictEqual(canvas.width,1);assert.strictEqual(canvas.height,1);
+    // 未発見色、最終帯の色、先頭一致座標を検査する。共通と異なる定義は登録しない。
+    reads=0;const partial=[{id:1,castlesColorCode:'#010203'},{id:3,castlesColorCode:'#070809'},{id:4,castlesColorCode:'#ffffff'}];
+    await dm.loadCastleSeedPoints(seedUrl,partial);
+    assert.strictEqual(reads,3);assert.deepStrictEqual(partial.map(c=>[c.pixelX,c.pixelY]),[[0,0],[1,64],[undefined,undefined]]);
+    assert.strictEqual(dm.commonCastleSeeds.seeds.size,2);
+    reads=0;await dm.loadProvinceMap('province.png',[{id:1,color_code:'#010203'}]);
+    assert.strictEqual(reads,3);assert.strictEqual(dm.provincePixelMap[128],1);
+    // 進捗通知中に失効した場合、早期終了でも正本を登録しない。
+    dm.commonCastleSeeds=null;let current=true;reads=0;
+    await dm.loadCastleSeedPoints(seedUrl,master.map(c=>({...c})),{isCurrent:()=>current,onProgress:()=>{current=false;}});
+    assert.strictEqual(reads,1);assert.strictEqual(dm.commonCastleSeeds,null);assert.strictEqual(img.src,'');assert.strictEqual(canvas.width,1);
 });
 
 Promise.all(pendingTests).then(() => {

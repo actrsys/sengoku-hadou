@@ -671,7 +671,7 @@ class GameManager {
 
     // 起動中に共通素材を先に取得する。顔のdecodeや音声再生準備は従来の開始境界に残す。
     async prepareCommonAssets() {
-        const names = this._collectFaceAssetNames(false);
+        const { names } = this._collectFaceAssetNames(false);
         const urls = this._commonFaceUrls || (this._commonFaceUrls = new Map());
         const batchSize = this._faceAssetBatchSize();
         for (let i = 0; i < names.length; i += batchSize) {
@@ -773,7 +773,7 @@ class GameManager {
     }
 
     _collectFaceAssetNames(includeRuntime = true) {
-        const files = new Set(['unknown_face.webp', 'unknown_princess_face.webp', 'koshou.webp', 'kochou.webp', 'takugen_souon.webp']);
+        let files = new Set(['unknown_face.webp', 'unknown_princess_face.webp', 'koshou.webp', 'kochou.webp', 'takugen_souon.webp']);
         const addName = name => { if (/^[A-Za-z0-9_-]+\.webp$/.test(name)) files.add(name); };
         const addChanges = value => {
             String(value || '').split('/').forEach(entry => {
@@ -791,11 +791,13 @@ class GameManager {
             common.warriorsMaster.forEach(b => addFace(b.faceIcon));
             (common.princessMaster || []).forEach(p => addFace(p.faceIcon));
         }
+        const commonNames = files;
         if (includeRuntime) {
+            files = new Set(commonNames);
             (this.bushos || []).forEach(b => { addFace(b.faceIcon); addChanges(b.faceChange); });
             (this.princesses || []).forEach(p => addFace(p.faceIcon));
         }
-        return Array.from(files);
+        return { names: Array.from(files), commonNames };
     }
 
     // 圧縮約1.3MiB。スマホでは従来のImage保持上限を維持する。
@@ -805,8 +807,7 @@ class GameManager {
         const isCurrentGeneration = () => preloadGeneration === Number(this._facePreloadGeneration || 0) && isCurrent();
         this._facePreloadedImages = null;
         this._releasePreparedFaceUrls();
-        const names = this._collectFaceAssetNames();
-        const commonNames = new Set(this._collectFaceAssetNames(false));
+        const { names, commonNames } = this._collectFaceAssetNames();
         const commonUrls = this._commonFaceUrls || (this._commonFaceUrls = new Map());
         const lowMemory = window.__mobileLowMemoryMode === true;
         const mobile = !document.body.classList.contains('is-pc');
