@@ -48663,6 +48663,72 @@ test('AI守備能力・浪人登用・諸勢力親善候補の一走査化は資
     assert.deepStrictEqual(evaluate(),[]); assert.strictEqual(relationReads,0,'自家の親善は検討しない');
 });
 
+test('AI出陣数上限・徴兵確定人口・褒美月IDの走査削減は資格と候補順を保つ', () => {
+    const ctx = createContext();
+    for (const file of ['config', 'constants', 'personnel_rules', 'troop_allocation']) loadScript(ctx, `js/${file}.js`);
+    const source = read('js/ai.js');
+    const section = (a,b) => {
+        const i=source.indexOf(a), j=source.indexOf(b,i);
+        assert.ok(i>=0 && j>i); return source.slice(i,j);
+    };
+    const count = new Function('window','TroopAllocationService','myCastle','myGeneral',
+        section('let sendRate = 0.6;', '// ★ここを書き足します：出陣する兵士')+'return {deployableBushoCount,sendSoldiers};');
+    const draft = new Function('reachableMyCastles', 'for(let i=0;i<1;i++){'+
+        section('// 実行時点の対象人口から候補と総人口を一度の走査で確定する。','let draftCost = action.cost;')+
+        'return {ids:draftableCastles.map(c=>c.id),actualTotalPop};} return null;');
+    const reward = new Function('window','PersonnelRules','Math','castle','daimyo','availableGold','const actions=[];'+
+        section('// ★12. 褒美（承認欲求','// ★13. 計略（スコア')+'return actions;');
+    let activeChecks=0, turnReads=0, randomReads=0;
+    const roster = Array.from({length:10},(_,i)=>({id:i+1,clan:1,status:'active',loyalty:80,affinity:50,recognitionNeed:0}));
+    roster[0].isDaimyo=true; roster[1].clan=2; roster[2].status='prisoner';
+    const castle={id:1,ownerClan:1,soldiers:50000};
+    let turn=100;
+    const receiver={game:{getCastleBushos:()=>roster,getCurrentTurnId(){turnReads++;return turn;}}};
+    const rules={BushoStatusRules:{isActive(b){activeChecks++;return ctx.BushoStatusRules.isActive(b);}},MainParams:ctx.MainParams};
+    const getCount=()=>count.call(receiver,rules,ctx.TroopAllocationService,castle,{personality:'normal'});
+    assert.strictEqual(getCount().deployableBushoCount,5); assert.strictEqual(activeChecks,6);
+    roster[3].status='prisoner'; roster[4].status='prisoner';roster[5].status='prisoner';roster[6].status='prisoner';
+    assert.strictEqual(getCount().deployableBushoCount,4);
+    let reads=0; const pops=[2999,3000,5001,NaN];
+    const castles=pops.map((_,i)=>({id:i+1,get population(){reads++;return pops[i];}}));
+    assert.deepStrictEqual(draft(castles),{ids:[2,3],actualTotalPop:8001});assert.strictEqual(reads,4);
+    pops[1]=2999;pops[2]=2999;assert.strictEqual(draft(castles),null);
+    roster[7].lastRewardedTurnId=100; roster[7].rewardedCountThisMonth=1;roster[8].recognitionNeed=40;roster[9].loyalty=65;
+    const evalReward=()=>reward.call(receiver,rules,ctx.PersonnelRules,{random(){randomReads++;return 0;}},castle,{duty:50,affinity:50},99999);
+    assert.deepStrictEqual(evalReward()[0].targets.map(b=>b.id),[9,10]);assert.strictEqual(turnReads,1);assert.strictEqual(randomReads,1);
+    turn=101;assert.deepStrictEqual(evalReward()[0].targets.map(b=>b.id),[8,9,10]);assert.strictEqual(turnReads,2);assert.strictEqual(randomReads,3);
+});
+
+test('AI調略候補は拠点順・資格・乱数順を保ち、引抜予算不足時の宿敵照会を省く', () => {
+    const ctx=createContext();
+    for (const f of ['config','constants','personnel_rules','strategy_system']) loadScript(ctx,`js/${f}.js`);
+    const System=vm.runInContext('StrategySystem',ctx);
+    const source=read('js/ai.js');
+    const start=source.indexOf('// ★13. 計略（スコア'), end=source.indexOf('// 点数が高い順に並べ替えます',start);
+    assert.ok(start>=0 && end>start);
+    const evaluate=new Function('window','PersonnelRules','Math','SkillManager','castle','myOp','leader','availableGold','const actions=[];'+source.slice(start,end)+'return actions;');
+    const mk=(id,castleId,extra={})=>({id,castleId,clan:2,status:'active',loyalty:80,duty:60,...extra});
+    const rows={20:[mk(1,20,{isDaimyo:true}),mk(2,20,{nemesisIds:[9]}),mk(3,20,{clan:3}),mk(4,20,{status:'prisoner'})],21:[mk(5,21,{belongKunishuId:4}),mk(6,21),mk(7,21,{isCastellan:true})]};
+    let filters=0,nemesis=0,randoms=0;
+    for(const row of Object.values(rows)) row.filter=function(...args){filters++;return Array.prototype.filter.apply(this,args);};
+    const enemy={id:9,clan:1,status:'active'};
+    const castles=[{id:20,ownerClan:2},{id:21,ownerClan:2}];
+    let relation='敵対';
+    const game={playerClanId:1,getCastle:id=>castles.find(c=>c.id===id),getClanCastles:()=>castles,getCastleBushos:id=>rows[id],getBusho:id=>id===9?enemy:null,getRelation:()=>({status:relation})};
+    game.strategySystem=new System(game);
+    const rules={hasActiveNemesisInClan(...args){nemesis++;return ctx.PersonnelRules.hasActiveNemesisInClan(...args);}};
+    const rng={floor:Math.floor,min:Math.min,random(){randoms++;return 0;}};
+    const run=gold=>{const op={targetId:20,sabotageTargets:[{castleId:20,clanId:2}]};return evaluate.call({game},ctx,rules,rng,{hasAIExtendedAction:()=>true},{id:10,ownerClan:1},op,{intelligence:95},gold).map(a=>[a.type,a.targetBushoId]);};
+    const low=run(99);
+    assert.deepStrictEqual(low,[['sabotage',undefined],['incite',undefined],['rumor',2],['assassinate',2],['rumor',6],['assassinate',6],['rumor',7],['assassinate',7]]);
+    assert.strictEqual(randoms,9);assert.strictEqual(nemesis,0);assert.strictEqual(filters,0);
+    const high=run(100);
+    assert.deepStrictEqual(high,[['sabotage',undefined],['incite',undefined],['rumor',2],['assassinate',2],['rumor',6],['headhunt',6],['assassinate',6],['rumor',7],['headhunt',7],['assassinate',7]]);
+    assert.strictEqual(randoms,18);assert.strictEqual(nemesis,3);assert.strictEqual(filters,0);
+    enemy.status='prisoner'; assert.ok(run(100).some(a=>a[0]==='headhunt'&&a[1]===2));
+    relation='同盟';assert.deepStrictEqual(run(100),[]);
+});
+
 Promise.all(pendingTests).then(() => {
     console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);
     if (failed > 0) process.exit(1);

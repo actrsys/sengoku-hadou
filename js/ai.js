@@ -504,8 +504,11 @@ class AIEngine {
         if (myGeneral.personality === 'conservative') sendRate = 0.4;
         
         const desiredSoldiers = Math.floor(myCastle.soldiers * sendRate);
-        const deployableBushoCount = Math.min(5, this.game.getCastleBushos(myCastle.id)
-            .filter(b => b.clan === myCastle.ownerClan && window.BushoStatusRules.isActive(b)).length);
+        let deployableBushoCount = 0;
+        for (const b of this.game.getCastleBushos(myCastle.id)) {
+            if (b.clan !== myCastle.ownerClan || !window.BushoStatusRules.isActive(b)) continue;
+            if (++deployableBushoCount === 5) break;
+        }
         const sendSoldiers = TroopAllocationService.clampArmySoldiers(desiredSoldiers, deployableBushoCount, myCastle.soldiers);
         
         // ★ここを書き足します：出陣する兵士が0人以下の時は、攻撃を諦めます！
@@ -2446,11 +2449,11 @@ class AIEngine {
             let minLoyaltyForReward = 100;
             
             // 褒美は家臣への人事行動。大名本人を候補に含めると居城の城主優先で自己褒美が成立する。
-            const castleBushos = this.game.getCastleBushos(castle.id).filter(b => b.clan === castle.ownerClan && !b.isDaimyo && window.BushoStatusRules.isActive(b));
-            
-            for (let b of castleBushos) {
-                // ★修正：今月すでに褒美をもらっているかチェックし、忠誠度が低い場合は2回目も許容します！
-                if (b.lastRewardedTurnId === this.game.getCurrentTurnId()) {
+            const rewardTurnId = this.game.getCurrentTurnId();
+            for (const b of this.game.getCastleBushos(castle.id)) {
+                if (b.clan !== castle.ownerClan || b.isDaimyo || !window.BushoStatusRules.isActive(b)) continue;
+                // 今月の褒美は原則1回、忠誠70以下の場合のみ2回目を許容する。
+                if (b.lastRewardedTurnId === rewardTurnId) {
                     // すでに2回もらっているか、忠誠度が70より高ければ除外します（2回目は忠誠度70以下限定）
                     if ((b.rewardedCountThisMonth || 0) >= 2 || b.loyalty > 70) {
                         continue;
@@ -2555,12 +2558,11 @@ class AIEngine {
                         // 第一目標勢力に所属する武将を全員取得（大名は除く）
                         const enemyBushos = [];
                         const enemyCastles = this.game.getClanCastles(memoryClanId);
-                        enemyCastles.forEach(c => {
-                            const bList = this.game.getCastleBushos(c.id).filter(b =>
-                                this.game.strategySystem.isRegularClanStrategyTarget(b, memoryClanId) && !b.isDaimyo
-                            );
-                            enemyBushos.push(...bList);
-                        });
+                        for (const c of enemyCastles) {
+                            for (const b of this.game.getCastleBushos(c.id)) {
+                                if (this.game.strategySystem.isRegularClanStrategyTarget(b, memoryClanId)) enemyBushos.push(b);
+                            }
+                        }
                         
                         // ★追加：スキルマネージャーに問い合わせて、リーダーのスキルによって「暗殺」行動が拡張（許可）されているか確認します
                         let canAssassinate = false;
@@ -2635,10 +2637,6 @@ class AIEngine {
                                 targetPriority -= 10; // ただの一門の場合は少し優先度を下げる
                             }
                             
-                            // ★追加：ターゲットが自家の武将を「宿敵」として恨んでいないかチェックします
-                            const hasNemesis = PersonnelRules.hasActiveNemesisInClan(
-                                this.game, targetBusho, castle.ownerClan);
-                            
                             // ★大魔法：内政の邪魔をしないように、優先度を「小数点」として基本スコアに足します！
                             // 例：基本スコア8、優先度45なら「8.45点」となり、最大10点強の枠に収まります。
                             let finalScore = baseRumorHeadhuntScore + (targetPriority / 100);
@@ -2646,8 +2644,9 @@ class AIEngine {
                             // 離間計は宿敵がいても実行します（忠誠度を下げて謀反を誘発させるため）
                             actions.push({ type: 'rumor', stat: 'intelligence', score: finalScore, cost: 0, targetId: targetBusho.castleId, targetBushoId: targetBusho.id, targetClanId: memoryClanId });
                             
-                            // 引抜は、宿敵がいない場合のみ実行します
-                            if (!hasNemesis && availableGold >= 100) {
+                            // 引抜の予算がある場合だけ、宿敵の現役資格を共通窓口で照会する。
+                            if (availableGold >= 100 && !PersonnelRules.hasActiveNemesisInClan(
+                                this.game, targetBusho, castle.ownerClan)) {
                                 actions.push({ type: 'headhunt', stat: 'intelligence', score: finalScore, cost: 100, targetId: targetBusho.castleId, targetBushoId: targetBusho.id, gold: 100, targetClanId: memoryClanId });
                             }
                             
@@ -2950,11 +2949,16 @@ class AIEngine {
                 }
                 // ★改善：実行する時も、対象になるお城がある時だけ行います！
                 if (action.type === 'draft' && availableGold >= action.cost) {
-                    // ここでもう一度、徴兵できるお城のリストと重さを計算します
-                    const draftableCastles = reachableMyCastles.filter(c => c.population >= 3000);
+                    // 実行時点の対象人口から候補と総人口を一度の走査で確定する。
+                    const draftableCastles = [];
+                    let actualTotalPop = 0;
+                    for (const c of reachableMyCastles) {
+                        const population = c.population;
+                        if (!(population >= 3000)) continue;
+                        draftableCastles.push(c);
+                        actualTotalPop += population;
+                    }
                     if (draftableCastles.length === 0) continue;
-
-                    const actualTotalPop = draftableCastles.reduce((sum, c) => sum + c.population, 0);
 
                     let draftCost = action.cost;
                     // ★修正：実行時にもお城の人口を渡して、正しい兵士数を計算します
