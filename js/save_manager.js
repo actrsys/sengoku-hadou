@@ -655,14 +655,7 @@ class SaveManager {
 
         // サムネイルのためだけに3140x2440の白地図とCanvasを確保しない。
         // 1/4サイズの専用画像へ、勢力色Canvasを直接縮小合成します。
-        const loadImg = (src) => new Promise(res => {
-            const img = new Image();
-            img.decoding = 'async';
-            img.onload = () => res(img);
-            img.onerror = () => res(null);
-            img.src = src;
-        });
-        const whiteMapImg = await loadImg('./data/images/map/japan_white_map_thumb.png');
+        const whiteMapImg = await DataManager.loadImageElement('./data/images/map/japan_white_map_thumb.png');
         if (!whiteMapImg) return null;
 
         let thumbCanvas = null;
@@ -804,21 +797,16 @@ class SaveManager {
         // ロード時も巨大画像を同時decodeしません。基本地図だけを先に確認し、
         // 城色・国色マップは後でDataManagerが1枚ずつ解析します。
         if (this.game.ui) this.game.ui.updateLoadingProgress(12, '地図の大きさを確認しています');
-        const mapDimensions = await new Promise(resolve => {
-            const img = new Image();
-            img.decoding = 'async';
-            const finish = (loaded) => {
-                const dimensions = loaded ? { width: img.naturalWidth || img.width, height: img.naturalHeight || img.height } : null;
-                img.onload = null;
-                img.onerror = null;
+        const dimensionImage = await DataManager.loadImageElement('./data/images/map/japan_map.png');
+        let mapDimensions = null;
+        if (dimensionImage) {
+            try {
+                mapDimensions = { width: dimensionImage.naturalWidth || dimensionImage.width, height: dimensionImage.naturalHeight || dimensionImage.height };
+            } finally {
                 // 寸法確認だけの一時Imageなので、次の巨大地図解析へ進む前にdecode資源を解放する。
-                try { img.src = ''; } catch (e) {}
-                resolve(dimensions);
-            };
-            img.onload = () => finish(true);
-            img.onerror = () => finish(false);
-            img.src = './data/images/map/japan_map.png';
-        });
+                try { dimensionImage.src = ''; } catch (e) {}
+            }
+        }
         if (!isRestoreFlowLatest()) return false;
         // 旧画像の完了callbackではゲーム状態を変更せず、既存の世代・操作権確認後だけ反映する。
         if (mapDimensions) {

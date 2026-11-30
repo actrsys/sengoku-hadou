@@ -500,8 +500,16 @@ class DataManager {
         return new Promise(resolve => {
             const img = new Image();
             img.decoding = 'async';
-            img.onload = () => resolve(img);
-            img.onerror = () => resolve(null);
+            const finish = (loaded) => {
+                img.onload = null;
+                img.onerror = null;
+                if (!loaded) {
+                    try { img.src = ''; } catch (ignore) {}
+                }
+                resolve(loaded ? img : null);
+            };
+            img.onload = () => finish(true);
+            img.onerror = () => finish(false);
             img.src = url;
         });
     }

@@ -14632,6 +14632,32 @@ test('通常イベントの条件判定が例外でも後続イベントを実�
     assert.strictEqual(executed, 1);
 });
 
+test('一時画像の共通ローダーは成功・失敗でハンドラを解除し、成功画像だけを渡す', async () => {
+    const images = [];
+    class PendingImage {
+        constructor() { images.push(this); this.onload = null; this.onerror = null; }
+        set src(value) { this.source = value; }
+    }
+    const ctx = createContext({ Image: PendingImage });
+    loadScript(ctx, 'js/data_manager.js');
+    const loaded = ctx.DataManager.loadImageElement('good.png');
+    const first = images[0];
+    assert.strictEqual(first.source, 'good.png');
+    assert.strictEqual(first.decoding, 'async');
+    first.onload();
+    assert.strictEqual(await loaded, first);
+    assert.strictEqual(first.source, 'good.png');
+    assert.strictEqual(first.onload, null);
+    assert.strictEqual(first.onerror, null);
+    const failed = ctx.DataManager.loadImageElement('missing.png');
+    const second = images[1];
+    second.onerror();
+    assert.strictEqual(await failed, null);
+    assert.strictEqual(second.source, '');
+    assert.strictEqual(second.onload, null);
+    assert.strictEqual(second.onerror, null);
+});
+
 test('セーブ用勢力図の描画例外は待機を残さずnullで完了しImageを解放する', async () => {
     let lastImage = null;
     class FakeImage {
@@ -14647,11 +14673,14 @@ test('セーブ用勢力図の描画例外は待機を残さずnullで完了しI
             getElementById() { return null; }
         }
     });
+    loadScript(ctx, 'js/data_manager.js');
     loadScript(ctx, 'js/save_manager.js');
     const SaveManager = vm.runInContext('SaveManager', ctx);
     const result = await new SaveManager({ mapWidth: 1200, mapHeight: 800 }).generateSaveMapImage();
     assert.strictEqual(result, null);
     assert.strictEqual(lastImage.src, '');
+    assert.strictEqual(lastImage.onload, null);
+    assert.strictEqual(lastImage.onerror, null);
 });
 
 test('帯状地図解析はCanvas context取得失敗でも読み込みImageを解放する', async () => {
@@ -14890,13 +14919,12 @@ test('台風イベント地図は途中例外でもfinallyで通常地図へ復�
     assert.ok(block.includes('if (!overlayCleaned && mapOverlay'));
 });
 
-test('ロード時の地図寸法確認Imageは次の巨大画像解析前に解放する', () => {
+test('ロード時の地図寸法確認とセーブ用勢力図は一時画像の共通窓口を使う', () => {
     const source = read('js/save_manager.js');
-    const at = source.indexOf("img.src = './data/images/map/japan_map.png';");
-    const block = source.slice(Math.max(0, at - 1000), at + 200);
-    assert.ok(block.includes('img.onload = null;'));
-    assert.ok(block.includes('img.onerror = null;'));
-    assert.ok(block.includes("img.src = '';"));
+    assert.ok(source.includes("DataManager.loadImageElement('./data/images/map/japan_map.png')"));
+    assert.ok(source.includes("DataManager.loadImageElement('./data/images/map/japan_white_map_thumb.png')"));
+    assert.ok(!source.includes('new Image()'));
+    assert.ok(source.includes("dimensionImage.src = '';"));
 });
 
 
@@ -33192,7 +33220,7 @@ test('r682 タイトルの早期HTML構築と操作案内の有効化時点を�
     const headEnd = html.indexOf('</head>');
     const title = html.indexOf('<div id="title-screen">');
     const pako = html.indexOf('<script src="js/pako.min.js"></script>');
-    const dataManager = html.indexOf('<script src="js/data_manager.js"></script>');
+    const dataManager = html.search(/<script src="js\/data_manager\.js(?:\?[^"\s]+)?"><\/script>/);
     const game = html.search(/<script src="js\/game\.js(?:\?[^"\s]+)?"><\/script>/);
     assert.ok(headEnd > 0 && title > headEnd && pako > title, 'タイトルDOMを作る前に圧縮ライブラリでHTML解析を止めない');
     assert.ok(pako < dataManager && dataManager < game, 'シナリオBIN展開より前に圧縮ライブラリを用意する');
@@ -42498,9 +42526,10 @@ test('セーブ復元の地図寸法は現在の操作権がある時だけ反�
             constructor() { pendingImage = this; this.naturalWidth = width; this.naturalHeight = height; }
             set src(value) { this.source = value; }
         }
-        const ctx = createContext({Image: PendingImage, EventManager: class {}, DataManager: {
-            loadScenarioDefinitions: async () => {}, getScenarioDefinition: () => null
-        }});
+        const ctx = createContext({Image: PendingImage, EventManager: class {}});
+        loadScript(ctx, 'js/data_manager.js');
+        ctx.DataManager.loadScenarioDefinitions = async () => {};
+        ctx.DataManager.getScenarioDefinition = () => null;
         loadScript(ctx, 'js/tab_session.js');
         loadScript(ctx, 'js/turn_manager.js');
         loadScript(ctx, 'js/save_manager.js');
