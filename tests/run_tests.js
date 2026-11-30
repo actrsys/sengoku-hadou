@@ -15426,8 +15426,8 @@ test('AI月次作戦は大勢力の探索順を変えずスマホへ定期的に
     assert.ok(block.includes('scannedOperationBases % 4 === 0'), 'スマホは複数出撃元ごとに息継ぎする');
     assert.ok(block.includes('await new Promise(resolve => setTimeout(resolve, 0));'), '同期CPU占有をイベントループへ返す');
     assert.ok(block.includes('let queueHead = 0;'), 'BFSキューはhead indexで順序を維持する');
-    assert.ok(block.includes('const currentData = queue[queueHead++];'), 'shiftによる配列再配置を避ける');
-    assert.ok(!block.includes('const currentData = queue.shift();'), '攻撃候補BFSにshiftを残さない');
+    assert.ok(/const \w+ = queue\[queueHead\+\+\];/.test(block), 'shiftによる配列再配置を避ける');
+    assert.ok(!block.includes('queue.shift('), '攻撃候補BFSにshiftを残さない');
 
     assert.ok(ops.includes('month_start:operations:clan_${clan.id}:diplomacy_done'), '勢力内の外交処理完了を実機診断できる');
     assert.ok(ops.includes('month_start:operations:clan_${clan.id}:legion_${legionId}:${operationAction}_start'), '軍団ごとの作戦生成/更新開始を識別できる');
@@ -48727,6 +48727,94 @@ test('AI調略候補は拠点順・資格・乱数順を保ち、引抜予算不
     assert.strictEqual(randoms,18);assert.strictEqual(nemesis,3);assert.strictEqual(filters,0);
     enemy.status='prisoner'; assert.ok(run(100).some(a=>a[0]==='headhunt'&&a[1]===2));
     relation='同盟';assert.deepStrictEqual(run(100),[]);
+});
+
+test('AI内政の連結順と積雪除外を維持し、輸送先抽出を繰り返さない', () => {
+    const src=read('js/ai.js');
+    const start=src.indexOf('const reachableMyCastles = ',src.indexOf('async execInternalAffairs('));
+    const end=src.indexOf('// ★リーダーの城と',start);
+    const snow=src.indexOf('const heavySnowProvIds = new Set()',end);
+    const snowEnd=src.indexOf('// 装備産地の有無',snow);
+    const loop=src.indexOf('for (let step = 0; step < maxActions; step++)',snowEnd);
+    const target=src.indexOf('const targetCastlesForTransport = ',snow);
+    assert.ok(start>=0 && end>start && snow> end && target>snow && loop>snowEnd);
+    const inner=target>loop;
+    const evaluate=new Function('castle','steps',src.slice(start,end)+src.slice(snow,snowEnd)+
+        'const outputs=[];for(let step=0;step<steps;step++){'+(inner?src.slice(target,src.indexOf(';',target)+1):'')+
+        'outputs.push(isSrcHeavySnow?[]:targetCastlesForTransport.map(c=>c.id));}return {reachable:reachableMyCastles.map(c=>c.id),outputs};');
+    let reads=0;
+    const rows=[[1,1,0,1,[3,2,5]],[2,1,2,2,[1,4]],[3,1,0,3,[1,4]],[4,1,0,1,[2,3]],[5,2,0,1,[1,6]],[6,1,0,1,[5]]];
+    const castles=rows.map(([id,ownerClan,legionId,p,adjacentCastleIds])=>({id,ownerClan,legionId,adjacentCastleIds,get provinceId(){reads++;return p;}}));
+    const game={getCastle:id=>castles.find(c=>c.id===id),provinces:[{id:3,statusEffects:['heavySnow']}]};
+    const run=(castle,steps)=>evaluate.call({game},castle,steps);
+    assert.deepStrictEqual(run(castles[0],4),{reachable:[1,3,2,4],outputs:[[2,4],[2,4],[2,4],[2,4]]});
+    assert.strictEqual(reads,4,'起点1回と輸送先3件を一度だけ参照');
+    assert.ok(!inner);assert.ok(!src.slice(start,end).includes('const searchQueue = '));assert.ok(!src.slice(start,end).includes('const adjMyCastles = '));
+    assert.deepStrictEqual(run(castles[1],2),{reachable:[2],outputs:[[],[]]});
+    game.provinces=[{id:1,statusEffects:['heavySnow']}];reads=0;
+    assert.deepStrictEqual(run(castles[0],4),{reachable:[1,3,2,4],outputs:[[],[],[],[]]});assert.strictEqual(reads,1);
+    game.provinces=[];assert.deepStrictEqual(run(castles[0],2).outputs,[[3,2,4],[3,2,4]]);
+});
+
+test('AI作戦探索は徴兵拠点の同点順を維持し、不要な到達一覧と距離情報を生成しない', () => {
+    const ctx=createContext();
+    loadScript(ctx,'js/ai_operation.js');
+    const Manager=vm.runInContext('AIOperationManager',ctx);
+    const src=read('js/ai_operation.js');
+    const start=src.indexOf('const neighbors = [];',src.indexOf('async generateOperation('));
+    const end=src.indexOf('const validEnemies = neighbors.filter',start);
+    assert.ok(start>=0 && end>start);
+    const evaluate=new Function('myCastle','clanId','legionId','getOperationAdjacentIds',src.slice(start,end)+'return {ids:neighbors.map(c=>c.id),visited:[...visited],queue};');
+    let reads=0;
+    const rows=[[1,1,0,10,[3,2,5]],[2,1,0,100,[1,4]],[3,1,0,100,[1,6]],[4,1,2,999,[2,7]],[5,2,0,999,[1,8]],[6,1,0,50,[3,7]],[7,0,0,0,[4,6]],[8,1,0,999,[5]]];
+    const castles=rows.map(([id,ownerClan,legionId,p,adjacentCastleIds])=>({id,ownerClan,legionId,p,adjacentCastleIds,get population(){reads++;return this.p;}}));
+    const game={getCastle:id=>castles.find(c=>c.id===id),getClanCastles:id=>castles.filter(c=>c.ownerClan===id),getClanDaimyo:()=>({castleId:1})};
+    const mgr=new Manager(game);mgr.operations[1]={};mgr.draftBases[1]={};
+    mgr.selectDraftBase(1,0);assert.strictEqual(mgr.draftBases[1][0],3);assert.strictEqual(reads,4);
+    castles[1].p=101;reads=0;mgr.selectDraftBase(1,0);assert.strictEqual(mgr.draftBases[1][0],2);assert.strictEqual(reads,4);
+    const result=evaluate.call(mgr,castles[0],1,0,c=>mgr._getAdjacentIds(c));
+    assert.deepStrictEqual(result.ids,[5,7]);assert.deepStrictEqual(result.visited,[1,3,2,5,6,4,7]);
+    assert.deepStrictEqual(result.queue.map(c=>c.id),[1,3,2,6,4]);assert.strictEqual(result.queue[0],castles[0]);
+    const legion=evaluate.call(mgr,castles[3],1,2,c=>mgr._getAdjacentIds(c));
+    assert.deepStrictEqual(legion.ids,[7]);assert.deepStrictEqual(legion.queue,[castles[3]]);
+});
+
+test('AI予備拠点と月次主敵は同点先着・軍団制限・推定戦力を維持し全件整列しない', () => {
+    const source=read('js/ai_operation.js');
+    const start=source.indexOf('const stagingCastle = this.game.getCastle(cand.castleId);');
+    const end=source.indexOf('// 最初の（一番点数が高い）作戦',start);
+    assert.ok(start>=0 && end>start);
+    const block=source.slice(start,source.lastIndexOf('}',end));
+    const choose=new Function('cand','clanId','legionId','getOperationAdjacentIds','let supportBaseId=null;'+block+'return supportBaseId;');
+    let reads=0;
+    const castles=[{id:1,ownerClan:1,legionId:0}, ...[3,2,4,5,6,7].map((id,i)=>({id,ownerClan:id===5?2:1,legionId:id===4?2:0,force:[100,100,200,999,20,10][i],get soldiers(){reads++;return this.force;},defense:0}))];
+    const game={getCastle:id=>castles.find(c=>c.id===id)};
+    const run=(legionId,ids)=>choose.call({game},{castleId:1},1,legionId,()=>ids);
+    assert.strictEqual(run(0,[99,3,2,4,5,6,7]),4);
+    assert.strictEqual(reads,5);
+    reads=0;assert.strictEqual(run(2,[3,2,4,5]),4);assert.strictEqual(reads,1);
+    castles.find(c=>c.id===4).force=100;
+    assert.strictEqual(run(0,[3,2,4]),3);
+    assert.strictEqual(run(0,[2,3,4]),2);
+    assert.strictEqual(run(0,[99,5]),null);
+    const ctx=createContext({Math:Object.create(Math)});
+    loadScript(ctx,'js/ai_operation.js');
+    ctx.GameConstants={DiplomacyStatus:{SUBORDINATE:'従属'}};
+    const Manager=vm.runInContext('AIOperationManager',ctx);
+    const clans=[1,2,3,4,5].map(id=>({id})), powers={1:50,2:100,3:100,4:200,5:500};
+    let protectedIds=new Set([5]), main, trace=[], rolls=0;
+    ctx.Math.random=()=>{rolls++;return 0.5;};
+    const diplomaticGame={clans,getClanDaimyo:()=>({intelligence:80,duty:50}),getRelation:(a,b)=>({status:protectedIds.has(b)?'同盟':'普通'}),
+        aiEngine:{getClanPrestige:id=>powers[id],getAISmartness:()=>0.5},diplomacyManager:{getAllyCount:()=>1,isNonAggression:s=>s==='同盟',
+        getDiplomacyPriorityList:(id,neighbors,threat)=>{main=threat;return neighbors.slice().reverse().map(clanId=>({clanId}));},
+        determineAIDiplomacyAction:(a,b,c,d,e)=>{trace.push([b,d,e]);return {action:'none'};}}};
+    const manager=new Manager(diplomaticGame), frontier={neighborClanIds:[3,2,4,5]};
+    manager.thinkMonthlyDiplomacy(clans[0],frontier);
+    assert.strictEqual(main,4);assert.strictEqual(rolls,3);assert.deepStrictEqual(trace,[[5,500,500],[4,200,200],[2,100,100],[3,100,100]]);
+    protectedIds.add(4);trace=[];rolls=0;manager.thinkMonthlyDiplomacy(clans[0],frontier);
+    assert.strictEqual(main,3);assert.strictEqual(rolls,2);
+    protectedIds=new Set([2,3,4,5]);rolls=0;manager.thinkMonthlyDiplomacy(clans[0],frontier);
+    assert.strictEqual(main,0);assert.strictEqual(rolls,0);
 });
 
 Promise.all(pendingTests).then(() => {

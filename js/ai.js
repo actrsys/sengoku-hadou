@@ -1654,32 +1654,25 @@ class AIEngine {
         const targetMaxTraining = Math.min(castleTrainingCap, normalTrainingCap, Math.max(Math.floor(50 + (leader.strength / 2)), gunshiCap));
         const targetMaxMorale = Math.min(normalMoraleCap, Math.max(Math.floor(50 + (leader.leadership / 2)), gunshiCap));
 
-        // ★魔法の改善：最初にお城の繋がりを1回だけ全部調べて、リストを作ります！
-        const reachableMyCastles = [];
-        const visitedCastles = new Set();
-        const searchQueue = [castle];
+        // 自領の連結一覧は幅優先探索のキューを兼ね、発見順をそのまま候補順に使う。
+        const reachableMyCastles = [castle];
+        const visitedCastles = new Set([castle.id]);
         let searchHead = 0;
-        visitedCastles.add(castle.id);
-
-        while (searchHead < searchQueue.length) {
-            const current = searchQueue[searchHead++];
-            // 自分のお城もリストに入れておきます（後で便利です）
-            reachableMyCastles.push(current);
-
-            const adjMyCastles = [];
+        while (searchHead < reachableMyCastles.length) {
+            const current = reachableMyCastles[searchHead++];
+            const firstAdded = reachableMyCastles.length;
             if (current.adjacentCastleIds) {
                 current.adjacentCastleIds.forEach(adjId => {
                     const c = this.game.getCastle(adjId);
-                    // ★修正：直轄（軍団ID0）なら、他軍団のお城ともネットワークを繋げて物資移動などができるようにします！
+                    // 直轄は他軍団の自領も通過できる。従来の隣接記載順を維持する。
                     if (c && c.ownerClan === castle.ownerClan && (c.legionId === castle.legionId || castle.legionId === 0) && !visitedCastles.has(c.id)) {
-                        adjMyCastles.push(c);
+                        reachableMyCastles.push(c);
                     }
                 });
             }
-
-            for (const n of adjMyCastles) {
-                visitedCastles.add(n.id);
-                searchQueue.push(n);
+            // 元の探索と同じく、この拠点の隣接走査が完了した時点で訪問済みにする。
+            for (let i = firstAdded; i < reachableMyCastles.length; i++) {
+                visitedCastles.add(reachableMyCastles[i].id);
             }
         }
 
@@ -1762,6 +1755,8 @@ class AIEngine {
             });
         }
         const isSrcHeavySnow = heavySnowProvIds.has(castle.provinceId);
+        // 連結一覧・国ID・積雪集合はこの内政中に固定。候補の資源と確定時の所属は毎行動確認する。
+        const targetCastlesForTransport = isSrcHeavySnow ? [] : reachableMyCastles.filter(c => c.id !== castle.id && !heavySnowProvIds.has(c.provinceId));
 
         // 装備産地の有無は、この城の内政行動ループ中に変わらない勢力所有地だけで決まります。
         // 行動候補を作るたびに全国/自勢力拠点を再走査せず、1回だけ同じ答えを確定します。
@@ -2176,10 +2171,6 @@ class AIEngine {
                 // ここでは点数をつけて「買いに行きたい！」と手を挙げるだけです
                 actions.push({ type: 'buy_rice', stat: 'politics', score: finalRiceScore, cost: 0 }); 
             }
-
-            // ★最初に作った「道が繋がっているお城リスト」から、自分のお城だけを抜いたリストを作ります！
-            // ★追加：大雪のお城は輸送先・移動先から除外します！
-            const targetCastlesForTransport = reachableMyCastles.filter(c => c.id !== castle.id && !heavySnowProvIds.has(c.provinceId));
 
             // ★ここから変更：「お使いメモ（一括輸送）」を作って、まとめて1回で運ぶ魔法です！
             let transportTasks = [];

@@ -680,15 +680,21 @@ class AIOperationManager {
         if (!startCastle) return;
 
         // スタート地点から、道が繋がっている自分のお城を探し出します（飛び地対策）
-        const reachableMyCastles = [];
         const visitedCastles = new Set();
         const searchQueue = [startCastle];
         let searchHead = 0;
+        let bestCastle = null;
+        let maxPopulation = -1;
         visitedCastles.add(startCastle.id);
 
         while (searchHead < searchQueue.length) {
             const current = searchQueue[searchHead++];
-            reachableMyCastles.push(current);
+            // 探索順のまま最大人口を選ぶ。同点では先着を維持し、別の到達一覧は作らない。
+            const population = current.population;
+            if (population > maxPopulation) {
+                maxPopulation = population;
+                bestCastle = current;
+            }
 
             const adjacentIds = this._getAdjacentIds(current);
             if (adjacentIds.length) {
@@ -701,17 +707,6 @@ class AIOperationManager {
                 });
             }
         }
-
-        // 繋がっているお城の中から、一番「人口」が多いお城を探します！
-        let bestCastle = null;
-        let maxPopulation = -1;
-
-        reachableMyCastles.forEach(c => {
-            if (c.population > maxPopulation) {
-                maxPopulation = c.population;
-                bestCastle = c;
-            }
-        });
 
         // 決まったら、記憶の箱にしまいます
         if (bestCastle) {
@@ -772,7 +767,10 @@ class AIOperationManager {
         if (uniqueNeighbors.length === 0) return;
 
         const allyCount = this.game.diplomacyManager.getAllyCount(myClanId);
-        const enemyThreats = [];
+        // 最大脅威と相手ごとの推定値だけを使う。候補順のまま最大値を決め、同点は先着。
+        const enemyThreatPowers = new Map();
+        let mainThreatId = 0;
+        let maxThreatPower = -Infinity;
         uniqueNeighbors.forEach(targetClanId => {
             const rel = this.game.getRelation(myClanId, targetClanId);
             const isProtected = rel && this.game.diplomacyManager.isNonAggression(rel.status);
@@ -780,12 +778,14 @@ class AIOperationManager {
                 const trueEnemyPower = this.game.aiEngine.getClanPrestige(targetClanId);
                 const errorRange = Math.min(0.3, Math.max(0, (100 - myDaimyo.intelligence) / 100 * 0.3));
                 const errorRate = 1.0 + (Math.random() - 0.5) * 2 * errorRange;
-                enemyThreats.push({ clanId: targetClanId, power: trueEnemyPower * errorRate });
+                const perceivedPower = trueEnemyPower * errorRate;
+                enemyThreatPowers.set(targetClanId, perceivedPower);
+                if (perceivedPower > maxThreatPower) {
+                    maxThreatPower = perceivedPower;
+                    mainThreatId = targetClanId;
+                }
             }
         });
-        
-        enemyThreats.sort((a, b) => b.power - a.power);
-        const mainThreatId = enemyThreats.length > 0 ? enemyThreats[0].clanId : 0; 
 
         // 優先度が高い順に並べたリストをもらいます
         const diplomacyTargets = this.game.diplomacyManager.getDiplomacyPriorityList(myClanId, uniqueNeighbors, mainThreatId);
@@ -796,8 +796,7 @@ class AIOperationManager {
         for (let targetData of diplomacyTargets) {
             const targetClanId = targetData.clanId;
             const targetClanTotal = this.game.aiEngine.getClanPrestige(targetClanId);
-            const threatData = enemyThreats.find(t => t.clanId === targetClanId);
-            const perceivedTargetTotal = threatData ? threatData.power : targetClanTotal;
+            const perceivedTargetTotal = enemyThreatPowers.get(targetClanId) ?? targetClanTotal;
 
             // 外交の専門部署に、この相手に何をするか相談します
             const decision = this.game.diplomacyManager.determineAIDiplomacyAction(
@@ -945,14 +944,13 @@ class AIOperationManager {
             // ★飛び地対応＆超高速化：このお城から「自領だけを通って」辿り着ける敵城を直接探し出します！
             const neighbors = [];
             const visited = new Set();
-            const queue = [{ castle: myCastle, distance: 0 }];
+            // 到達可否と順序だけが必要。使用しない距離を各要素に保持しない。
+            const queue = [myCastle];
             let queueHead = 0;
             visited.add(myCastle.id);
 
             while (queueHead < queue.length) {
-                const currentData = queue[queueHead++];
-                const current = currentData.castle;
-                const currentDist = currentData.distance;
+                const current = queue[queueHead++];
 
                 const adjacentIds = getOperationAdjacentIds(current);
                 if (adjacentIds.length) {
@@ -964,7 +962,7 @@ class AIOperationManager {
                                 // ★修正：直轄（軍団ID0）なら、他の軍団の城も通過OKにします！
                                 if (adjCastle.ownerClan === clanId && (adjCastle.legionId === legionId || legionId === 0)) {
                                     // 自領ならさらに奥へ進めます
-                                    queue.push({ castle: adjCastle, distance: currentDist + 1 });
+                                    queue.push(adjCastle);
                                 } else if (adjCastle.ownerClan !== clanId) {
                                     // 自領以外（敵や空き城）なら、そこが攻撃可能な目標です！
                                     neighbors.push(adjCastle);
@@ -1213,14 +1211,15 @@ class AIOperationManager {
                     // 同じ目標に届く他の城がなかった場合、出撃元のお隣の城（自領）を予備として選ぶ魔法
                     const stagingCastle = this.game.getCastle(cand.castleId);
                     const stagingAdjacentIds = stagingCastle ? getOperationAdjacentIds(stagingCastle) : [];
-                    if (stagingAdjacentIds.length) {
-                        const adjMyCastles = stagingAdjacentIds
-                            .map(id => this.game.getCastle(id))
-                            // ★修正：直轄なら他の軍団の城も予備拠点候補にします！
-                            .filter(c => c && c.ownerClan === clanId && (c.legionId === legionId || legionId === 0))
-                            .sort((a, b) => (b.soldiers + b.defense) - (a.soldiers + a.defense));
-                        if (adjMyCastles.length > 0) {
-                            supportBaseId = adjMyCastles[0].id;
+                    // 直轄なら他軍団の自領も候補。同点は隣接順の先着を維持する。
+                    let maxSupportPower = -Infinity;
+                    for (const id of stagingAdjacentIds) {
+                        const c = this.game.getCastle(id);
+                        if (!c || c.ownerClan !== clanId || (c.legionId !== legionId && legionId !== 0)) continue;
+                        const power = c.soldiers + c.defense;
+                        if (power > maxSupportPower) {
+                            maxSupportPower = power;
+                            supportBaseId = c.id;
                         }
                     }
                 }
