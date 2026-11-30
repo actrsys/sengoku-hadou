@@ -48371,6 +48371,117 @@ test('城種点の全件確定時だけ帯解析を終了し、部分結果・�
     assert.strictEqual(reads,1);assert.strictEqual(dm.commonCastleSeeds,null);assert.strictEqual(img.src,'');assert.strictEqual(canvas.width,1);
 });
 
+test('装備取引の上限・代金表示では同一計算中の単価を再利用し、次回は現状から再計算する', () => {
+    const ctx = createContext();
+    loadScript(ctx, 'js/config.js');
+    loadScript(ctx, 'js/economy_rules.js');
+    const economy = ctx.EconomyRules;
+    const castle = {id:1, ownerClan:1, gold:500, horses:100, guns:200, isHorseProd:false, isGunProd:false};
+    const production = {id:2, ownerClan:2, isHorseProd:true, isGunProd:true};
+    const daimyo = {clan:1, politics:83, charm:71};
+    const castellan = {clan:1, castleId:1, politics:65, charm:52};
+    let relation = '支配', sentiment = 92, priceCalls = 0;
+    const game = {year:1560, month:7, castles:[castle,production], clans:[{id:1},{id:2}],
+        getClanCastles:id=>game.castles.filter(c=>c.ownerClan===id),
+        getCastle:id=>game.castles.find(c=>c.id===id),
+        getRelation:()=>({status:relation}),
+        kunishuSystem:{getAliveKunishus:()=>[{castleId:2,ideology:'商人',getRelation:()=>sentiment}]}};
+    const original = economy.calcBuyEquipUnitPrice;
+    economy.calcBuyEquipUnitPrice = function(...args) { priceCalls++; return original.apply(this,args); };
+    for (const item of ['horse','gun']) {
+        const type = item === 'horse' ? 'buy_horses' : 'buy_guns';
+        const stock = item === 'horse' ? castle.horses : castle.guns;
+        for (const year of [1542,1543,1553,1560,1563,1573]) {
+            game.year = year;
+            for (const gold of [0,1,500,99999]) {
+                castle.gold = gold;
+                const price = original.call(economy,daimyo,castellan,item,game);
+                let expected = Math.floor(gold/price);
+                while(expected>0 && Math.ceil(expected*price)>gold) expected--;
+                priceCalls=0;
+                assert.strictEqual(economy.calcMaxTradeAmount(type,castle,daimyo,castellan,[],game),Math.min(expected,ctx.GameConfig.Limits.CastleStock-stock));
+                assert.strictEqual(priceCalls,1,'上限算定で単価を再計算しない');
+                for (const amount of [0,1,15,99999]) {
+                    priceCalls=0;
+                    const actual=economy.calcTradeCostAndRate(type,amount,castle,daimyo,castellan,[],game);
+                    assert.strictEqual(actual.cost,Math.ceil(amount*price));
+                    assert.strictEqual(actual.rateStr,price.toFixed(1));
+                    assert.strictEqual(priceCalls,1,'代金と表示単価を一度だけ算定');
+                }
+            }
+        }
+        game.year=1573; relation='支配'; sentiment=92;
+        const first=economy.calcTradeCostAndRate(type,100,castle,daimyo,castellan,[],game);
+        relation='普通'; sentiment=50;
+        const next=economy.calcTradeCostAndRate(type,100,castle,daimyo,castellan,[],game);
+        assert.ok(next.cost>first.cost,'外交変更後は旧単価を持ち越さない');
+        relation='支配'; sentiment=92;
+    }
+});
+
+test('勢力威信更新で港収入の総人口を再集計せず所有・人口変更を反映する', () => {
+    const ctx = createContext({addEventListener() {}});
+    for (const file of ['config','constants','economy_rules','map_graph','game']) loadScript(ctx, `js/${file}.js`);
+    const GM = vm.runInContext('GameManager', ctx);
+    const economy = ctx.EconomyRules;
+    const clan = {id:1, leaderId:10};
+    const other = {id:2};
+    const castles = Array.from({length:6}, (_,i)=>({id:i+1, ownerClan:1, isPort:i<3,
+        population:1200+i*137, soldiers:300+i, kokudaka:50+i, commerce:80+i, gold:400+i, rice:800+i,
+        peoplesLoyalty:70+i, statusEffects:i===1?['一揆']:[], adjacentCastleIds:[]}));
+    const game = {clans:[clan,other], castles, getClan:id=>id===1?clan:other,
+        getRelation:()=>null, getBusho:()=>null, getClanCastles(id) { lookups++; return castles.filter(c=>c.ownerClan===id); }};
+    let lookups=0;
+    for (let step=0;step<3;step++) {
+        if (step===1) castles[0].population+=731;
+        if (step===2) castles[2].ownerClan=2;
+        const owned=castles.filter(c=>c.ownerClan===1);
+        const expectedGold=owned.reduce((n,c)=>n+economy.calcExpectedGoldIncome(c,game),0);
+        const expectedRice=owned.reduce((n,c)=>n+economy.calcBaseRiceIncome(c),0);
+        const sum=k=>owned.reduce((n,c)=>n+c[k],0);
+        const expectedPrestige=Math.floor(sum('population')/200)+Math.floor(sum('soldiers')/20)+Math.floor(sum('kokudaka')/20)+Math.floor(sum('gold')/150)+Math.floor(sum('rice')/300);
+        lookups=0;
+        GM.prototype.updateClanPrestige.call(game,1);
+        assert.strictEqual(clan.goldIncome,expectedGold);
+        assert.strictEqual(clan.riceIncome,expectedRice);
+        assert.strictEqual(clan.basePrestige,expectedPrestige);
+        assert.strictEqual(clan.daimyoPrestige,expectedPrestige);
+        assert.strictEqual(lookups,1,'勢力総人口の集計を港の数だけ繰り返さない');
+    }
+});
+
+test('兵糧売却上限は算定済み相場を再利用し、相場・商人友好変更後は再計算する', () => {
+    const ctx = createContext();
+    loadScript(ctx, 'js/config.js');
+    loadScript(ctx, 'js/economy_rules.js');
+    const economy = ctx.EconomyRules;
+    const province = {id:1, marketRate:1.65};
+    const castle = {provinceId:1, ownerClan:1, gold:259, rice:8783, tradeLimit:1};
+    let sentiment = 50, reads = 0;
+    const game = {kunishuSystem:{getAliveKunishus(){reads++;return [{ideology:'商人',getRelation:()=>sentiment}];}}};
+    for (const rate of [1.5, 1.65, 2, 2.5]) {
+        province.marketRate = rate;
+        for (const relation of [50,60,76,100]) {
+            sentiment = relation;
+            for (const gold of [0,259,99998,99999]) {
+                castle.gold = gold;
+                for (const rice of [0,1,2,8783]) {
+                    castle.rice = rice;
+                    for (const limit of [0,1,100,99999]) {
+                        castle.tradeLimit = limit;
+                        const info = economy.getRiceActualRate('sell_rice',castle,[province],game);
+                        const max = Math.min(rice,Math.ceil(Math.min(ctx.GameConfig.Limits.CastleStock-gold,limit)*info.ricePerGold));
+                        const expected = max > 0 && economy.calcTradeCostAndRate('sell_rice',max,castle,null,null,[province],game).cost > 0 ? max : 0;
+                        reads = 0;
+                        assert.strictEqual(economy.calcMaxTradeAmount('sell_rice',castle,null,null,[province],game),expected);
+                        assert.strictEqual(reads,1,'売却上限判定内の商人一覧取得は一度だけ');
+                    }
+                }
+            }
+        }
+    }
+});
+
 Promise.all(pendingTests).then(() => {
     console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);
     if (failed > 0) process.exit(1);

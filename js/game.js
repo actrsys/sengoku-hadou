@@ -1185,17 +1185,17 @@ class GameManager {
         if (!clan || clan.id === 0 || clan.isDestroyed) return;
 
         const castles = this.getClanCastles(clan.id);
-        let pop = 0, sol = 0, koku = 0, gold = 0, rice = 0;
+        const pop = castles.reduce((sum, c) => sum + c.population, 0);
+        let sol = 0, koku = 0, gold = 0, rice = 0;
         let goldIncome = 0;
         let riceIncome = 0;
 
         for (const c of castles) {
-            pop += c.population;
             sol += c.soldiers;
             koku += c.kokudaka;
             gold += c.gold;
             rice += c.rice;
-            goldIncome += EconomyRules.calcExpectedGoldIncome(c, this);
+            goldIncome += EconomyRules.calcExpectedGoldIncome(c, this, pop);
             riceIncome += EconomyRules.calcBaseRiceIncome(c);
         }
 

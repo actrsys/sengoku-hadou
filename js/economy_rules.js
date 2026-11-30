@@ -182,23 +182,17 @@ class EconomyRules {
         return unitPrice;
     }
 
-    static calcBuyEquipCost(amount, daimyo, castellan, itemType, game) {
-        const unitPrice = this.calcBuyEquipUnitPrice(daimyo, castellan, itemType, game);
+    static calcBuyEquipCost(amount, daimyo, castellan, itemType, game, unitPrice = this.calcBuyEquipUnitPrice(daimyo, castellan, itemType, game)) {
         return Math.ceil(amount * unitPrice);
     }
 
-    static calcBuyEquipAmount(gold, daimyo, castellan, itemType, game) {
-        const unitPrice = this.calcBuyEquipUnitPrice(daimyo, castellan, itemType, game);
+    static calcBuyEquipAmount(gold, daimyo, castellan, itemType, game, unitPrice = this.calcBuyEquipUnitPrice(daimyo, castellan, itemType, game)) {
         return Math.floor(gold / unitPrice);
     }
-
-    static calcBuyHorseUnitPrice(daimyo, castellan, game) { return this.calcBuyEquipUnitPrice(daimyo, castellan, 'horse', game); }
 
     static calcBuyHorseCost(amount, daimyo, castellan, game) { return this.calcBuyEquipCost(amount, daimyo, castellan, 'horse', game); }
 
     static calcBuyHorseAmount(gold, daimyo, castellan, game) { return this.calcBuyEquipAmount(gold, daimyo, castellan, 'horse', game); }
-
-    static calcBuyGunUnitPrice(daimyo, castellan, game) { return this.calcBuyEquipUnitPrice(daimyo, castellan, 'gun', game); }
 
     static calcBuyGunCost(amount, daimyo, castellan, game) { return this.calcBuyEquipCost(amount, daimyo, castellan, 'gun', game); }
 
@@ -271,7 +265,7 @@ class EconomyRules {
             const maxSell = Math.min(castle.rice, maxSellByGold);
             // 利益0の数量は確定処理でも不成立。数量選択とメニューでも
             // 同じ売却計算を参照し、取引が成立しない時は候補0件とする。
-            return maxSell > 0 && this.calcTradeCostAndRate('sell_rice', maxSell, castle, daimyo, castellan, provinces, game).cost > 0
+            return maxSell > 0 && this.calcTradeCostAndRate('sell_rice', maxSell, castle, daimyo, castellan, provinces, game, rateInfo).cost > 0
                 ? maxSell : 0;
         }
         else if (type === 'buy_ammo') {
@@ -279,24 +273,21 @@ class EconomyRules {
             const maxBuy = price > 0 ? Math.floor(castle.gold / price) : 0;
             return Math.min(maxBuy, GameConfig.Limits.CastleStock - (castle.ammo || 0));
         }
-        else if (type === 'buy_horses') {
-            let maxBuy = this.calcBuyHorseAmount(castle.gold, daimyo, castellan, game);
-            while (maxBuy > 0 && this.calcBuyHorseCost(maxBuy, daimyo, castellan, game) > castle.gold) {
+        else if (type === 'buy_horses' || type === 'buy_guns') {
+            // この同期計算内だけ同じ単価を使い、次回の取引では現在の状態から算定する。
+            const itemType = type === 'buy_horses' ? 'horse' : 'gun';
+            const unitPrice = this.calcBuyEquipUnitPrice(daimyo, castellan, itemType, game);
+            let maxBuy = this.calcBuyEquipAmount(castle.gold, daimyo, castellan, itemType, game, unitPrice);
+            while (maxBuy > 0 && this.calcBuyEquipCost(maxBuy, daimyo, castellan, itemType, game, unitPrice) > castle.gold) {
                 maxBuy--;
             }
-            return Math.min(maxBuy, GameConfig.Limits.CastleStock - (castle.horses || 0));
-        }
-        else if (type === 'buy_guns') {
-            let maxBuy = this.calcBuyGunAmount(castle.gold, daimyo, castellan, game);
-            while (maxBuy > 0 && this.calcBuyGunCost(maxBuy, daimyo, castellan, game) > castle.gold) {
-                maxBuy--;
-            }
-            return Math.min(maxBuy, GameConfig.Limits.CastleStock - (castle.guns || 0));
+            const stock = type === 'buy_horses' ? castle.horses : castle.guns;
+            return Math.min(maxBuy, GameConfig.Limits.CastleStock - (stock || 0));
         }
         return 0;
     }
 
-    static calcTradeCostAndRate(type, amount, castle, daimyo, castellan, provinces, game) {
+    static calcTradeCostAndRate(type, amount, castle, daimyo, castellan, provinces, game, precomputedRiceRate = null) {
         let cost = 0;
         let rateStr = "0.0";
 
@@ -305,19 +296,18 @@ class EconomyRules {
             cost = Math.ceil(amount / rateInfo.ricePerGold);
             rateStr = rateInfo.displayRateStr;
         } else if (type === 'sell_rice') {
-            const rateInfo = this.getRiceActualRate('sell_rice', castle, provinces, game);
+            const rateInfo = precomputedRiceRate ?? this.getRiceActualRate('sell_rice', castle, provinces, game);
             cost = Math.floor(amount / rateInfo.ricePerGold); // 売却の場合は利益
             rateStr = rateInfo.displayRateStr;
         } else if (type === 'buy_ammo') {
             const price = parseInt(window.MainParams.Economy.PriceAmmo, 10);
             cost = price * amount;
             rateStr = price.toFixed(1);
-        } else if (type === 'buy_horses') {
-            cost = this.calcBuyHorseCost(amount, daimyo, castellan, game);
-            rateStr = this.calcBuyHorseUnitPrice(daimyo, castellan, game).toFixed(1);
-        } else if (type === 'buy_guns') {
-            cost = this.calcBuyGunCost(amount, daimyo, castellan, game);
-            rateStr = this.calcBuyGunUnitPrice(daimyo, castellan, game).toFixed(1);
+        } else if (type === 'buy_horses' || type === 'buy_guns') {
+            const itemType = type === 'buy_horses' ? 'horse' : 'gun';
+            const unitPrice = this.calcBuyEquipUnitPrice(daimyo, castellan, itemType, game);
+            cost = this.calcBuyEquipCost(amount, daimyo, castellan, itemType, game, unitPrice);
+            rateStr = unitPrice.toFixed(1);
         }
         return { cost, rateStr };
     }
@@ -376,10 +366,10 @@ class EconomyRules {
         return total;
     }
 
-    static calcExpectedGoldIncome(castle, game) {
+    static calcExpectedGoldIncome(castle, game, precomputedClanPopulation = null) {
         let income = this.calcBaseGoldIncome(castle);
         // ★ 新しく作った港ボーナスの計算式を呼び出します
-        income += this.calcPortBonus(castle, game);
+        income += this.calcPortBonus(castle, game, precomputedClanPopulation);
         
         if (castle.statusEffects && castle.statusEffects.includes('一揆')) {
             income = 0;
