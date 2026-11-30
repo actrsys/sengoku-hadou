@@ -266,7 +266,7 @@ class GameManager {
     }
 
     // タイトル復帰・新規シナリオ読込前に、旧シナリオの巨大IDマップ共有参照をまとめて切る。
-    // 地図画像そのものは共通資産なので解放対象にせず、シナリオごとに再構築されるTypedArrayだけを対象とする。
+    // 共通の種点・国ID正本はDataManagerのページ寿命。稼働中の共有参照と城領域を解放する。
     releaseScenarioMapResources() {
         this.releaseScenarioDataIndexes();
         // PC向け顔画像のアイドル先読みが旧シナリオのまま後続batchを開始しないよう世代を進める。
@@ -669,6 +669,22 @@ class GameManager {
         return isCurrent();
     }
 
+    // 起動中に共通素材を先に取得する。顔のdecodeや音声再生準備は従来の開始境界に残す。
+    async prepareCommonAssets() {
+        const names = this._collectFaceAssetNames(false);
+        const urls = this._commonFaceUrls || (this._commonFaceUrls = new Map());
+        const batchSize = this._faceAssetBatchSize();
+        for (let i = 0; i < names.length; i += batchSize) {
+            await Promise.all(names.slice(i, i + batchSize).map(async name => {
+                if (urls.has(name)) return;
+                const url = await this._fetchFaceObjectUrl(name);
+                if (url) urls.set(name, url);
+            }));
+            await DataManager.yieldToBrowser();
+        }
+        await this._preloadGameUiImages();
+    }
+
     async _preloadGameUiImages(isCurrent = () => true) {
         const paths = [
             'data/images/map/shiro_icon001.webp', 'data/images/map/shiro_icon002.webp',
@@ -709,8 +725,12 @@ class GameManager {
             'data/images/field_war_tiles/sea.webp',
             'data/images/field_war_tiles/river_frozen.webp'
         ];
-        for (let i = 0; i < paths.length && isCurrent(); i += 4) {
-            await Promise.all(paths.slice(i, i + 4).map(src => this._loadAssetImage(src)));
+        const ready = this._preparedCommonUiPaths || (this._preparedCommonUiPaths = new Set());
+        const pending = paths.filter(src => !ready.has(src));
+        for (let i = 0; i < pending.length && isCurrent(); i += 4) {
+            await Promise.all(pending.slice(i, i + 4).map(async src => {
+                if (await this._loadAssetImage(src, true)) ready.add(src);
+            }));
         }
     }
 
@@ -720,7 +740,7 @@ class GameManager {
         return retain ? image : null;
     }
 
-    // 圧縮顔画像はゲーム中だけ保持し、全表示窓口で同じURLを使う。
+    // シナリオ固有・未確定の圧縮顔URLだけを解放。取得済みの共通素材はページ寿命。
     _releasePreparedFaceUrls(urls = this._preparedFaceUrls) {
         if (urls && typeof window.URL?.revokeObjectURL === 'function') {
             for (const url of urls.values()) window.URL.revokeObjectURL(url);
@@ -732,16 +752,27 @@ class GameManager {
     getPreparedFaceUrl(name) {
         const safeName = typeof name === 'string' && /^[A-Za-z0-9_-]+\.(?:webp|png|jpe?g)$/.test(name)
             ? name : 'unknown_face.webp';
-        return this._preparedFaceUrls?.get(safeName) || `data/images/faceicons/${safeName}`;
+        return this._commonFaceUrls?.get(safeName) || this._preparedFaceUrls?.get(safeName) || `data/images/faceicons/${safeName}`;
     }
 
-    // 圧縮約1.3MiB。スマホでは従来のImage保持上限を維持する。
-    async preloadFaceIcons(isCurrent = () => true, onProgress = () => {}) {
-        const preloadGeneration = Number(this._facePreloadGeneration || 0) + 1;
-        this._facePreloadGeneration = preloadGeneration;
-        const isCurrentGeneration = () => preloadGeneration === Number(this._facePreloadGeneration || 0) && isCurrent();
-        this._facePreloadedImages = null;
-        this._releasePreparedFaceUrls();
+    _faceAssetBatchSize() {
+        return window.__mobileLowMemoryMode === true ? 2 : document.body.classList.contains('is-pc') ? 6 : 4;
+    }
+
+    async _fetchFaceObjectUrl(name, isCurrent = () => true) {
+        if (typeof window.fetch !== 'function' || typeof window.URL?.createObjectURL !== 'function'
+            || typeof window.URL?.revokeObjectURL !== 'function') return null;
+        try {
+            const response = await window.fetch(`data/images/faceicons/${name}`);
+            if (response.ok) {
+                const blob = await response.blob();
+                if (isCurrent() && blob.size > 0) return window.URL.createObjectURL(blob);
+            }
+        } catch (_) { /* 通常のImage取得へフォールバック */ }
+        return null;
+    }
+
+    _collectFaceAssetNames(includeRuntime = true) {
         const files = new Set(['unknown_face.webp', 'unknown_princess_face.webp', 'koshou.webp', 'kochou.webp', 'takugen_souon.webp']);
         const addName = name => { if (/^[A-Za-z0-9_-]+\.webp$/.test(name)) files.add(name); };
         const addChanges = value => {
@@ -760,46 +791,58 @@ class GameManager {
             common.warriorsMaster.forEach(b => addFace(b.faceIcon));
             (common.princessMaster || []).forEach(p => addFace(p.faceIcon));
         }
-        (this.bushos || []).forEach(b => { addFace(b.faceIcon); addChanges(b.faceChange); });
-        (this.princesses || []).forEach(p => addFace(p.faceIcon));
-        const names = Array.from(files);
+        if (includeRuntime) {
+            (this.bushos || []).forEach(b => { addFace(b.faceIcon); addChanges(b.faceChange); });
+            (this.princesses || []).forEach(p => addFace(p.faceIcon));
+        }
+        return Array.from(files);
+    }
+
+    // 圧縮約1.3MiB。スマホでは従来のImage保持上限を維持する。
+    async preloadFaceIcons(isCurrent = () => true, onProgress = () => {}) {
+        const preloadGeneration = Number(this._facePreloadGeneration || 0) + 1;
+        this._facePreloadGeneration = preloadGeneration;
+        const isCurrentGeneration = () => preloadGeneration === Number(this._facePreloadGeneration || 0) && isCurrent();
+        this._facePreloadedImages = null;
+        this._releasePreparedFaceUrls();
+        const names = this._collectFaceAssetNames();
+        const commonNames = new Set(this._collectFaceAssetNames(false));
+        const commonUrls = this._commonFaceUrls || (this._commonFaceUrls = new Map());
         const lowMemory = window.__mobileLowMemoryMode === true;
         const mobile = !document.body.classList.contains('is-pc');
         const keepLimit = lowMemory ? 12 : mobile ? 32 : names.length;
         const retained = new Map();
         const urls = new Map();
-        const batchSize = lowMemory ? 2 : mobile ? 4 : 6;
-        const canKeepCompressed = typeof window.fetch === 'function' && typeof window.URL?.createObjectURL === 'function'
-            && typeof window.URL?.revokeObjectURL === 'function';
+        const batchSize = this._faceAssetBatchSize();
         try {
             for (let i = 0; i < names.length; i += batchSize) {
                 if (!isCurrentGeneration()) return false;
                 const batch = names.slice(i, i + batchSize);
                 await Promise.all(batch.map(async (name, index) => {
                     const path = `data/images/faceicons/${name}`;
-                    let src = path;
-                    if (canKeepCompressed) {
-                        try {
-                            const response = await window.fetch(path);
-                            if (response.ok) {
-                                const blob = await response.blob();
-                                if (!isCurrentGeneration()) return;
-                                if (blob.size > 0) {
-                                    src = window.URL.createObjectURL(blob);
-                                    urls.set(name, src);
-                                }
-                            }
-                        } catch (_) { /* 通常のImage取得へフォールバック */ }
+                    const shared = commonUrls.get(name);
+                    let src = shared || path;
+                    if (!shared) {
+                        const url = await this._fetchFaceObjectUrl(name, isCurrentGeneration);
+                        if (url) { src = url; urls.set(name, url); }
                     }
                     if (!isCurrentGeneration()) return;
                     let image = await this._loadAssetImage(src, true);
                     if (!isCurrentGeneration()) return;
                     if (!image && src !== path) {
+                        if (shared) commonUrls.delete(name);
+                        else urls.delete(name);
                         window.URL.revokeObjectURL(src);
-                        urls.delete(name);
                         image = await this._loadAssetImage(path, true);
                     }
-                    if (image && isCurrentGeneration() && i + index < keepLimit) retained.set(name, image);
+                    if (image && isCurrentGeneration()) {
+                        // 復旧した共通顔は実際に表示可能と確認してから既存のページ寿命Mapへ移す。
+                        if (commonNames.has(name) && urls.has(name)) {
+                            commonUrls.set(name, urls.get(name));
+                            urls.delete(name);
+                        }
+                        if (i + index < keepLimit) retained.set(name, image);
+                    }
                 }));
                 if (!isCurrentGeneration()) return false;
                 onProgress(Math.min(1, (i + batch.length) / names.length));

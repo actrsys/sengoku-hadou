@@ -19,7 +19,7 @@ class DataManager {
     // ★汎用姫は名前と読みを対で保持します。
     static genericPrincessProfiles = [];
 
-    // シナリオ切替時の巨大IDマップを明示的に解放する正規窓口。
+    // シナリオ切替時の稼働中IDマップを明示的に解放する正規窓口。共通国IDの正本はページ寿命。
     // UIやイベント側にも同じTypedArrayへの共有参照があるため、GameManagerからそれらを切った後に呼ぶ。
     static releaseMapResources() {
         this.provincePixelMap = null;
@@ -35,6 +35,66 @@ class DataManager {
     static scenarioDefinitionsPromise = null;
     static commonDataCache = null;
     static commonDataPromise = null;
+    static commonCastleSeeds = null;
+    static commonProvinceMap = null;
+
+    // ページ起動時にだけ共通の正本を準備する。ゲーム状態や城領域はここで作らない。
+    // 大画像は帯状解析を1枚ずつ行い、RGBA・Canvas・Imageを常駐させない。
+    static async prepareInitialData() {
+        await this.loadScenarioDefinitions();
+        const common = await this.loadCommonData();
+        try {
+            // 片方の失敗でも、独立したもう片方の解析は実行する。
+            try {
+                await this.loadCastleSeedPoints('./data/images/map/japan_colorcode_map.png', common.castlesMaster.map(row => ({ ...row })));
+            } catch (error) { console.warn('共通城位置の先行解析に失敗しました:', error); }
+            try {
+                await this.loadProvinceMap('./data/images/map/japan_provinces.png', common.provinces);
+            } catch (error) { console.warn('共通国境の先行解析に失敗しました:', error); }
+        } finally {
+            this.releaseMapResources();
+        }
+    }
+
+    // 有効城だけの開始・復元でも、対応する共通マスター全体を解析できる時は正本を復旧する。
+    static getCommonCastleScanRows(url, castles) {
+        const master = this.commonDataCache?.castlesMaster;
+        if (url !== './data/images/map/japan_colorcode_map.png' || !master?.length) return null;
+        const byId = new Map(), colors = new Set();
+        for (const c of master) {
+            const id = Number(c.id), color = String(c.castlesColorCode || '');
+            const key = color.replace(/^#/, '').toLowerCase();
+            if (!Number.isSafeInteger(id) || id <= 0 || !/^#?[0-9a-f]{6}$/i.test(color) || byId.has(id) || colors.has(key)) return null;
+            byId.set(id, color);
+            colors.add(key);
+        }
+        if (!castles.every(c => byId.get(Number(c.id)) === String(c.castlesColorCode || ''))) return null;
+        if (new Set(castles.map(c => Number(c.id))).size !== castles.length) return null;
+        return master.map(c => ({ id: c.id, name: c.name, castlesColorCode: c.castlesColorCode }));
+    }
+
+    static isCommonMapSize(result, other) {
+        return Number.isSafeInteger(result.width) && result.width > 0 && Number.isSafeInteger(result.height) && result.height > 0
+            && (!other || (other.width === result.width && other.height === result.height));
+    }
+
+    static provinceColorSignature(provinces) {
+        // 同色の重複がある場合も旧ローダーの後勝ち順を保つ。
+        return JSON.stringify(provinces.map(p => [Number(p.id) || 0, String(p.color_code || '')]));
+    }
+
+    static async getBaseMapDimensions() {
+        // 配布検査でPC表示地図と共通解析画像の寸法一致を保証する。
+        const seed = this.commonCastleSeeds;
+        const province = this.commonProvinceMap;
+        if (seed && province && seed.width === province.width && seed.height === province.height) {
+            return { width: seed.width, height: seed.height };
+        }
+        const image = await this.loadImageElement('./data/images/map/japan_map.png');
+        if (!image) return null;
+        try { return { width: image.naturalWidth || image.width, height: image.naturalHeight || image.height }; }
+        finally { try { image.src = ''; } catch (_) {} }
+    }
 
     // BIN変換ツールのscenario_info.folderと同じ命名規則を実行時にも保証する。
     // folderはURLパスに使う識別子であり、相対パス・絶対パスを受け付けない。
@@ -571,10 +631,25 @@ class DataManager {
     // 城色画像は各領域を塗った画像ではなく、各城の位置を示す数ピクセルの種点画像です。
     // ここでは巨大なpixelMapを作らず、各城の最初の一致座標だけを取得します。
     static async loadCastleSeedPoints(url, castles, options = {}) {
+        if (typeof options.isCurrent === 'function' && !options.isCurrent()) return;
+        const shared = this.commonCastleSeeds;
+        if (shared && shared.url === url && castles.every(c => shared.seeds.get(Number(c.id))?.color === String(c.castlesColorCode || ''))) {
+            for (const c of castles) {
+                const seed = shared.seeds.get(Number(c.id));
+                c.pixelX = seed.x;
+                c.pixelY = seed.y;
+            }
+            this.mapImageWidth = shared.width;
+            this.mapImageHeight = shared.height;
+            if (options.onProgress) options.onProgress(1);
+            return { width: shared.width, height: shared.height };
+        }
+        const commonRows = this.getCommonCastleScanRows(url, castles);
+        const scanRows = commonRows || castles;
         const colorToCastleId = new Map();
         const castleById = new Map();
         const foundIds = new Set();
-        for (const c of castles) {
+        for (const c of scanRows) {
             const castleId = Number(c.id) || 0;
             castleById.set(castleId, c);
             if (!/^#?[0-9a-f]{6}$/i.test(String(c.castlesColorCode || '').trim())) continue;
@@ -612,8 +687,22 @@ class DataManager {
                 console.warn(`色 ${c.castlesColorCode} が ${c.name} のために見つかりませんでした！`);
             }
         }
+        if (commonRows) {
+            // 部分成功は従来の稼働データへだけ返し、全城の取得完了時のみ共通正本に登録する。
+            for (const c of castles) {
+                const id = Number(c.id), seed = castleById.get(id);
+                if (foundIds.has(id)) { c.pixelX = seed.pixelX; c.pixelY = seed.pixelY; }
+            }
+            if (foundIds.size === commonRows.length && this.isCommonMapSize(result, this.commonProvinceMap)
+                && commonRows.every(c => Number.isInteger(c.pixelX) && c.pixelX >= 0 && c.pixelX < result.width
+                    && Number.isInteger(c.pixelY) && c.pixelY >= 0 && c.pixelY < result.height)) {
+                const seeds = new Map(commonRows.map(c => [Number(c.id), { color: String(c.castlesColorCode || ''), x: c.pixelX, y: c.pixelY }]));
+                this.commonCastleSeeds = { url, seeds, ...result };
+            }
+        }
         this.mapImageWidth = result.width;
         this.mapImageHeight = result.height;
+        return result;
     }
 
     static hexToRgb(hex) {
@@ -626,6 +715,16 @@ class DataManager {
     }
 
     static async loadProvinceMap(url, provinces = [], options = {}) {
+        if (typeof options.isCurrent === 'function' && !options.isCurrent()) return;
+        const shared = this.commonProvinceMap;
+        if (shared && shared.url === url && shared.signature === this.provinceColorSignature(provinces)) {
+            this.provincePixelMap = shared.pixels;
+            this.provincePixelCount = shared.count;
+            if (!this.mapImageWidth) this.mapImageWidth = shared.width;
+            if (!this.mapImageHeight) this.mapImageHeight = shared.height;
+            if (options.onProgress) options.onProgress(1);
+            return { width: shared.width, height: shared.height };
+        }
         let maxProvinceId = 0;
         const colorToProvinceId = new Map();
         for (const p of provinces) {
@@ -662,15 +761,23 @@ class DataManager {
         }
         // 城色画像と国画像は同寸。万一先にサイズが分からなかった場合だけ、正しい長さへ作り直します。
         const requiredLength = result.width * result.height;
-        if (!pixelMap || pixelMap.length !== requiredLength) {
+        const complete = pixelMap && pixelMap.length === requiredLength;
+        if (!complete) {
             const rebuilt = this.createCompactIdArray(maxProvinceId, requiredLength);
             if (pixelMap) rebuilt.set(pixelMap.subarray(0, Math.min(pixelMap.length, rebuilt.length)));
             pixelMap = rebuilt;
+        }
+        const master = this.commonDataCache?.provinces;
+        if (url === './data/images/map/japan_provinces.png' && master?.length && complete && territoryPixelCount > 0
+            && this.isCommonMapSize(result, this.commonCastleSeeds)
+            && this.provinceColorSignature(master) === this.provinceColorSignature(provinces)) {
+            this.commonProvinceMap = { url, signature: this.provinceColorSignature(provinces), pixels: pixelMap, count: territoryPixelCount, ...result };
         }
         this.provincePixelMap = pixelMap;
         this.provincePixelCount = territoryPixelCount;
         if (!this.mapImageWidth) this.mapImageWidth = result.width;
         if (!this.mapImageHeight) this.mapImageHeight = result.height;
+        return result;
     }
 
     // 国IDマップと城の種点から、各国の全ピクセルを最寄りの城へ割り当てます。

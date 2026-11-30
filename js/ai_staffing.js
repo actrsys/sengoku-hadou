@@ -696,6 +696,13 @@ class AIStaffing {
         
         const myCastles = this.game.getClanCastles(clanId);
         const roles = new Map();
+        // 前線・準前線の同期評価内だけ隣接一覧を共有する。地図構造は既存サービスを正本とし、
+        // 所有・外交・兵力の評価結果は追加キャッシュせず、次の評価には持ち越さない。
+        const adjacentByCastle = new Map();
+        const getNeighbors = castle => {
+            if (!adjacentByCastle.has(castle)) adjacentByCastle.set(castle, this._getAdjacentCastles(castle));
+            return adjacentByCastle.get(castle);
+        };
 
         // 本拠地の守備評価は、大名が一時出陣しても変えない。
         const daimyoHome = this.game.getDaimyoHomeCastle(clanId);
@@ -703,7 +710,7 @@ class AIStaffing {
 
         myCastles.forEach(castle => {
             // 隣接関係は MapGraphService を正本にする（CSV片側記載も双方向として扱う）。
-            const neighbors = this._getAdjacentCastles(castle);
+            const neighbors = getNeighbors(castle);
 
             let role = '後方拠点';
             let enemyPower = 0;
@@ -726,7 +733,7 @@ class AIStaffing {
             if (role === '後方拠点') {
                 const isSubFront = neighbors.some(n => {
                     if (n.ownerClan === clanId) {
-                        const nNeighbors = this._getAdjacentCastles(n);
+                        const nNeighbors = getNeighbors(n);
                         return nNeighbors.some(nn => {
                             if (nn.ownerClan !== clanId && nn.ownerClan !== 0) {
                                 const rel = this.game.getRelation(clanId, nn.ownerClan);

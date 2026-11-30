@@ -794,19 +794,9 @@ class SaveManager {
         this.game.mapHeight = d.mapHeight;
         this.game.aiOperationManager.load(d.aiOperations);
 
-        // ロード時も巨大画像を同時decodeしません。基本地図だけを先に確認し、
-        // 城色・国色マップは後でDataManagerが1枚ずつ解析します。
+        // 起動時に準備した共通寸法を参照し、未取得時だけ基本地図を確認する。
         if (this.game.ui) this.game.ui.updateLoadingProgress(12, '地図の大きさを確認しています');
-        const dimensionImage = await DataManager.loadImageElement('./data/images/map/japan_map.png');
-        let mapDimensions = null;
-        if (dimensionImage) {
-            try {
-                mapDimensions = { width: dimensionImage.naturalWidth || dimensionImage.width, height: dimensionImage.naturalHeight || dimensionImage.height };
-            } finally {
-                // 寸法確認だけの一時Imageなので、次の巨大地図解析へ進む前にdecode資源を解放する。
-                try { dimensionImage.src = ''; } catch (e) {}
-            }
-        }
+        const mapDimensions = await DataManager.getBaseMapDimensions();
         if (!isRestoreFlowLatest()) return false;
         // 旧画像の完了callbackではゲーム状態を変更せず、既存の世代・操作権確認後だけ反映する。
         if (mapDimensions) {
@@ -823,7 +813,7 @@ class SaveManager {
         this.game.provinces = d.provinces.map(p => new Province(p));
         this.game.legions = d.legions.map(l => new Legion(l));
 
-        // 保存データには巨大なpixel mapを入れず、ロード時に種点→国ID→領土IDの順で低メモリ再生成します。
+        // 保存データには巨大なpixel mapを入れず、共通種点・国IDを再利用し、城領域だけ再生成する。
         if (this.game.ui) this.game.ui.updateLoadingProgress(35, '拠点の位置を解析しています');
         await DataManager.loadCastleSeedPoints('./data/images/map/japan_colorcode_map.png', this.game.castles, {
             isCurrent: isRestoreFlowLatest,

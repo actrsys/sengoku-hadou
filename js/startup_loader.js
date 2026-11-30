@@ -72,6 +72,9 @@
             throw new Error('ゲーム本体の初期化が完了していません');
         }
         if (window.__titleFontLoadPromise) await window.__titleFontLoadPromise;
+        // 初回幕を開ける前に共通BINと不変の地理データを準備する。
+        await window.DataManager.prepareInitialData();
+        await window.GameApp.prepareCommonAssets();
         // 専用フォントの配置確定（または固定した代替書体への移行）後に
         // 2回の描画機会を渡す。表示後のフォント切替を起こさない。
         await givePaintOpportunity();

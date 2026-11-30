@@ -8103,7 +8103,8 @@ test('地図ロードは帯状1走査とコンパクトIDマップで古いス�
     assert.ok(html.includes('id="loading-progress-text"'));
     assert.ok(ui.includes('updateLoadingProgress(progress, label = null)'), 'ロード画面は実進捗を表示する');
     assert.ok(!ui.includes('audio.oncanplaythrough = audio.onerror'), 'タイトルロードでSEのcanplaythrough待ちをしない');
-    assert.ok(ui.includes("DataManager.loadImageElement('./data/images/map/shiro_icon001.webp')"), 'タイトル段階の先読みは必要最小限にする');
+    assert.ok(!ui.includes("DataManager.loadImageElement('./data/images/map/shiro_icon001.webp')"), 'タイトルタップで共通素材を重複取得しない');
+    assert.ok(read('js/startup_loader.js').includes('await window.GameApp.prepareCommonAssets();'));
 });
 
 test('イベント地図も共有IDマップを再利用し巨大RGBAを作り直さない', () => {
@@ -14064,7 +14065,7 @@ test('地図拠点DOMは同一シナリオ中に再利用し表示内容だけ�
 
 test('r564 顔画像はゲーム開始前ロードで全候補・改名後・姫・標準顔を処理し、古いロードを止める', () => {
     const game = read('js/game.js');
-    const preloadAt = game.indexOf('async preloadFaceIcons(isCurrent = () => true');
+    const preloadAt = game.indexOf('_collectFaceAssetNames(includeRuntime = true)');
     const preloadBlock = game.slice(preloadAt, game.indexOf('handleDaimyoSelect(castle)', preloadAt));
     assert.ok(preloadBlock.includes('const preloadGeneration = Number(this._facePreloadGeneration || 0) + 1;'));
     assert.ok(preloadBlock.includes('common.warriorsMaster.forEach(b => addFace(b.faceIcon));'));
@@ -14981,10 +14982,12 @@ test('台風イベント地図は途中例外でもfinallyで通常地図へ復�
 
 test('ロード時の地図寸法確認とセーブ用勢力図は一時画像の共通窓口を使う', () => {
     const source = read('js/save_manager.js');
-    assert.ok(source.includes("DataManager.loadImageElement('./data/images/map/japan_map.png')"));
+    assert.ok(source.includes('DataManager.getBaseMapDimensions()'));
+    const data = read('js/data_manager.js');
+    assert.ok(data.includes("this.loadImageElement('./data/images/map/japan_map.png')"));
     assert.ok(source.includes("DataManager.loadImageElement('./data/images/map/japan_white_map_thumb.png')"));
     assert.ok(!source.includes('new Image()'));
-    assert.ok(source.includes("dimensionImage.src = '';"));
+    assert.ok(data.includes("image.src = '';"));
 });
 
 
@@ -27230,7 +27233,7 @@ test('r564 共通マスターの年次差分顔を実際にロード・decodeし
     assert.ok(game._facePreloadedImages.has('oda_nobunaga2.webp'));
 });
 
-test('r998 圧縮顔は開始時取得したURLを全表示に共有し、切替と中断で解放する', async () => {
+test('r998/r1036 圧縮顔URLを全表示に共有し、固有顔だけ切替と中断で解放する', async () => {
     const fetched = [], revoked = [];
     let next = 0;
     const ctx = createContext({
@@ -27245,6 +27248,7 @@ test('r998 圧縮顔は開始時取得したURLを全表示に共有し、切替
     const game = Object.create(vm.runInContext('GameManager', ctx).prototype);
     const info = Object.create(vm.runInContext('UIInfoManager', ctx).prototype); info.game = game;
     game._loadAssetImage = async src => ({src});
+    game.bushos = [{faceIcon:'runtime_a.webp'},{faceIcon:'runtime_b.webp'}];
     assert.strictEqual(await game.preloadFaceIcons(), true);
     const count = fetched.length;
     assert.ok(fetched.some(path => path.endsWith('/b.webp')) && fetched.some(path => path.endsWith('/c.webp')));
@@ -27254,13 +27258,17 @@ test('r998 圧縮顔は開始時取得したURLを全表示に共有し、切替
     assert.strictEqual(info._safeFaceIconPath('a.webp'), src);
     assert.strictEqual(game.getPreparedFaceUrl('../bad.webp'), game.getPreparedFaceUrl('unknown_face.webp'));
     assert.strictEqual(fetched.length, count);
+    const runtimeUrls = [...game._preparedFaceUrls.values()];
+    assert.strictEqual(runtimeUrls.length, 2);
     game._releasePreparedFaceUrls();
-    assert.strictEqual(revoked.length, count);
-    assert.strictEqual(game.getPreparedFaceUrl('a.webp'), 'data/images/faceicons/a.webp');
+    assert.deepStrictEqual(revoked, runtimeUrls);
+    assert.strictEqual(game.getPreparedFaceUrl('a.webp'), src);
     let current = true;
     const before = revoked.length;
-    assert.strictEqual(await game.preloadFaceIcons(() => current, () => { current = false; }), false);
-    assert.strictEqual(revoked.length - before, 2, '中断世代の2枚のみ解放');
+    const common = new Set(game._commonFaceUrls.values());
+    game._loadAssetImage = async src => { if (!common.has(src)) current = false; return {src}; };
+    assert.strictEqual(await game.preloadFaceIcons(() => current), false);
+    assert.strictEqual(revoked.length - before, 2, '中断世代の固有2枚のみ解放');
     assert.strictEqual(game._preparedFaceUrls, null);
 });
 
@@ -46725,8 +46733,8 @@ test('版付きgame.jsを含む実際の起動manifestをStartupLoaderが受理�
     const fakeDocument={getElementById:id=>({'startup-loading-screen':overlay,'startup-error':errorPanel,'startup-script-manifest':{content:{querySelectorAll:()=>sources.map(src=>({getAttribute:()=>src}))}}}[id]||null),
         createElement:()=>({}),head:{appendChild(el){el.onload();}},body:{appendChild(el){loaded.push(el.src);el.onload();}}};
     Object.defineProperty(overlay,'hidden',{set(v){if(v)done(true);},get(){return false;}});
-    const ctx=createContext({document:fakeDocument,GameApp:{ui:{}},setTimeout:fn=>fn(),requestAnimationFrame:fn=>fn(),console:{...console,error(){done(false);}}});
-    loadScript(ctx,'js/startup_loader.js');assert.strictEqual(await complete,true);assert.deepStrictEqual(loaded,sources);assert.strictEqual(errorPanel.hidden,true);
+    const ctx=createContext({document:fakeDocument,GameApp:{ui:{},async prepareCommonAssets(){loaded.push('assets');}},DataManager:{async prepareInitialData(){loaded.push('common');}},setTimeout:fn=>fn(),requestAnimationFrame:fn=>fn(),console:{...console,error(){done(false);}}});
+    loadScript(ctx,'js/startup_loader.js');assert.strictEqual(await complete,true);assert.deepStrictEqual(loaded,[...sources,'common','assets']);assert.strictEqual(errorPanel.hidden,true);
 });
 
 test('新規開始月の攻撃作戦は即時出撃だけ翌月へ繰り延べ、予備目標・期限・積雪・競合を維持する', async () => {
@@ -48088,6 +48096,178 @@ test('月次AI外交の直接隣接走査を一回にし、候補順・乱数・
     assert.strictEqual(rerun.scans,1);
     assert.deepStrictEqual(rerun.trace,changed.trace);
     assert.strictEqual(rerun.rolls,changed.rolls);
+});
+
+test('AI人員配置の同期拠点評価は隣接一覧を一度だけ取得する', () => {
+    const ctx = createContext();
+    loadScript(ctx, 'js/map_graph.js');
+    loadScript(ctx, 'js/ai_staffing.js');
+    const Staffing = vm.runInContext('AIStaffing', ctx), Graph = vm.runInContext('MapGraphService', ctx);
+    const castles = [[1,4,[2]],[2,4,[3]],[3,4,[5,6]],[4,4,[]],[5,8,[]],[6,9,[]]].map(([id,ownerClan,adjacentCastleIds]) => ({id,ownerClan,adjacentCastleIds,soldiers:100,defense:100,maxDefense:300,kokudaka:200,maxKokudaka:300,commerce:200,maxCommerce:300}));
+    let allied = false;
+    const game = {castles,month:1,getCastle:id=>castles.find(c=>c.id===id),getClanCastles:id=>castles.filter(c=>c.ownerClan===id),getDaimyoHomeCastle:()=>castles[0],getRelation:(_,id)=>({status:id===9||allied?'同盟':'敵対'}),diplomacyManager:{isNonAggression:s=>s==='同盟'}};
+    game.mapGraph = new Graph(game);
+    const read = game.mapGraph.getAdjacentCastles.bind(game.mapGraph), reads=[];
+    game.mapGraph.getAdjacentCastles = c=>{reads.push(c.id);return read(c);};
+    const staff = new Staffing(game);
+    staff.clearCacheIfNeeded();
+    const roles = staff.evaluateCastles(4);
+    assert.deepStrictEqual(Array.from(roles,([id,d])=>[id,d.role,d.isBase,d.militaryImportance,d.dangerLevel,d.economicValue,d.receiverScore,d.totalScore]),[[1,'後方拠点',true,0,0,10,535,10],[2,'準前線拠点',false,0,0,10,550,10],[3,'前線拠点',false,10,20,10,545,40],[4,'後方拠点',false,0,0,10,520,10]]);
+    assert.strictEqual(reads.length,4,'同一評価中の一覧取得回数');
+    assert.strictEqual(new Set(reads).size,4);
+    assert.strictEqual(staff.evaluateCastles(4),roles);
+    assert.strictEqual(reads.length,4);
+    game.month++; allied=true; reads.length=0;
+    staff.clearCacheIfNeeded();
+    assert.deepStrictEqual(Array.from(staff.evaluateCastles(4).values(),d=>d.role),['後方拠点','後方拠点','後方拠点','後方拠点']);
+    assert.strictEqual(reads.length,4);
+});
+
+test('r1035 共通BIN・地理画像は初回だけ取得し、別シナリオ/復元で共有する', async () => {
+    const ctx = createContext({MainParams:{StartYear:0,StartMonth:0}});
+    loadScript(ctx,'js/data_manager.js');
+    const dm = ctx.DataManager, requested=[], scans=[];
+    const common = {format:'sengoku-common-v1',schemaVersion:1,warriorsMaster:[],princessMaster:[],clansMaster:[],courtRanks:[],genericPrincessProfiles:[],
+        castlesMaster:[{id:1,castlesColorCode:'#010203',provinceId:1},{id:2,castlesColorCode:'#040506',provinceId:1}],
+        provinces:[{id:1,color_code:'#070809'}]};
+    dm.fetchCompressedJson=async url=>{requested.push(url);return url.includes('index.bin')?{format:'sengoku-scenario-index-v1',schemaVersion:1,scenarios:[{folder:'a',name:'A'},{folder:'b',name:'B'}]}:common;};
+    dm.scanImageByStrips=async (url,consume)=>{
+        scans.push(url);
+        const pixels=url.includes('colorcode')?[1,2,3,255,4,5,6,255]:[7,8,9,255,7,8,9,255];
+        await consume(new Uint8Array(pixels),2,1,0,1);
+        return {width:2,height:1};
+    };
+    await dm.prepareInitialData();
+    assert.strictEqual(requested.length,2);
+    assert.strictEqual(scans.length,2);
+    assert.strictEqual(dm.provincePixelMap,null,'起動後の稼働中参照はない');
+    assert.strictEqual(dm.castlePixelMap,null);
+    const shared=dm.commonProvinceMap.pixels;
+    for (const ids of [[1,2],[2],[1,2]]) {
+        const castles=ids.map(id=>({...common.castlesMaster.find(c=>c.id===id),pixelX:99,pixelY:99}));
+        const provinces=common.provinces.map(p=>({...p,marketRate:Math.random()}));
+        await dm.loadScenarioDefinitions();await dm.loadCommonData();
+        await dm.loadCastleSeedPoints('./data/images/map/japan_colorcode_map.png',castles);
+        await dm.loadProvinceMap('./data/images/map/japan_provinces.png',provinces);
+        assert.deepStrictEqual(castles.map(c=>[c.pixelX,c.pixelY]),ids.map(id=>[id-1,0]));
+        assert.strictEqual(dm.provincePixelMap,shared);
+        assert.strictEqual(dm.provincePixelCount,2);
+        assert.strictEqual(dm.mapImageWidth,2);
+        assert.strictEqual((await dm.getBaseMapDimensions()).height,1);
+        dm.releaseMapResources();assert.strictEqual(dm.provincePixelMap,null);assert.strictEqual(dm.commonProvinceMap.pixels,shared);
+        castles[0].pixelX=123;
+    }
+    assert.strictEqual(requested.length,2);assert.strictEqual(scans.length,2);
+    await dm.loadProvinceMap('./data/images/map/japan_provinces.png',[{id:2,color_code:'#070809'}]);
+    assert.strictEqual(scans.length,3,'異なる地理定義では既存解析を使う');
+    assert.deepStrictEqual(Array.from(dm.provincePixelMap),[2,2]);
+    assert.deepStrictEqual(Array.from(shared),[1,1]);
+    dm.releaseMapResources();await dm.loadProvinceMap('./data/images/map/japan_provinces.png',common.provinces,{isCurrent:()=>false});
+    assert.strictEqual(dm.provincePixelMap,null,'失効した処理は共有データでも公開しない');
+    assert.ok(!('pixelX' in common.castlesMaster[0]),'共通マスターへ実行時座標を混ぜない');
+    const size = name=>{const png=fs.readFileSync(path.join(ROOT,'data/images/map',name));return [png.readUInt32BE(16),png.readUInt32BE(20)];};
+    assert.deepStrictEqual(size('japan_colorcode_map.png'),size('japan_map.png'));
+    assert.deepStrictEqual(size('japan_provinces.png'),size('japan_map.png'));
+});
+
+test('r1035 共通顔の圧縮URLと小型共通素材は初回取得し、シナリオ固有素材だけを解放する', async () => {
+    const fetched=[],decoded=[],revoked=[];let serial=0;
+    const ctx=createContext({document:{body:{classList:{contains:()=>false}}},__mobileLowMemoryMode:true,
+        fetch:async path=>{fetched.push(path);return {ok:true,blob:async()=>({size:1})};},
+        URL:{createObjectURL:()=>`blob:common-test/${++serial}`,revokeObjectURL:url=>revoked.push(url)},
+        DataManager:{commonDataCache:{warriorsMaster:[{faceIcon:'a.webp|1570:b.webp'}],princessMaster:[]},yieldToBrowser:async()=>{}},addEventListener(){}});
+    loadScript(ctx,'js/game.js');
+    const game=Object.create(vm.runInContext('GameManager',ctx).prototype);
+    game._loadAssetImage=async src=>{decoded.push(src);return {src};};
+    await game.prepareCommonAssets();
+    const commonCount=fetched.length,uiCount=decoded.length;
+    assert.ok(fetched.some(p=>p.endsWith('/b.webp')));assert.ok(uiCount>0);
+    const commonUrl=game.getPreparedFaceUrl('a.webp');
+    game.bushos=[{faceIcon:'extra.webp'}];
+    await game.preloadFaceIcons();await game._preloadGameUiImages();
+    assert.strictEqual(fetched.length,commonCount+1);
+    assert.strictEqual(game.getPreparedFaceUrl('a.webp'),commonUrl);
+    const extra=game.getPreparedFaceUrl('extra.webp');game._releasePreparedFaceUrls();
+    assert.deepStrictEqual(revoked,[extra]);
+    game.bushos=[];await game.preloadFaceIcons();await game._preloadGameUiImages();
+    assert.strictEqual(fetched.length,commonCount+1);
+    assert.strictEqual(decoded.filter(p=>p.startsWith('data/images/')).length,uiCount);
+    assert.strictEqual(game.getPreparedFaceUrl('a.webp'),commonUrl);
+    assert.ok(game._facePreloadedImages.size<=12);
+});
+
+test('r1036 共通地理の独立失敗・復旧と全城の登録条件', async () => {
+    const ctx=createContext({console:{...console,warn(){}}});loadScript(ctx,'js/data_manager.js');
+    const dm=ctx.DataManager;
+    const master=[{id:1,castlesColorCode:'#010203'},{id:2,castlesColorCode:'#040506'}];
+    const provinces=[{id:1,color_code:'#070809'}];
+    dm.commonDataCache={castlesMaster:master,provinces};
+    dm.loadScenarioDefinitions=async()=>[];
+    const seedUrl='./data/images/map/japan_colorcode_map.png', provinceUrl='./data/images/map/japan_provinces.png';
+    let failSeed=true,failProvince=false,partial=false,scans=[];
+    dm.scanImageByStrips=async (url,consume)=>{
+        scans.push(url);const seed=url===seedUrl;
+        if(seed&&failSeed){failSeed=false;throw Error('seed');}
+        if(!seed&&failProvince){failProvince=false;return null;}
+        await consume(new Uint8Array(seed?[1,2,3,255,...(partial?[0,0,0,0]:[4,5,6,255])]:[7,8,9,255,7,8,9,255]),2,1,0,1);
+        return {width:2,height:1};
+    };
+    await dm.prepareInitialData();
+    assert.deepStrictEqual(scans,[seedUrl,provinceUrl]);
+    assert.strictEqual(dm.commonCastleSeeds,null);
+    const shared=dm.commonProvinceMap.pixels;
+    assert.strictEqual(dm.provincePixelMap,null);
+    const selected=[{...master[0]}];
+    partial=true;await dm.loadCastleSeedPoints(seedUrl,selected);
+    assert.strictEqual(selected[0].pixelX,0);assert.strictEqual(dm.commonCastleSeeds,null);
+    partial=false;await dm.loadCastleSeedPoints(seedUrl,selected);
+    assert.strictEqual(dm.commonCastleSeeds.seeds.size,2);
+    for(let i=0;i<2;i++){
+        dm.releaseMapResources();const other=[{...master[1]}];
+        await dm.loadCastleSeedPoints(seedUrl,other);assert.strictEqual(other[0].pixelX,1);
+        await dm.loadProvinceMap(provinceUrl,provinces);assert.strictEqual(dm.provincePixelMap,shared);
+    }
+    assert.strictEqual(scans.length,4);
+    assert.ok(!('pixelX' in master[0]));
+    const seeds=dm.commonCastleSeeds;await dm.loadCastleSeedPoints(seedUrl,[{id:9,castlesColorCode:'#010203'}]);
+    assert.strictEqual(dm.commonCastleSeeds,seeds);
+    dm.commonProvinceMap=null;dm.releaseMapResources();failProvince=true;
+    await dm.loadProvinceMap(provinceUrl,provinces);assert.strictEqual(dm.commonProvinceMap,null);
+    await dm.loadProvinceMap(provinceUrl,[{id:2,color_code:'#070809'}]);assert.strictEqual(dm.commonProvinceMap,null);
+    let current=true;const scan=dm.scanImageByStrips;
+    dm.scanImageByStrips=async(...args)=>{const result=await scan(...args);current=false;return result;};
+    dm.releaseMapResources();await dm.loadProvinceMap(provinceUrl,provinces,{isCurrent:()=>current});
+    assert.strictEqual(dm.commonProvinceMap,null);assert.strictEqual(dm.provincePixelMap,null);
+    dm.scanImageByStrips=scan;await dm.loadProvinceMap(provinceUrl,provinces);
+    const recovered=dm.commonProvinceMap.pixels;dm.releaseMapResources();const n=scans.length;
+    await dm.loadProvinceMap(provinceUrl,provinces);assert.strictEqual(dm.provincePixelMap,recovered);assert.strictEqual(scans.length,n);
+});
+
+test('r1036 共通顔の復旧成功だけ昇格し、失効・表示失敗・固有顔は保持しない', async () => {
+    const fetched=[],revoked=[];let serial=0,fail=true,current=true;
+    const ctx=createContext({document:{body:{classList:{contains:()=>false}}},__mobileLowMemoryMode:true,
+        fetch:async path=>{fetched.push(path);if(path.endsWith('/a.webp')&&fail){fail=false;return {ok:false};}return {ok:true,blob:async()=>({size:1})};},
+        URL:{createObjectURL:()=>`blob:recover/${++serial}`,revokeObjectURL:url=>revoked.push(url)},
+        DataManager:{commonDataCache:{warriorsMaster:[{faceIcon:'a.webp'}],princessMaster:[]},yieldToBrowser:async()=>{}},addEventListener(){}});
+    loadScript(ctx,'js/game.js');const game=Object.create(vm.runInContext('GameManager',ctx).prototype);
+    game._loadAssetImage=async src=>({src});await game.prepareCommonAssets();
+    assert.ok(!game._commonFaceUrls.has('a.webp'));
+    game.bushos=[{faceIcon:'extra.webp'}];
+    const firstCommon=new Set(game._commonFaceUrls.values());
+    game._loadAssetImage=async src=>{if(!firstCommon.has(src))current=false;return {src};};
+    await game.preloadFaceIcons(()=>current);assert.ok(!game._commonFaceUrls.has('a.webp'));
+    current=true;
+    // 既存の共通顔は正常とし、今回取得した顔だけを表示失敗にする。
+    const before=new Set(game._commonFaceUrls.values());
+    game._loadAssetImage=async src=>before.has(src)?{src}:null;
+    await game.preloadFaceIcons();assert.ok(!game._commonFaceUrls.has('a.webp'));
+    game._loadAssetImage=async src=>({src});await game.preloadFaceIcons();
+    const recovered=game.getPreparedFaceUrl('a.webp'),extra=game.getPreparedFaceUrl('extra.webp');
+    assert.ok(recovered.startsWith('blob:'));assert.strictEqual(game._commonFaceUrls.get('a.webp'),recovered);
+    assert.ok(!game._preparedFaceUrls.has('a.webp'));game._releasePreparedFaceUrls();
+    assert.ok(revoked.includes(extra));assert.ok(!revoked.includes(recovered));
+    game.bushos=[];const n=fetched.length;await game.preloadFaceIcons();
+    assert.strictEqual(fetched.length,n);assert.strictEqual(game.getPreparedFaceUrl('a.webp'),recovered);assert.ok(game._facePreloadedImages.size<=12);
 });
 
 Promise.all(pendingTests).then(() => {

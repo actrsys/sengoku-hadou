@@ -171,17 +171,13 @@ class UIManager {
                     window.AudioManager.playBGM('SC_ex_Town1_Castle.ogg');
                 }
 
-                // タイトルでは必要最小限だけを準備します。
-                // 巨大な地図画像を何枚も同時decodeすると古いスマホの瞬間メモリが跳ねるため、
-                // 国色・城色・イベント用白地図は実際に必要な段階まで読み込みません。
-                // タイトル段階は城アイコンだけを先読みします。
-                // SEの canplaythrough 待ちは古いWebViewで止まりやすいため行わず、音は必要時にAudioManagerへ任せます。
+                // 共通データ・城アイコン等は初回起動で取得済み。
+                // タップ後は完全書体とセーブ有無の確認、ユーザー操作が必要な音声開始に限定する。
                 this.updateLoadingProgress(10, '基本データを準備しています');
                 // タイトルは軽量subsetだけで即表示。タップ後のロード幕で
                 // ゲーム本体用の完全な2書体を準備し、最終表示まで待つ。
                 const gameFontTask = typeof window.__ensureGameFontsReady === 'function'
                     ? window.__ensureGameFontsReady() : Promise.resolve(true);
-                await DataManager.loadImageElement('./data/images/map/shiro_icon001.webp');
                 this.updateLoadingProgress(85, 'フォントと基本データを準備しています');
                 await gameFontTask;
                 await this.waitForNextPaint();
