@@ -1099,11 +1099,12 @@ class AIEngine {
             }
             
             // 守備側武将の能力による攻撃確率低下 (最大10%)
-            const enemyBushos = this.game.getCastleBushos(target.id).filter(b => b.clan === target.ownerClan && window.BushoStatusRules.isActive(b));
-            let maxLdr = 0, maxInt = 0;
-            if (enemyBushos.length > 0) {
-                maxLdr = Math.max(...enemyBushos.map(b => b.leadership));
-                maxInt = Math.max(...enemyBushos.map(b => b.intelligence));
+            // 最大値だけ必要なので、守備武将の抽出と能力集計を一走査で行う。
+            let maxLdr = -Infinity, maxInt = -Infinity;
+            for (const b of this.game.getCastleBushos(target.id)) {
+                if (b.clan !== target.ownerClan || !window.BushoStatusRules.isActive(b)) continue;
+                maxLdr = Math.max(maxLdr, b.leadership);
+                maxInt = Math.max(maxInt, b.intelligence);
             }
             const ldrDrop = maxLdr >= 70 ? Math.min(5, ((maxLdr - 70) / 30) * 5) : 0;
             const intDrop = maxInt >= 70 ? Math.min(5, ((maxInt - 70) / 30) * 5) : 0;
@@ -1742,9 +1743,11 @@ class AIEngine {
         let hasBonusSabotageUsed = false;
 
         // ★高速化：今の国の兵糧の単価（相場）を一元化された魔法で取得します！
+        // 同期取得の基準相場と商人割引を売買で共有し、算式はEconomyRulesに残す。
         const baseRiceRate = EconomyRules.getBaseRiceRate(castle, this.game.provinces);
-        const sellActualRate = EconomyRules.getRiceActualRate('sell_rice', castle, this.game.provinces, this.game).actualRate;
-        const buyActualRate  = EconomyRules.getRiceActualRate('buy_rice', castle, this.game.provinces, this.game).actualRate;
+        const merchantDiscount = EconomyRules.getMerchantDiscount(castle.ownerClan, this.game);
+        const sellActualRate = EconomyRules.getRiceActualRate('sell_rice', castle, this.game.provinces, this.game, baseRiceRate, merchantDiscount).actualRate;
+        const buyActualRate = EconomyRules.getRiceActualRate('buy_rice', castle, this.game.provinces, this.game, baseRiceRate, merchantDiscount).actualRate;
 
         // ★追加：大雪が降っている国（provinceId）のリストを作ります！
         const heavySnowProvIds = new Set();
@@ -1945,21 +1948,23 @@ class AIEngine {
             }
 
             // 3. 徴兵（お金と兵糧の余裕を見ながら、計画的に集めます！）
-            // ★改善：人口が少なすぎるお城（3000人未満）は可哀想なので徴兵の対象から外します！
-            const draftableCastlesPlan = reachableMyCastles.filter(c => c.population >= 3000);
-            
-            // 対象になるお城の「総人口（負担の重さ込み）」を計算します
+            // 徴兵計画は人口3000以上の拠点だけを対象とし、同じ順序で件数と人口を集計する。
+            // 候補配列は計画内で使わないため生成せず、次の行動では現在人口から再集計する。
+            let draftableCastleCountPlan = 0;
             let totalWeightedPopPlan = 0;
             let actualTotalPopPlan = 0;
-            draftableCastlesPlan.forEach(c => {
-                actualTotalPopPlan += c.population;
+            for (const c of reachableMyCastles) {
+                const population = c.population;
+                if (!(population >= 3000)) continue;
+                draftableCastleCountPlan++;
+                actualTotalPopPlan += population;
                 // 徴兵を実行するお城（自分のお城）は、負担を「1.5倍」重くして計算します
-                let weight = (c.id === castle.id) ? 1.5 : 1.0;
-                totalWeightedPopPlan += Math.floor(c.population * weight);
-            });
+                const weight = (c.id === castle.id) ? 1.5 : 1.0;
+                totalWeightedPopPlan += Math.floor(population * weight);
+            }
 
             // 徴兵できるお城が1つでもあれば計画を立てます
-            if (draftableCastlesPlan.length > 0 && totalWeightedPopPlan > 1000) {
+            if (draftableCastleCountPlan > 0 && totalWeightedPopPlan > 1000) {
                 // ===== 基本パラメータ =====
                 const targetRice = Math.floor(baseSoldiers * 2.5);
                 // ★修正：最低残す兵糧ラインを2.5から2.0に下げて、徴兵しやすくします
@@ -2228,10 +2233,15 @@ class AIEngine {
                                     let enemyForce = enemyForcesByClan.get(adj.ownerClan);
                                     if (!enemyForce) {
                                         const enemyCastles = this.game.getClanCastles(adj.ownerClan);
-                                        enemyForce = {
-                                            total: enemyCastles.reduce((sum, c) => sum + c.soldiers, 0),
-                                            max: enemyCastles.length > 0 ? Math.max(...enemyCastles.map(c => c.soldiers)) : 0
-                                        };
+                                        // 総兵力と最大拠点兵力は同じ走査で求め、中間の兵数配列を作らない。
+                                        let total = 0;
+                                        let max = enemyCastles.length > 0 ? -Infinity : 0;
+                                        for (const c of enemyCastles) {
+                                            const soldiers = c.soldiers;
+                                            total += soldiers;
+                                            max = Math.max(max, soldiers);
+                                        }
+                                        enemyForce = { total, max };
                                         enemyForcesByClan.set(adj.ownerClan, enemyForce);
                                     }
 
@@ -2379,10 +2389,10 @@ class AIEngine {
             }
             
             // ★11. 登用（浪人がいる場合、やや優先度を上げる）
-            const ronins = this.game.getCastleBushos(castle.id).filter(b => window.BushoStatusRules.isRonin(b));
-            if (ronins.length > 0) {
+            const firstRonin = this.game.getCastleBushos(castle.id).find(b => window.BushoStatusRules.isRonin(b));
+            if (firstRonin) {
                 // 優先度をやや上げて15点にします（上げすぎず、ちょっとすぎないバランス）
-                actions.push({ type: 'employ', stat: 'charm', score: 15, cost: 0, targetRonin: ronins[0] });
+                actions.push({ type: 'employ', stat: 'charm', score: 15, cost: 0, targetRonin: firstRonin });
             }
 
             // ★領内の諸勢力への親善（友好度90未満の場合に検討）
@@ -2392,9 +2402,9 @@ class AIEngine {
                 const myGrandObj = (this.game.aiOperationManager && this.game.aiOperationManager.grandObjectives && this.game.aiOperationManager.grandObjectives[castle.ownerClan] && this.game.aiOperationManager.grandObjectives[castle.ownerClan][castle.legionId]) 
                                     ? this.game.aiOperationManager.grandObjectives[castle.ownerClan][castle.legionId] : null;
 
-                const myKunishus = this.game.kunishuSystem.getKunishusInCastle(castle.id).filter(k => k.getRelation(castle.ownerClan) < 90);
-                myKunishus.forEach(k => {
+                for (const k of this.game.kunishuSystem.getKunishusInCastle(castle.id)) {
                     const relation = k.getRelation(castle.ownerClan);
+                    if (!(relation < 90)) continue;
                     
                     // ★友好度0で最大40点、90で0点になるように計算します
                     let score = Math.floor(40 * (90 - relation) / 90);
@@ -2427,7 +2437,7 @@ class AIEngine {
                     if (score > 0) {
                         actions.push({ type: 'kunishu_goodwill', stat: 'charm', score: score, cost: 300, targetKunishu: k });
                     }
-                });
+                }
             }
 
             // ★12. 褒美（承認欲求がたまっている、または忠誠度が低い武将がいる場合）
@@ -3061,19 +3071,17 @@ class AIEngine {
                 
                 // 特殊行動群
                 // 装備購入は500金分の見込みと実際の保有余地の少ない方だけを購入する。
-                // 支払金は確定数量でEconomyRulesに再計算させ、満杯時は次候補を試す。
+                // 確定数量の支払金にも同じ同期単価を渡し、満杯時は次候補を試す。
                 if (action.type === 'buy_gun' || action.type === 'buy_horse') {
                     const isGun = action.type === 'buy_gun';
                     const stockKey = isGun ? 'guns' : 'horses';
-                    const budgetAmount = isGun
-                        ? EconomyRules.calcBuyGunAmount(500, daimyo, castellan, this.game)
-                        : EconomyRules.calcBuyHorseAmount(500, daimyo, castellan, this.game);
+                    const itemType = isGun ? 'gun' : 'horse';
+                    const unitPrice = EconomyRules.calcBuyEquipUnitPrice(daimyo, castellan, itemType, this.game);
+                    const budgetAmount = EconomyRules.calcBuyEquipAmount(500, daimyo, castellan, itemType, this.game, unitPrice);
                     const remainingCapacity = Math.max(0, GameConfig.Limits.CastleStock - (castle[stockKey] || 0));
                     const amount = Math.min(budgetAmount, remainingCapacity);
                     if (!Number.isSafeInteger(amount) || amount <= 0) continue;
-                    const cost = isGun
-                        ? EconomyRules.calcBuyGunCost(amount, daimyo, castellan, this.game)
-                        : EconomyRules.calcBuyHorseCost(amount, daimyo, castellan, this.game);
+                    const cost = EconomyRules.calcBuyEquipCost(amount, daimyo, castellan, itemType, this.game, unitPrice);
                     if (!Number.isSafeInteger(cost) || cost <= 0 ||
                         cost > 500 || cost > Math.min(availableGold, castle.gold)) continue;
                     castle.gold -= cost;

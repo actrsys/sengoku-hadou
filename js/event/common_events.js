@@ -1899,7 +1899,7 @@ window.GameEvents.push({
                 if (targetClan.id === 0 || targetClan.id === clan.id) return;
                 
                 // ★ GameSystemにまとめた計算式を呼び出します！
-                let targetIncome = EconomyRules.calcTradeIncomeWithTarget(clan.id, targetClan.id, game);
+                let targetIncome = EconomyRules.calcTradeIncomeWithTarget(clan.id, targetClan.id, game, myCastles);
                 
                 // 収入が発生し、かつプレイヤーが関係している場合だけログのメモを残します
                 if (targetIncome > 0) {

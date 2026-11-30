@@ -20,10 +20,10 @@ class EconomyRules {
         return Math.floor(baseRice);
     }
 
-    static getMerchantDiscount(clanId, game) {
+    static getMerchantDiscount(clanId, game, precomputedKunishus = null) {
         if (!game || !game.kunishuSystem) return 0;
         let maxDiscount = 0;
-        const kunishus = game.kunishuSystem.getAliveKunishus();
+        const kunishus = precomputedKunishus ?? game.kunishuSystem.getAliveKunishus();
         
         for (let k of kunishus) {
             if (k.ideology === '商人') {
@@ -139,8 +139,10 @@ class EconomyRules {
 
         // ★追加：産地諸勢力による割引の計算
         let kunishuProdDiscount = 0;
+        // 同じ同期単価計算内の産地・商人割引は生存諸勢力一覧を共有する。
+        let kunishus = null;
         if (myClanId > 0 && game && game.kunishuSystem && game.castles) {
-            const kunishus = game.kunishuSystem.getAliveKunishus();
+            kunishus = game.kunishuSystem.getAliveKunishus();
             for (let k of kunishus) {
                 const castle = game.getCastle(k.castleId);
                 // その諸勢力がいる城が、馬や鉄砲の産地かどうかチェック
@@ -172,7 +174,7 @@ class EconomyRules {
         
         // ★追加：商人系諸勢力による割引の計算（産地割引とさらに重複します！）
         if (myClanId > 0) {
-            const merchantDiscount = this.getMerchantDiscount(myClanId, game);
+            const merchantDiscount = this.getMerchantDiscount(myClanId, game, kunishus);
             if (merchantDiscount > 0) {
                 // 商人と仲が良いと、さらに単価が安くなります！
                 unitPrice = unitPrice * (1.0 - merchantDiscount);
@@ -189,14 +191,6 @@ class EconomyRules {
     static calcBuyEquipAmount(gold, daimyo, castellan, itemType, game, unitPrice = this.calcBuyEquipUnitPrice(daimyo, castellan, itemType, game)) {
         return Math.floor(gold / unitPrice);
     }
-
-    static calcBuyHorseCost(amount, daimyo, castellan, game) { return this.calcBuyEquipCost(amount, daimyo, castellan, 'horse', game); }
-
-    static calcBuyHorseAmount(gold, daimyo, castellan, game) { return this.calcBuyEquipAmount(gold, daimyo, castellan, 'horse', game); }
-
-    static calcBuyGunCost(amount, daimyo, castellan, game) { return this.calcBuyEquipCost(amount, daimyo, castellan, 'gun', game); }
-
-    static calcBuyGunAmount(gold, daimyo, castellan, game) { return this.calcBuyEquipAmount(gold, daimyo, castellan, 'gun', game); }
 
     static getBaseRiceRate(castle, provinces) {
         let rate = window.MainParams.Economy.TradeRateBase;
@@ -224,10 +218,9 @@ class EconomyRules {
      * 「金1で何兵糧に相当するか」を表す。
      * 商人割引は購入時は同じ金でより多く買え、売却時は同じ米でより多く金を得られる方向に効く。
      */
-    static getRiceActualRate(type, castle, provinces, game) {
-        const baseRate = this.getBaseRiceRate(castle, provinces);
-        const myClanId = castle ? castle.ownerClan : 0;
-        const merchantDiscount = this.getMerchantDiscount(myClanId, game);
+    static getRiceActualRate(type, castle, provinces, game,
+        baseRate = this.getBaseRiceRate(castle, provinces),
+        merchantDiscount = this.getMerchantDiscount(castle ? castle.ownerClan : 0, game)) {
 
         let ricePerGold = baseRate;
         if (type === 'buy_rice') {
@@ -323,7 +316,7 @@ class EconomyRules {
         return portBonus;
     }
 
-    static calcTradeIncomeWithTarget(clanId, targetClanId, game) {
+    static calcTradeIncomeWithTarget(clanId, targetClanId, game, myCastles = null) {
         const clan = game.getClan(clanId);
         const targetClan = game.getClan(targetClanId);
         if (!clan || !targetClan) return 0;
@@ -331,7 +324,7 @@ class EconomyRules {
         const rel = game.getRelation(clanId, targetClanId);
         if (!rel || !window.DiplomacyRules.isFriendly(rel.status)) return 0;
         
-        const myCastles = game.getClanCastles(clanId);
+        myCastles ??= game.getClanCastles(clanId);
         const targetCastles = game.getClanCastles(targetClanId);
         if (myCastles.length === 0 || targetCastles.length === 0) return 0;
         
@@ -356,11 +349,11 @@ class EconomyRules {
         return targetIncome;
     }
 
-    static calcClanTradeIncome(clanId, game) {
+    static calcClanTradeIncome(clanId, game, myCastles = game.getClanCastles(clanId)) {
         let total = 0;
         game.clans.forEach(targetClan => {
             if (targetClan.id !== 0 && targetClan.id !== clanId && !targetClan.isDestroyed) {
-                total += this.calcTradeIncomeWithTarget(clanId, targetClan.id, game);
+                total += this.calcTradeIncomeWithTarget(clanId, targetClan.id, game, myCastles);
             }
         });
         return total;

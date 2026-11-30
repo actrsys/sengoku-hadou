@@ -27758,7 +27758,7 @@ test('r569 一括輸送に失敗した後続指示があっても1件成功な�
 
 // r570: 装備購入確定時は、500金分の購入見込みと現在の保有上限を照合する。
 // 実際のAIの購入分岐を抽出し、支払額と購入量の一致を確かめる。
-function runActualAIEquipmentPurchase(actionType, castle, availableGold, prices) {
+function runActualAIEquipmentPurchase(actionType, castle, availableGold, prices, economyOverride = null, game = {}) {
     const source=read('js/ai.js');
     const start=source.indexOf("if (action.type === 'buy_gun' || action.type === 'buy_horse') {") >= 0
         ? source.indexOf("if (action.type === 'buy_gun' || action.type === 'buy_horse') {")
@@ -27767,19 +27767,18 @@ function runActualAIEquipmentPurchase(actionType, castle, availableGold, prices)
     assert.ok(start>0 && end>start,'装備購入本体を取得');
     const body=source.slice(start,end);
     const doer={isActionDone:false};
-    const daemon={clan:1}, castellan={clan:1};
-    const EconomyRules={
-        calcBuyGunAmount:()=>prices.gunAmount ?? 300,
-        calcBuyGunCost:amount=>amount*2,
-        calcBuyHorseAmount:()=>prices.horseAmount ?? 300,
-        calcBuyHorseCost:amount=>amount*2
+    const daemon={clan:1,politics:80,charm:70}, castellan={clan:1,politics:60,charm:50};
+    const EconomyRules=economyOverride || {
+        calcBuyEquipUnitPrice:()=>2,
+        calcBuyEquipAmount:(_gold,_d,_c,item)=>item==='gun'?(prices.gunAmount ?? 300):(prices.horseAmount ?? 300),
+        calcBuyEquipCost:(amount,_d,_c,_item,_game,price)=>amount*price
     };
     const runner=new Function('action','castle','availableGold','EconomyRules','daimyo','castellan',
         'let tradeCount=0,step=0,actionDoneInThisStep=false,fallback=false;'
         +'for(const current of [action,{type:"fallback"}]) { const action=current;'
         +body+'if(action.type==="fallback"){fallback=true;break;}}'
         +'return {tradeCount,step,actionDoneInThisStep,fallback};');
-    return {result: runner.call({game:{}},{type:actionType},castle,availableGold,EconomyRules,daemon,castellan),doer};
+    return {result: runner.call({game},{type:actionType},castle,availableGold,EconomyRules,daemon,castellan),doer};
 }
 
 test('r570 鉄砲が上限まで残り10なら10だけ買い代金も10丁分に限定',()=>{
@@ -45089,6 +45088,11 @@ test('r940 AI内政の敵勢力兵力集計は同じ候補評価内だけ共有�
         {id: 5, ownerClan: 4, soldiers: 7000},
         {id: 6, ownerClan: 1, soldiers: 500},
         {id: 7, ownerClan: 0, soldiers: 0}];
+    let soldierReads = 0;
+    for (const c of castles) {
+        let soldiers = c.soldiers;
+        Object.defineProperty(c, 'soldiers', {get() { soldierReads++; return soldiers; }, set(value) { soldiers = value; }});
+    }
     let lookups = [];
     const game = {
         getCastle(id) { return castles.find(c => c.id === id) || null; },
@@ -45106,14 +45110,19 @@ test('r940 AI内政の敵勢力兵力集計は同じ候補評価内だけ共有�
     assert.deepStrictEqual(first, {hasEnemy: true, maxEnemyTotalSoldiers: 1500, maxEnemyMaxCastleSoldiers: 1200});
     assert.deepStrictEqual(lookups, [2, 3], '同一家の隣接3拠点を1回の集計で評価し、外交で保護された勢力は集計しない');
 
+    assert.strictEqual(soldierReads, 5, '総兵力と最大兵力は同じ拠点値から求める');
+
     // 次の行動候補評価では敵の兵数を更新しても前回の結果を流用しない。
     castles.find(c => c.id === 4).soldiers = 700;
     castles.find(c => c.id === 14).soldiers = 100;
     lookups = [];
+    soldierReads = 0;
     assert.deepStrictEqual(run(castle),
         {hasEnemy: true, maxEnemyTotalSoldiers: 800, maxEnemyMaxCastleSoldiers: 500},
         '同点の場合は最初に遭遇した敵勢力の最大城兵力を採用する');
     assert.deepStrictEqual(lookups, [2, 3], '次の候補評価で必ず再集計する');
+
+    assert.strictEqual(soldierReads, 5);
 
     // 同盟・自領だけなら敵がなく、空き拠点だけなら敵はいるが通常勢力の集計はない。
     lookups = [];
@@ -48480,6 +48489,178 @@ test('兵糧売却上限は算定済み相場を再利用し、相場・商人�
             }
         }
     }
+});
+
+test('交易収入は威信更新と月初入金で取得済み自領を再利用する', async () => {
+    const ctx = createContext({GameEvents:[], addEventListener(){}});
+    for (const file of ['config','constants','economy_rules','map_graph','game','event/common_events']) loadScript(ctx, `js/${file}.js`);
+    const GM = vm.runInContext('GameManager',ctx);
+    const economy = ctx.EconomyRules;
+    const event = ctx.GameEvents.find(e=>e.id==='trade_income_monthly');
+    const clans = [1,2,3,4,5].map(id=>({id,leaderId:id,name:`家${id}`}));
+    const castles = clans.map(({id})=>({id,ownerClan:id,population:10000+id*100,peoplesLoyalty:70,commerce:80,kokudaka:100,soldiers:200,rice:100,gold:1000,adjacentCastleIds:id===1?[2]:id===3?[1]:[]}));
+    const reads = new Map();
+    const game = {clans, castles, playerClanId:1, getClan:id=>clans.find(c=>c.id===id),
+        getClanCastles(id){reads.set(id,(reads.get(id)||0)+1);return castles.filter(c=>c.ownerClan===id);},
+        getRelation:(a,b)=>a===1&&[2,3,4].includes(b)?{status:'友好',sentiment:80}:null,
+        getBusho:id=>({id}),getDaimyoHomeCastle:id=>castles.find(c=>c.ownerClan===id),ui:{log(){}}};
+    for (let step=0;step<3;step++) {
+        if(step===1) castles[1].ownerClan=1;
+        if(step===2) castles[2].population+=3000;
+        const own=castles.filter(c=>c.ownerClan===1);
+        const expectedTrade=clans.slice(1).reduce((n,c)=>n+economy.calcTradeIncomeWithTarget(1,c.id,game),0);
+        const expectedGold=own.reduce((n,c)=>n+economy.calcExpectedGoldIncome(c,game),0)+expectedTrade;
+        reads.clear();
+        GM.prototype.updateClanPrestige.call(game,1);
+        assert.strictEqual(clans[0].goldIncome,expectedGold);
+        assert.strictEqual(reads.get(1),1,'威信更新内の自領取得は一度');
+        const goldBefore=castles[0].gold;
+        reads.clear();
+        await event.execute(game);
+        assert.strictEqual(castles[0].gold,goldBefore+expectedTrade);
+        assert.strictEqual(reads.get(1),1,'月初交易内の自領取得は一度');
+    }
+});
+
+test('AI内政開始の売買相場は基準相場と商人割引を一度だけ取得する', async () => {
+    const ctx = createContext();
+    for (const file of ['config','constants','economy_rules','ai']) loadScript(ctx, `js/${file}.js`);
+    const rules = ctx.EconomyRules;
+    const AI = vm.runInContext('AIEngine',ctx);
+    const castle = {id:2,ownerClan:2,legionId:0,provinceId:1,adjacentCastleIds:[]};
+    const leader = {politics:80,charm:80,leadership:80,strength:80,castleId:2,clan:2};
+    const province = {id:1,marketRate:2};
+    const reached = new Error('相場取得後の産地評価に到達');
+    let merchantReads=0, baseReads=0, sentiment=60;
+    const game = {playerClanId:2, provinces:[province], getClanDaimyo:()=>leader,
+        getClanGunshi:()=>null, getCastleBushos:()=>[{clan:2,isActionDone:false}],
+        kunishuSystem:{getAliveKunishus(){merchantReads++;return [{ideology:'商人',getRelation:()=>sentiment}];}},
+        getClanCastles(){throw reached;}};
+    ctx.BushoStatusRules={isActive:()=>true};
+    const getBase=rules.getBaseRiceRate, getActual=rules.getRiceActualRate;
+    rules.getBaseRiceRate=function(...args){baseReads++;return getBase.apply(this,args);};
+    const actual=[];
+    rules.getRiceActualRate=function(...args){const result=getActual.apply(this,args);actual.push([args[0],result.actualRate]);return result;};
+    const ai=new AI(game);
+    for (const [rate,relation] of [[1.5,50],[2,76],[2.5,100],[1.65,64]]) {
+        province.marketRate=rate;sentiment=relation;
+        const expected=['sell_rice','buy_rice'].map(type=>[type,getActual.call(rules,type,castle,game.provinces,game).actualRate]);
+        actual.length=0;baseReads=0;merchantReads=0;
+        await assert.rejects(ai.execInternalAffairs(castle,leader,{},0.5),err=>err===reached);
+        assert.deepStrictEqual(actual,expected,'内政開始時の売買相場と再評価は従来と同じ');
+        assert.strictEqual(baseReads,1,'基準相場取得は一度');
+        assert.strictEqual(merchantReads,1,'商人一覧取得は一度');
+    }
+});
+
+test('装備購入確定では単価と生存諸勢力一覧を一度だけ取得し、次回は最新状態を使う', () => {
+    const ctx=createContext();
+    for (const file of ['config','economy_rules']) loadScript(ctx, `js/${file}.js`);
+    const economy=ctx.EconomyRules;
+    const production={id:2,ownerClan:2,isHorseProd:true,isGunProd:true};
+    let sentiment=100, alive=true, relation='普通', reads=0, priceCalls=0;
+    const game={year:1573,month:1,castles:[production],clans:[{id:1},{id:2}],
+        getClanCastles:id=>game.castles.filter(c=>c.ownerClan===id),getCastle:id=>game.castles.find(c=>c.id===id),
+        getRelation:()=>({status:relation}),kunishuSystem:{getAliveKunishus(){reads++;return alive?[{castleId:2,ideology:'商人',getRelation:()=>sentiment}]:[];}}};
+    const original=economy.calcBuyEquipUnitPrice;
+    economy.calcBuyEquipUnitPrice=function(...args){priceCalls++;return original.apply(this,args);};
+    const daimyo={clan:1,politics:80,charm:70},castellan={clan:1,politics:60,charm:50};
+    for(const item of ['horse','gun']) {
+        for(const state of [[100,true,'普通'],[50,true,'普通'],[100,false,'普通'],[100,true,'支配']]) {
+            [sentiment,alive,relation]=state;
+            const price=original.call(economy,daimyo,castellan,item,game);
+            const stockKey=item==='gun'?'guns':'horses';
+            for(const stock of [10,99998,99999]) {
+                const castle={gold:1500,horses:0,guns:0,[stockKey]:stock};
+                const amount=Math.min(Math.floor(500/price),Math.max(0,ctx.GameConfig.Limits.CastleStock-stock));
+                const cost=Math.ceil(amount*price);
+                const succeeds=amount>0 && cost>0 && cost<=500;
+                priceCalls=0;reads=0;
+                const {result}=runActualAIEquipmentPurchase(`buy_${item}`,castle,1000,{},economy,game);
+                assert.strictEqual(castle[stockKey],stock+(succeeds?amount:0));
+                assert.strictEqual(castle.gold,1500-(succeeds?cost:0));
+                assert.strictEqual(result.tradeCount,succeeds?1:0);
+                assert.strictEqual(result.fallback,!succeeds);
+                assert.strictEqual(priceCalls,1,'AI購入確定内の単価算定は一度');
+                assert.strictEqual(reads,1,'産地・商人割引の生存諸勢力取得は一度');
+            }
+        }
+    }
+    delete game.castles; reads=0;
+    assert.ok(Number.isFinite(economy.calcBuyEquipUnitPrice(daimyo,castellan,'horse',game)));assert.strictEqual(reads,1);
+    assert.ok(Number.isFinite(economy.calcBuyEquipUnitPrice(daimyo,castellan,'horse',null)));
+});
+
+test('AI徴兵候補の人口集計は一度の走査で行い、次の行動で現在人口を再評価する', () => {
+    const source = read('js/ai.js');
+    const start = source.indexOf('// 3. 徴兵（', source.indexOf('async execInternalAffairs('));
+    const end = source.indexOf('// ===== 基本パラメータ =====', start);
+    assert.ok(start >= 0 && end > start);
+    const run = new Function('reachableMyCastles', 'castle', source.slice(start, end)
+        + 'return {eligible:true, actualTotalPopPlan, totalWeightedPopPlan}; } return {eligible:false, actualTotalPopPlan, totalWeightedPopPlan};');
+    let reads = 0;
+    const populations = [3001, 2999, 4001, 0];
+    const castles = populations.map((_, i) => ({id:i+1, get population(){reads++;return populations[i];}}));
+    const evaluate = (sourceId, expected) => {
+        reads = 0;
+        assert.deepStrictEqual(run(castles,{id:sourceId}),expected);
+        assert.strictEqual(reads,castles.length,'候補判定と人口集計を一度に実施');
+    };
+    evaluate(1,{eligible:true,actualTotalPopPlan:7002,totalWeightedPopPlan:8502});
+    populations[0]=2999; populations[1]=3000;
+    evaluate(2,{eligible:true,actualTotalPopPlan:7001,totalWeightedPopPlan:8501});
+    populations[1]=2999; populations[2]=2999;
+    evaluate(1,{eligible:false,actualTotalPopPlan:0,totalWeightedPopPlan:0});
+    assert.deepStrictEqual(run([],{id:1}),{eligible:false,actualTotalPopPlan:0,totalWeightedPopPlan:0});
+});
+
+test('AI守備能力・浪人登用・諸勢力親善候補の一走査化は資格・順序・最新値を維持する', () => {
+    const ctx = createContext();
+    for (const file of ['config', 'constants', 'personnel_rules']) loadScript(ctx, `js/${file}.js`);
+    const source = read('js/ai.js');
+    const section = (a, b) => {
+        const start = source.indexOf(a), end = source.indexOf(b, start);
+        assert.ok(start >= 0 && end > start);
+        return source.slice(start, end);
+    };
+    const defense = new Function('window', 'target', 'let prob=30;\n'
+        + section('// 守備側武将の能力による攻撃確率低下', '// 友好度による補正 (50基準') + 'return prob;');
+    const candidates = new Function('window', 'PersonnelRules', 'castle', 'castellan', 'availableGold', 'const actions=[];\n'
+        + section('// ★11. 登用（浪人がいる場合', '// ★12. 褒美（承認欲求') + 'return actions;');
+    const bushos = [
+        {id:1,clan:1,status:'active',leadership:100,intelligence:70},
+        {id:2,clan:2,status:'active',leadership:120,intelligence:120},
+        {id:3,clan:0,status:'ronin',leadership:120,intelligence:120},
+        {id:4,clan:1,status:'active',leadership:70,intelligence:100},
+        {id:5,clan:0,status:'ronin',leadership:120,intelligence:120},
+        {id:6,clan:1,status:'prisoner',leadership:120,intelligence:120}
+    ];
+    const sentiments = [0, 89, 90, 100, NaN];
+    let relationReads = 0, roninChecks = 0;
+    const kunishus = sentiments.map((_,i) => ({id:i+1,leaderId:0,getRelation(){relationReads++;return sentiments[i];}}));
+    const game = {playerClanId:2,getCastleBushos:()=>bushos, getBusho:()=>null,
+        kunishuSystem:{getKunishusInCastle:()=>kunishus}};
+    const receiver = {game}, castle = {id:1,ownerClan:1,legionId:0};
+    const rules = {BushoStatusRules:{isActive:ctx.BushoStatusRules.isActive,
+        isRonin(b){roninChecks++;return ctx.BushoStatusRules.isRonin(b);}}};
+    assert.strictEqual(defense.call(receiver,rules,castle),20);
+    bushos[0].leadership=85; bushos[3].intelligence=85;
+    assert.strictEqual(defense.call(receiver,rules,castle),25);
+    assert.strictEqual(defense.call(receiver,rules,{...castle,ownerClan:9}),30);
+    const evaluate = () => candidates.call(receiver,rules,ctx.PersonnelRules,castle,{affinity:50},2000);
+    let actions = evaluate();
+    assert.strictEqual(actions[0].targetRonin,bushos[2]);
+    assert.strictEqual(roninChecks,3,'最初の浪人が見つかった後は判定不要');
+    assert.strictEqual(relationReads,5,'各諸勢力の友好度を一度だけ取得');
+    assert.deepStrictEqual(actions.slice(1).map(a=>[a.targetKunishu.id,a.score]),[[1,40]]);
+    bushos[2].status='active'; sentiments[0]=90; sentiments[1]=45;
+    roninChecks=0; relationReads=0;
+    actions=evaluate();
+    assert.strictEqual(actions[0].targetRonin,bushos[4]);
+    assert.strictEqual(roninChecks,5); assert.strictEqual(relationReads,5);
+    assert.deepStrictEqual(actions.slice(1).map(a=>[a.targetKunishu.id,a.score]),[[2,20]]);
+    game.playerClanId=1; bushos[4].status='active'; relationReads=0;
+    assert.deepStrictEqual(evaluate(),[]); assert.strictEqual(relationReads,0,'自家の親善は検討しない');
 });
 
 Promise.all(pendingTests).then(() => {

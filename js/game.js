@@ -1199,7 +1199,7 @@ class GameManager {
             riceIncome += EconomyRules.calcBaseRiceIncome(c);
         }
 
-        goldIncome += EconomyRules.calcClanTradeIncome(clan.id, this);
+        goldIncome += EconomyRules.calcClanTradeIncome(clan.id, this, castles);
         clan.goldIncome = goldIncome;
         clan.riceIncome = riceIncome;
 
