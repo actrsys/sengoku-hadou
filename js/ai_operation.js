@@ -790,6 +790,8 @@ class AIOperationManager {
         // 優先度が高い順に並べたリストをもらいます
         const diplomacyTargets = this.game.diplomacyManager.getDiplomacyPriorityList(myClanId, uniqueNeighbors, mainThreatId);
 
+        // 同期的な候補比較中だけ直接隣接の収集結果を共有する。次の月・勢力には持ち越さない。
+        const decisionContext = {};
         // 順番に見て、最初に「これをやる！」と決めた相手1人を記憶します
         for (let targetData of diplomacyTargets) {
             const targetClanId = targetData.clanId;
@@ -800,7 +802,7 @@ class AIOperationManager {
             // 外交の専門部署に、この相手に何をするか相談します
             const decision = this.game.diplomacyManager.determineAIDiplomacyAction(
                 myClanId, targetClanId, myPower, targetClanTotal, perceivedTargetTotal, 
-                myDaimyo.duty, smartness, targetData.isStrategicPartner, allyCount, frontier
+                myDaimyo.duty, smartness, targetData.isStrategicPartner, allyCount, frontier, decisionContext
             );
 
             // もし「何もしない」以外なら、これを今月の目標に決定します！

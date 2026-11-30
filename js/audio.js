@@ -414,7 +414,7 @@ class AudioManager {
         if (!isCurrent()) return false;
         // メインBGMは開始後すぐ鳴らすのでここで一度decodeする。
         // HTML5ストリーミングが必要な端末では従来どおり常駐decodeを行わない。
-        await this._prepareMainBgm();
+        await this._prepareMainBgm(isCurrent);
         if (!isCurrent()) return false;
         onProgress(0.72);
         if (this._shouldUseCompatibleBgmStreaming() || typeof fetch !== 'function') {
@@ -489,23 +489,32 @@ class AudioManager {
         return sound;
     }
 
-    async _prepareMainBgm() {
+    async _prepareMainBgm(isCurrent = () => true) {
+        if (!isCurrent()) return false;
         if (this._shouldUseCompatibleBgmStreaming()) return true;
         if (this._preparedGameBgm && this._preparedGameBgm.state() === 'loaded') return true;
         return new Promise(resolve => {
             let sound;
             let settled = false;
+            const onLoad = () => finish(true);
+            const onLoadError = () => finish(false);
             const finish = ok => {
                 if (settled) return;
                 settled = true;
-                if (ok) this._preparedGameBgm = sound;
+                if (sound) {
+                    sound.off('load', onLoad);
+                    sound.off('loaderror', onLoadError);
+                }
+                // タイトル復帰後に旧ロードの完了が届いてもPCMを再保持しない。
+                const usable = ok && isCurrent();
+                if (usable) this._preparedGameBgm = sound;
                 else { try { sound && sound.unload(); } catch (_) {} }
-                resolve(ok);
+                resolve(usable);
             };
             try {
                 sound = this._createPreparedMainBgm();
-                sound.once('load', () => finish(true));
-                sound.once('loaderror', () => finish(false));
+                sound.once('load', onLoad);
+                sound.once('loaderror', onLoadError);
                 if (sound.state() === 'loaded') finish(true);
             } catch (_) { finish(false); }
         });

@@ -496,8 +496,8 @@ class DataManager {
         return new Uint32Array(length);
     }
 
-    static async loadImageElement(url) {
-        return new Promise(resolve => {
+    static async loadImageElement(url, { decode = false } = {}) {
+        const image = await new Promise(resolve => {
             const img = new Image();
             img.decoding = 'async';
             const finish = (loaded) => {
@@ -512,6 +512,10 @@ class DataManager {
             img.onerror = () => finish(false);
             img.src = url;
         });
+        if (image && decode && typeof image.decode === 'function') {
+            try { await image.decode(); } catch (_) { /* load済みなら従来どおり利用可能 */ }
+        }
+        return image;
     }
 
     // ============================================

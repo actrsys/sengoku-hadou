@@ -8103,7 +8103,7 @@ test('地図ロードは帯状1走査とコンパクトIDマップで古いス�
     assert.ok(html.includes('id="loading-progress-text"'));
     assert.ok(ui.includes('updateLoadingProgress(progress, label = null)'), 'ロード画面は実進捗を表示する');
     assert.ok(!ui.includes('audio.oncanplaythrough = audio.onerror'), 'タイトルロードでSEのcanplaythrough待ちをしない');
-    assert.ok(ui.includes("img.src = './data/images/map/shiro_icon001.webp'"), 'タイトル段階の先読みは必要最小限にする');
+    assert.ok(ui.includes("DataManager.loadImageElement('./data/images/map/shiro_icon001.webp')"), 'タイトル段階の先読みは必要最小限にする');
 });
 
 test('イベント地図も共有IDマップを再利用し巨大RGBAを作り直さない', () => {
@@ -14658,6 +14658,38 @@ test('一時画像の共通ローダーは成功・失敗でハンドラを解�
     assert.strictEqual(second.onerror, null);
 });
 
+test('一時画像の共通ローダーは必要時のみdecodeを待ち、失敗でも取得済み画像を返す', async () => {
+    const images = [];
+    class PendingImage {
+        constructor() { images.push(this); this.decodeCount = 0; }
+        set src(value) { this.source = value; }
+        decode() { this.decodeCount++; return new Promise((resolve, reject) => { this.finishDecode = resolve; this.failDecode = reject; }); }
+    }
+    const ctx = createContext({ Image: PendingImage });
+    loadScript(ctx, 'js/data_manager.js');
+    for (const failDecode of [false, true]) {
+        let settled = false;
+        const promise = ctx.DataManager.loadImageElement('asset.webp', { decode: true }).then(value => { settled = true; return value; });
+        const image = images.at(-1);
+        image.onload();
+        await Promise.resolve(); await Promise.resolve();
+        assert.strictEqual(image.onload, null);
+        assert.strictEqual(image.onerror, null);
+        assert.strictEqual(image.decodeCount, 1);
+        assert.strictEqual(settled, false);
+        if (failDecode) image.failDecode(new Error('decode failed')); else image.finishDecode();
+        assert.strictEqual(await promise, image);
+    }
+    const plain = ctx.DataManager.loadImageElement('title.webp');
+    images.at(-1).onload();
+    assert.strictEqual(await plain, images.at(-1));
+    assert.strictEqual(images.at(-1).decodeCount, 0);
+    const missing = ctx.DataManager.loadImageElement('missing.webp', { decode: true });
+    images.at(-1).onerror();
+    assert.strictEqual(await missing, null);
+    assert.strictEqual(images.at(-1).decodeCount, 0);
+});
+
 test('セーブ用勢力図の描画例外は待機を残さずnullで完了しImageを解放する', async () => {
     let lastImage = null;
     class FakeImage {
@@ -14839,6 +14871,34 @@ test('イベント地方Canvasはcontext取得失敗時にbacking storeを即時
     assert.strictEqual(result.canvas, null);
     assert.strictEqual(lastCanvas.width, 1);
     assert.strictEqual(lastCanvas.height, 1);
+});
+
+test('災害地図の画像待機は成功・失敗・時間切れでタイマーとイベントを解放する', async () => {
+    for (const outcome of ['load', 'error', 'timeout', 'cached']) {
+        const timers = new Map();
+        let serial = 0, decoded = 0;
+        const ctx = createContext({GameEvents: [],
+            setTimeout(fn, ms) { timers.set(++serial, {fn, ms}); return serial; },
+            clearTimeout(id) { timers.delete(id); }
+        });
+        loadScript(ctx, 'js/event/common_events.js');
+        const img = {complete: outcome === 'cached', naturalWidth: outcome === 'cached' ? 3140 : 0,
+            onload: null, onerror: null, async decode() { decoded++; }};
+        const pending = ctx.EventMapEffects.waitForImage(img, 1000);
+        if (outcome !== 'cached') {
+            assert.strictEqual(timers.size, 1);
+            const [id, timer] = [...timers.entries()][0];
+            assert.strictEqual(timer.ms, 1000);
+            if (outcome === 'load') { img.naturalWidth = 3140; img.onload(); }
+            else if (outcome === 'error') img.onerror();
+            else { timers.delete(id); timer.fn(); }
+        }
+        assert.strictEqual(await pending, outcome === 'load' || outcome === 'cached');
+        assert.strictEqual(decoded, outcome === 'load' || outcome === 'cached' ? 1 : 0);
+        assert.strictEqual(img.onload, null);
+        assert.strictEqual(img.onerror, null);
+        assert.strictEqual(timers.size, 0, `残留timer: ${outcome}`);
+    }
 });
 
 test('イベント地図shellは返却前のpause失敗でも暗幕を自前rollbackする', async () => {
@@ -21774,6 +21834,7 @@ test('r492 CSS擬似要素の城アイコンは読込とdecodeが完了するま
             : { content: 'none', backgroundImage: 'none' },
         Image: FakeImage, setTimeout, console
     });
+    loadScript(ctx, 'js/data_manager.js');
     vm.runInContext(`class TestLoadingUI {${source.slice(start, end)}} this.TestLoadingUI = TestLoadingUI;`, ctx);
     const ui = new ctx.TestLoadingUI(); ui.globalLoadingScreen = cover;
     const tick = async () => {
@@ -21787,6 +21848,10 @@ test('r492 CSS擬似要素の城アイコンは読込とdecodeが完了するま
     assert.strictEqual(requests.length, 2, 'CSS ::beforeの4段階画像を重複なく取得');
     assert.strictEqual(cover.classList.contains('hidden'), false, '城アイコン画像の読込前は表示しない');
     requests[0].finishLoad(); requests[1].finishLoad();
+    for (const image of requests) {
+        assert.strictEqual(image.onload, null, '読込完了後はloadハンドラを残さない');
+        assert.strictEqual(image.onerror, null, '読込完了後はerrorハンドラを残さない');
+    }
     for (let i = 0; i < 4; i++) await tick();
     assert.strictEqual(cover.classList.contains('hidden'), false, '画像のdecode完了も待機する');
     requests[0].finishDecode(); requests[1].finishDecode();
@@ -27145,6 +27210,9 @@ test('r564 共通マスターの年次差分顔を実際にロード・decodeし
         DataManager: {commonDataCache, yieldToBrowser:()=>Promise.resolve()},
         addEventListener: () => {}
     });
+    loadScript(ctx, 'js/data_manager.js');
+    ctx.DataManager.commonDataCache = commonDataCache;
+    ctx.DataManager.yieldToBrowser = () => Promise.resolve();
     loadScript(ctx,'js/game.js');
     const GameManager = vm.runInContext('GameManager',ctx);
     const game = Object.create(GameManager.prototype);
@@ -27203,6 +27271,7 @@ test('r564 音声は先行ロードして共有し、SEの初回再生で再生�
         constructor(opts) { this.opts = opts; constructions++; this._state = 'loaded'; this.plays=0; }
         state() { return this._state; }
         once() { return this; }
+        off() { return this; }
         volume(value) { this.latestVolume=value; return this; }
         play() { this.plays++; return this.plays; }
         stop() { return this; }
@@ -27242,6 +27311,7 @@ test('r565 本編BGMは合戦曲の往復でもデコード済みHowlを再利�
         constructor(opts) { this.opts = opts; this._state = 'loaded'; this.stops = 0; this.unloads = 0; this.plays = 0; created++; players.push(this); }
         state() { return this._state; }
         once() { return this; }
+        off() { return this; }
         volume(value) { if (value !== undefined) this._volume = value; return this._volume ?? 1; }
         play() { this.plays++; return this.plays; }
         stop() { this.stops++; return this; }
@@ -27265,6 +27335,56 @@ test('r565 本編BGMは合戦曲の往復でもデコード済みHowlを再利�
     audio.releaseGameAudioCache();
     assert.strictEqual(main.unloads, 1, 'タイトル復帰では本編PCMを解放');
     assert.strictEqual(audio._preparedGameBgm, null);
+});
+
+test('r1032 失効した素材準備の本編BGMはタイトル復帰後に再保持しない', async () => {
+    const mainPlayers = [];
+    let releaseLoad;
+    class MockHowl {
+        constructor(opts) {
+            this.events = {};
+            this.main = opts.src[0].includes('SC_ex_Town2_Fortress.ogg');
+            this._state = this.main ? 'loading' : 'loaded';
+            this.unloads = 0;
+            if (this.main) mainPlayers.push(this);
+        }
+        state() { return this._state; }
+        once(name, cb) { this.events[name] = cb; if (name === 'loaderror' && this.main) releaseLoad(this); return this; }
+        off(name, cb) { if (this.events[name] === cb) delete this.events[name]; return this; }
+        stop() { return this; }
+        unload() { this.unloads++; this._state = 'unloaded'; }
+        play() { return 1; }
+    }
+    const ctx = createContext({Howl: MockHowl, Howler: {codecs: () => true}, navigator: {userAgent: 'desktop'}, document: {}});
+    loadScript(ctx, 'js/audio.js');
+    const audio = ctx.AudioManager;
+    let current = true;
+    const entered = new Promise(resolve => { releaseLoad = resolve; });
+    const old = audio.prepareGameAudio(() => {}, () => current);
+    const pending = await entered;
+    current = false; // タイトル復帰でターン世代／操作権が失効
+    audio.playBGM('SC_ex_Town1_Castle.ogg');
+    const title = audio.bgmPlayer;
+    audio.releaseGameAudioCache();
+    // 新しい開始は旧準備が終わるまで既存の共通Promiseで待つ。
+    const nextEntered = new Promise(resolve => { releaseLoad = resolve; });
+    const fresh = audio.prepareGameAudio();
+    pending._state = 'loaded';
+    pending.events.load();
+    assert.strictEqual(await old, false);
+    assert.strictEqual(audio._preparedGameBgm, null, '失効ロードのPCMを保持しない');
+    assert.strictEqual(pending.unloads, 1);
+    assert.deepStrictEqual(Object.keys(pending.events), []);
+    assert.strictEqual(audio.bgmPlayer, title);
+    const next = await nextEntered;
+    next._state = 'loaded';
+    next.events.load();
+    assert.strictEqual(await fresh, true);
+    assert.strictEqual(audio._preparedGameBgm, next);
+    assert.deepStrictEqual(Object.keys(next.events), []);
+    assert.strictEqual(mainPlayers.length, 2);
+    assert.strictEqual(audio._preparedGameAudioPromise, null);
+    assert.strictEqual(audio._preparedSe.size, Object.keys(audio.seList).length);
 });
 
 test('r565 タイトル復帰UIは本編PCMだけ解放する正規窓口を使う', () => {
@@ -47918,6 +48038,56 @@ test('勢力色境界は4方向の従来判定と一致し成立後の参照を�
         assert.deepStrictEqual(Array.from(actual), boundary < 0 ? [100,110,120,100] : [50,60,70,160]);
         assert.strictEqual(calls, boundary < 0 ? 5 : 2 + boundary);
     }
+});
+
+// 月次の候補比較だけで直接隣接一覧を共有し、独立照会と翌月の再評価は最新状態を使う。
+test('月次AI外交の直接隣接走査を一回にし、候補順・乱数・判断を維持する', () => {
+    const run = (independent, removed = false, allNemesis = false, randomValue = 0.99) => {
+        const f = makeAIExpansionFixture();
+        const {ctx, game, dm, castles, set} = f;
+        const manager = game.aiOperationManager = new (vm.runInContext('AIOperationManager',ctx))(game);
+        set(1,2,'敵対',20); set(1,3,'敵対',25);
+        if (removed) { castles[0].adjacentCastleIds = [20]; castles[2].adjacentCastleIds = []; game.mapGraph.invalidate(); }
+        if (allNemesis) { f.leaders[1].nemesisIds=[100]; f.leaders[2].nemesisIds=[100]; }
+        let scans=0, rolls=0;
+        ctx.Math.random=()=>{rolls++;return randomValue;};
+        const direct=dm.getDirectNeighborClanIds.bind(dm);
+        dm.getDirectNeighborClanIds=id=>{scans++;return direct(id);};
+        const decide=dm.determineAIDiplomacyAction.bind(dm), trace=[];
+        dm.determineAIDiplomacyAction=(...args)=>{
+            const result=decide(...(independent?args.slice(0,9):args));
+            trace.push([args[1],JSON.stringify(result)]);return result;
+        };
+        manager.thinkMonthlyDiplomacy(game.clans[0]);
+        const plan=JSON.stringify(game.clans[0].currentDiplomacyTarget);
+        return {scans,rolls,trace,plan,dm,castles,game,rerun(){
+            scans=0;rolls=0;trace.length=0;manager.thinkMonthlyDiplomacy(game.clans[0]);
+            return {scans,rolls,trace:[...trace],plan:JSON.stringify(game.clans[0].currentDiplomacyTarget)};
+        }};
+    };
+    const baseline=run(true), shared=run(false);
+    assert.strictEqual(baseline.trace.length,2);
+    assert.deepStrictEqual(shared.trace,baseline.trace);
+    assert.strictEqual(shared.rolls,baseline.rolls);
+    assert.strictEqual(shared.plan,baseline.plan);
+    assert.strictEqual(baseline.scans,2);
+    assert.strictEqual(shared.scans,1);
+    const changed=run(false,true);
+    assert.strictEqual(changed.scans,1);
+    assert.deepStrictEqual(changed.trace.map(t=>t[0]),[2]);
+    assert.strictEqual(run(false,false,true).scans,0,'早期除外の候補だけなら取得しない');
+    // 和睦が選択される場合も、計画内容・条件スコア・乱数消費を独立呼出と比較する。
+    const truceBaseline=run(true,false,false,0.01), truceShared=run(false,false,false,0.01);
+    assert.strictEqual(JSON.parse(truceShared.plan).action,'truce');
+    assert.deepStrictEqual(truceShared.trace,truceBaseline.trace);
+    assert.strictEqual(truceShared.plan,truceBaseline.plan);
+    assert.strictEqual(truceShared.rolls,truceBaseline.rolls);
+    shared.castles[0].adjacentCastleIds=[20];shared.castles[2].adjacentCastleIds=[];shared.game.mapGraph.invalidate();
+    assert.strictEqual(shared.dm.canAttemptAITruce(1,3),false,'単独の実行直前照会は新たな国境を使う');
+    const rerun=shared.rerun();
+    assert.strictEqual(rerun.scans,1);
+    assert.deepStrictEqual(rerun.trace,changed.trace);
+    assert.strictEqual(rerun.rolls,changed.rolls);
 });
 
 Promise.all(pendingTests).then(() => {

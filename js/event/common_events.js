@@ -52,13 +52,14 @@ window.EventMapEffects = window.EventMapEffects || (() => {
             const finish = () => {
                 if (done) return;
                 done = true;
+                clearTimeout(timer);
                 img.onload = null;
                 img.onerror = null;
                 resolve();
             };
+            const timer = setTimeout(finish, timeoutMs);
             img.onload = finish;
             img.onerror = finish;
-            setTimeout(finish, timeoutMs);
         });
         if (img.naturalWidth > 0 && typeof img.decode === 'function') {
             try { await img.decode(); } catch (e) {}

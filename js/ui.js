@@ -181,12 +181,7 @@ class UIManager {
                 // ゲーム本体用の完全な2書体を準備し、最終表示まで待つ。
                 const gameFontTask = typeof window.__ensureGameFontsReady === 'function'
                     ? window.__ensureGameFontsReady() : Promise.resolve(true);
-                await new Promise(res => {
-                    const img = new Image();
-                    img.onload = img.onerror = res;
-                    img.decoding = 'async';
-                    img.src = './data/images/map/shiro_icon001.webp';
-                });
+                await DataManager.loadImageElement('./data/images/map/shiro_icon001.webp');
                 this.updateLoadingProgress(85, 'フォントと基本データを準備しています');
                 await gameFontTask;
                 await this.waitForNextPaint();
@@ -2129,18 +2124,9 @@ class UIManager {
                         && this._mapBaseImage.complete && this._mapBaseImage.naturalWidth > 0) continue;
                     if (!assets.has(url)) {
                         const entry = { ready: false, promise: null };
-                        entry.promise = new Promise(resolve => {
-                            const image = new Image();
-                            const done = () => { entry.ready = true; resolve(); };
-                            image.onload = async () => {
-                                // load済みでも、特にCSS擬似要素はdecodeの遅れで後から描かれる。
-                                if (typeof image.decode === 'function') {
-                                    try { await image.decode(); } catch (error) { /* load済みなら表示可能 */ }
-                                }
-                                done();
-                            };
-                            image.onerror = done; // 欠落画像で幕を永久に固定しない。
-                            image.src = url;
+                        // CSS背景もload後のdecodeまで待つ。欠落時は共通ローダーがnullで完了する。
+                        entry.promise = DataManager.loadImageElement(url, { decode: true }).then(() => {
+                            entry.ready = true;
                         });
                         assets.set(url, entry);
                     }

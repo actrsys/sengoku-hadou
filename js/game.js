@@ -714,23 +714,10 @@ class GameManager {
         }
     }
 
-    _loadAssetImage(src, retain = false) {
-        if (typeof Image === 'undefined') return Promise.resolve(null);
-        return new Promise(resolve => {
-            const img = new Image();
-            img.decoding = 'async';
-            const finish = async ok => {
-                img.onload = null;
-                img.onerror = null;
-                if (ok && typeof img.decode === 'function') {
-                    try { await img.decode(); } catch (_) { /* load済みの場合もそのまま利用可能 */ }
-                }
-                resolve(ok && retain ? img : null);
-            };
-            img.onload = () => finish(true);
-            img.onerror = () => finish(false);
-            img.src = src;
-        });
+    async _loadAssetImage(src, retain = false) {
+        if (typeof Image === 'undefined') return null;
+        const image = await DataManager.loadImageElement(src, { decode: true });
+        return retain ? image : null;
     }
 
     // 圧縮顔画像はゲーム中だけ保持し、全表示窓口で同じURLを使う。

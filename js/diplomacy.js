@@ -3677,7 +3677,7 @@ class DiplomacyManager {
      * AIが特定の相手に対して、どの外交コマンドを実行するか判定して返す魔法です
      */
      
-    determineAIDiplomacyAction(myClanId, targetClanId, myPower, targetClanTotal, perceivedTargetTotal, myDaimyoDuty, smartness, isStrategicPartner, allyCount, expansionFrontier = null) {
+    determineAIDiplomacyAction(myClanId, targetClanId, myPower, targetClanTotal, perceivedTargetTotal, myDaimyoDuty, smartness, isStrategicPartner, allyCount, expansionFrontier = null, decisionContext = null) {
         const rel = this.getRelation(myClanId, targetClanId);
 
         // ★追加：相手の大名から「宿敵」として恨まれている場合、交渉しても失敗しやすいので外交対象から外します！
@@ -3717,7 +3717,11 @@ class DiplomacyManager {
         // 二段先まで広げた一般外交候補から、領地が接していない敵対勢力へ和睦を打診しない。
         // 前線敵の数と和睦資格は、同じ瞬間の直接隣接一覧で判断する。
         // canAttemptAITruceの独立呼出では従来どおり最新の一覧を得る。
-        const directNeighborClanIds = this.getDirectNeighborClanIds(myClanId);
+        // 月次候補比較の短命文脈にだけ保持する。拡張前線とは隣接の定義が異なる。
+        // 宿敵等の早期除外では収集せず、単独照会は従来どおり最新値を読む。
+        const directNeighborClanIds = decisionContext
+            ? (decisionContext.directNeighborClanIds ??= this.getDirectNeighborClanIds(myClanId))
+            : this.getDirectNeighborClanIds(myClanId);
         const directEnemyIds = directNeighborClanIds.filter(cId => {
             const clan = this.game.getClan(cId);
             if (!clan || clan.isDestroyed) return false;

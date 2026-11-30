@@ -2158,6 +2158,7 @@ async function validateCastleIconLoading(cdp) {
     const source = fs.readFileSync(path.join(ROOT, 'js', 'ui.js'), 'utf8');
     const start = source.indexOf('    showLoadingScreen(');
     const end = source.indexOf('    // タイトル画面の「続きから／ロード」', start);
+    const dataSource = fs.readFileSync(path.join(ROOT, 'js', 'data_manager.js'), 'utf8');
     const classSource = `window.TestLoadingUI = class TestLoadingUI {${source.slice(start, end)}};`;
     for (const [width, height, pc] of [[1280, 720, true], [390, 844, false]]) {
         await cdp.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: !pc });
@@ -2170,7 +2171,7 @@ async function validateCastleIconLoading(cdp) {
           <div id="test-castle" class="castle-card"></div><div id="global-loading-screen" class="hidden"></div>
           </div></body></html>`;
         await cdp.call('Runtime.evaluate', {
-            expression: `document.open();document.write(${JSON.stringify(html)});document.close();${classSource}true`, returnByValue: true
+            expression: `document.open();document.write(${JSON.stringify(html)});document.close();${`(new Function(${JSON.stringify(dataSource)}))();`}${classSource}true`, returnByValue: true
         });
         const started = await cdp.call('Runtime.evaluate', {
             expression: `(() => {
@@ -2179,7 +2180,7 @@ async function validateCastleIconLoading(cdp) {
                 document.documentElement.style.setProperty('--icon-bg', 'url("'+url+'")');
                 window.pendingIcons=[];
                 window.Image = class {
-                    set src(value) { window.pendingIcons.push(this); this._src=value; }
+                    set src(value) { if (value) window.pendingIcons.push(this); this._src=value; }
                     get src() { return this._src; }
                     decode() { return new Promise(resolve => { this.finishDecode=resolve; }); }
                 };
@@ -2204,7 +2205,7 @@ async function validateCastleIconLoading(cdp) {
         await cdp.call('Runtime.evaluate', { expression: 'pendingIcons[0].onload();true', returnByValue: true });
         await new Promise(resolve => setTimeout(resolve, 70));
         const still = await cdp.call('Runtime.evaluate', {
-            expression: '!ui.globalLoadingScreen.classList.contains("hidden")', returnByValue: true
+            expression: '(!ui.globalLoadingScreen.classList.contains("hidden") && pendingIcons[0].onload === null && pendingIcons[0].onerror === null)', returnByValue: true
         });
         assert.strictEqual(still.result.value, true, '画像decode中もロード幕を保持');
         await cdp.call('Runtime.evaluate', { expression: 'pendingIcons[0].finishDecode();true', returnByValue: true });
