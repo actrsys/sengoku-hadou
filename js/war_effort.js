@@ -1109,7 +1109,7 @@ Object.assign(WarManager.prototype, {
 
             const showInterceptDialog = async (onResult) => {
                 const startAllyReinforcement = () => {
-                    this.checkDefenderReinforcement(defCastle, atkClan, async () => {
+                    return this.checkDefenderReinforcement(defCastle, atkClan, async () => {
                     
                     // ★追加：守備側の援軍にプレイヤー勢力が含まれる場合はフラグを更新します！
                     if (this.isPlayerClanReinforcement(this.state.defSelfReinforcement, pid)) {
@@ -1497,7 +1497,7 @@ Object.assign(WarManager.prototype, {
                 } else {
                     this.checkDefenderSelfReinforcement(defCastle, (selfReinfData) => {
                         if (selfReinfData) this.state.defSelfReinforcement = selfReinfData;
-                        startAllyReinforcement();
+                        return startAllyReinforcement();
                     });
                 }
             };
@@ -3511,12 +3511,10 @@ Object.assign(WarManager.prototype, {
             // 顔画像decode待ちの間に地図だけが露出するため、ここでは触らない。
             this.game.ui.showDialog("他の拠点から援軍を出陣させますか？", true, 
                 () => {
-                    this.game.ui.showDefSelfReinforcementSelector(candidateCastles, defCastle, (reinfData) => {
-                        onComplete(reinfData);
-                    });
+                    this.game.ui.showDefSelfReinforcementSelector(candidateCastles, defCastle, onComplete);
                 },
                 () => {
-                    onComplete(null); 
+                    return onComplete(null);
                 },
                 { okText: '援軍を出す', cancelText: '出さない', closeBeforeOk: true, closeBeforeCancel: true }
             );
@@ -3594,8 +3592,7 @@ Object.assign(WarManager.prototype, {
 
         if (allyForceCandidates.length === 0) {
             console.log("条件に合う他勢力の援軍候補がありませんでした。");
-            onComplete();
-            return;
+            return onComplete();
         }
 
         const allyCastles = [...new Set(allyForceCandidates.map(fc => fc.castle))];
@@ -3607,7 +3604,7 @@ Object.assign(WarManager.prototype, {
                     this.game.ui.showDefReinforcementSelector(allyCastles, defCastle, onComplete);
                 },
                 () => {
-                    onComplete(); 
+                    return onComplete();
                 },
                 { okText: '要請する', cancelText: '要請しない', closeBeforeOk: true, closeBeforeCancel: true }
             );

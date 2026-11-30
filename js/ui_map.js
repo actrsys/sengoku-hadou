@@ -427,15 +427,7 @@ Object.assign(UIManager.prototype, {
             return true;
         } catch (error) {
             // 低メモリでCanvas backing storeが失われた場合も、UI全体を例外で止めない。
-            if (canvas.id === 'clan-color-overlay') {
-                this.lastClanColorsHash = null;
-                this._lastClanColorOverlay = null;
-            }
-            if (canvas.id === 'snow-overlay') {
-                this.lastSnowHash = null;
-                this._snowOverlayDirty = true;
-                this._lastSnowOverlay = null;
-            }
+            this._invalidateMapOverlayPixels(canvas.id);
             console.warn(`地図Canvas(${canvas.id || 'unknown'})の帯状描画をスキップしました:`, error);
             return false;
         }
@@ -469,10 +461,7 @@ Object.assign(UIManager.prototype, {
             }
             return true;
         } catch (error) {
-            if (canvas.id === 'clan-color-overlay') {
-                this.lastClanColorsHash = null;
-                this._lastClanColorOverlay = null;
-            }
+            this._invalidateMapOverlayPixels(canvas.id);
             console.warn(`地図Canvas(${canvas.id || 'unknown'})の局所描画をスキップしました:`, error);
             return false;
         }
@@ -481,23 +470,14 @@ Object.assign(UIManager.prototype, {
     _bindMapCanvasRecovery(canvas, canvasId) {
         if (!canvas || canvas.dataset.mapRecoveryBound === '1') return;
         canvas.dataset.mapRecoveryBound = '1';
-        const invalidate = () => {
-            if (canvasId === 'clan-color-overlay') {
-                this.lastClanColorsHash = null;
-                this._lastClanColorOverlay = null;
-            }
-            if (canvasId === 'snow-overlay') {
-                this.lastSnowHash = null;
-                this._snowOverlayDirty = true;
-                this._lastSnowOverlay = null;
-            }
-        };
         canvas.addEventListener('contextlost', event => {
             try { if (event && typeof event.preventDefault === 'function') event.preventDefault(); } catch (e) {}
-            invalidate();
+            if (document.getElementById(canvasId) !== canvas) return;
+            this._invalidateMapOverlayPixels(canvasId);
         });
         canvas.addEventListener('contextrestored', () => {
-            invalidate();
+            if (document.getElementById(canvasId) !== canvas) return;
+            this._invalidateMapOverlayPixels(canvasId);
             if (this.isBackgroundPaused) return;
             if (canvasId === 'clan-color-overlay' && typeof this.updateClanColors === 'function') this.updateClanColors();
             if (canvasId === 'snow-overlay' && typeof this.updateSnowOverlay === 'function') this.updateSnowOverlay();
@@ -535,17 +515,22 @@ Object.assign(UIManager.prototype, {
 
     _releaseMapOverlayCanvas(canvasId) {
         const canvas = document.getElementById(canvasId);
-        if (!canvas) return;
-        try {
-            const ctx = canvas.getContext('2d');
-            if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
-            canvas.width = 1;
-            canvas.height = 1;
-        } catch (e) {}
-        canvas.remove();
-        if (canvasId === 'snow-overlay' && this._lastSnowOverlay === canvas) {
-            this._lastSnowOverlay = null;
+        const cached = canvasId === 'snow-overlay' ? this._lastSnowOverlay
+            : canvasId === 'clan-color-overlay' ? this._lastClanColorOverlay : null;
+        // DOMから外れていても、描画キャッシュが参照していれば同じ解放処理を通す。
+        if (canvas || cached) {
+            for (const target of new Set([canvas, cached])) {
+                if (!target) continue;
+                try {
+                    const ctx = target.getContext('2d');
+                    if (ctx) ctx.clearRect(0, 0, target.width, target.height);
+                    target.width = 1;
+                    target.height = 1;
+                } catch (e) {}
+                target.remove();
+            }
         }
+        this._invalidateMapOverlayPixels(canvasId, false);
     },
 
     // スマホで一時的な操作レイヤーだけを解放します。
@@ -632,12 +617,14 @@ Object.assign(UIManager.prototype, {
         }
     },
 
-    _invalidatePersistentMapCanvasesForRecovery(includeSnow = false) {
-        this.lastClanColorsHash = null;
-        this._lastClanColorOverlay = null;
-        if (includeSnow) {
+    // 永続描画の成功記録はここで無効化する。解放と描画失敗・復旧予約では雪dirtyの意味を区別する。
+    _invalidateMapOverlayPixels(canvasId, snowDirty = true) {
+        if (canvasId === 'clan-color-overlay') {
+            this.lastClanColorsHash = null;
+            this._lastClanColorOverlay = null;
+        } else if (canvasId === 'snow-overlay') {
             this.lastSnowHash = null;
-            this._snowOverlayDirty = true;
+            this._snowOverlayDirty = snowDirty;
             this._lastSnowOverlay = null;
         }
     },
@@ -685,7 +672,7 @@ Object.assign(UIManager.prototype, {
         // compositor側だけ部分欠落する端末があるため、強制予約時はhash一致を信用せず全描画する。
         // 通常のモーダル復帰では16点までの軽い健全性確認に失敗した時だけ全描画する。
         if (!clanHealthy) {
-            this._invalidatePersistentMapCanvasesForRecovery(false);
+            this._invalidateMapOverlayPixels('clan-color-overlay');
             if (typeof this.updateClanColors === 'function') this.updateClanColors();
             recovered = true;
             needsCompositeRefresh = true;
@@ -699,9 +686,7 @@ Object.assign(UIManager.prototype, {
                 // 通常のPC地図で全レイヤーを付け直すと、災害終了時のflashを誘発する。
                 const newSnowLayer = document.body.classList.contains('is-pc')
                     && !forced && clanHealthy && !snowOverlay && this._snowOverlayDirty && this.lastSnowHash == null && !this._lastSnowOverlay;
-                this.lastSnowHash = null;
-                this._snowOverlayDirty = true;
-                this._lastSnowOverlay = null;
+                this._invalidateMapOverlayPixels('snow-overlay');
                 if (typeof this.updateSnowOverlay === 'function') this.updateSnowOverlay();
                 recovered = true;
                 if (!newSnowLayer) needsCompositeRefresh = true;
@@ -1942,8 +1927,6 @@ Object.assign(UIManager.prototype, {
         if (!hasHeavySnowForRender) {
             this._releaseMapOverlayCanvas('snow-overlay');
             persistentSnowOverlay = null;
-            this.lastSnowHash = null;
-            this._snowOverlayDirty = false;
         }
 
         // ★Round5/14/15/16：一時エフェクトCanvasだけを縮めて解放します。
@@ -2498,8 +2481,6 @@ Object.assign(UIManager.prototype, {
         );
         if (!hasHeavySnow) {
             this._releaseMapOverlayCanvas('snow-overlay');
-            this.lastSnowHash = null;
-            this._snowOverlayDirty = false;
             return;
         }
 
@@ -2532,14 +2513,15 @@ Object.assign(UIManager.prototype, {
         const snowDotSize = isPC ? 2 : 1;
         const snowPatternHalf = snowPatternStep / 2;
         const painted = this._paintCanvasByStrips(overlay, (data, i, x, y, width, height) => {
-            const provinceId = this._sampleIdMap(this.pixelProvinceMap, mapW, mapH, width, height, x, y);
-            if (!targetProvIds.has(Number(provinceId))) return;
+            // 水玉以外は必ず透明なので、国IDの参照は水玉候補だけに限定する。
             const modX = x % snowPatternStep;
             const modY = y % snowPatternStep;
             const firstDot = modX < snowDotSize && modY < snowDotSize;
             const secondDot = modX >= snowPatternHalf && modX < snowPatternHalf + snowDotSize
                 && modY >= snowPatternHalf && modY < snowPatternHalf + snowDotSize;
             if (!(firstDot || secondDot)) return;
+            const provinceId = this._sampleIdMap(this.pixelProvinceMap, mapW, mapH, width, height, x, y);
+            if (!targetProvIds.has(Number(provinceId))) return;
             data[i] = 255;
             data[i + 1] = 255;
             data[i + 2] = 255;
@@ -2549,9 +2531,7 @@ Object.assign(UIManager.prototype, {
         // 描画失敗時に「成功済みhash」を記録すると、以後ずっと再描画されなくなるため、
         // 失敗時はキャッシュを無効のまま維持します。
         if (!painted) {
-            this.lastSnowHash = null;
-            this._snowOverlayDirty = true;
-            this._lastSnowOverlay = null;
+            this._invalidateMapOverlayPixels('snow-overlay');
             return;
         }
 
@@ -2597,6 +2577,11 @@ Object.assign(UIManager.prototype, {
         for (const c of this.game.castles) castleToClanMap[Number(c.id)] = Number(c.ownerClan) || 0;
 
         const sampleOwnerClanId = (x, y) => this._sampleTerritoryOwnerWithConservativeGapFill(sourcePixelMap, castleToClanMap, mapW, mapH, width, height, x, y);
+        // 境界判定は一方向で成立すれば十分。中立(0)と領域外(-1)の扱いは従来と同じ。
+        const isDifferentOwner = (clanId, x, y) => {
+            const id = sampleOwnerClanId(x, y);
+            return id !== 0 && id !== clanId;
+        };
         const paintPixel = (data, i, x, y) => {
             const clanId = sampleOwnerClanId(x, y);
             if (clanId < 0) return;
@@ -2609,13 +2594,10 @@ Object.assign(UIManager.prototype, {
             data[i + 3] = 100;
 
             if (x <= 0 || y <= 0 || x >= width - 1 || y >= height - 1 || !clanId) return;
-            const neighborClanIds = [
-                sampleOwnerClanId(x - 1, y),
-                sampleOwnerClanId(x + 1, y),
-                sampleOwnerClanId(x, y - 1),
-                sampleOwnerClanId(x, y + 1)
-            ];
-            if (!neighborClanIds.some(id => id && id !== clanId)) return;
+            if (!(isDifferentOwner(clanId, x - 1, y)
+                || isDifferentOwner(clanId, x + 1, y)
+                || isDifferentOwner(clanId, x, y - 1)
+                || isDifferentOwner(clanId, x, y + 1))) return;
             data[i] = Math.max(0, data[i] - 50);
             data[i + 1] = Math.max(0, data[i + 1] - 50);
             data[i + 2] = Math.max(0, data[i + 2] - 50);
@@ -2661,7 +2643,6 @@ Object.assign(UIManager.prototype, {
         if (!painted) return;
 
         this.lastClanColorsHash = currentOwnerHash;
-        this.lastClanColorsImageData = null;
         this._lastClanColorOverlay = overlay;
         if (dirtyIds) dirtyIds.clear();
     },

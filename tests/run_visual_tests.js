@@ -3579,6 +3579,114 @@ async function validateWarProgressAndResultLayout(cdp) {
     } finally { await new Promise(resolve=>faceServer.close(resolve)); }
 }
 
+async function validateDefenderQuantityBackdrop(cdp) {
+    const read = name=>fs.readFileSync(path.join(ROOT,name),'utf8');
+    const css=read('css/style.css'), ui=read('js/ui.js'), prep=read('js/war_preparation_controller.js'), effort=read('js/war_effort.js');
+    const settings=read('js/user_settings.js');
+    const src=read('js/ui_slider.js');
+    const handler=src.slice(src.indexOf('this.ui.quantityConfirmBtn.onclick = async () => {'),src.indexOf('\n        const cancelBtn = this.ui.quantityModal.querySelector',src.indexOf('this.ui.quantityConfirmBtn.onclick = async () => {')));
+    const html=`<!doctype html><html><head><meta charset="utf-8"><style>${css.replace(/<\/style/gi,'<\\/style')}</style></head><body><div id="game-screen" style="position:absolute;inset:0;background:#405944"><div id="modal-handoff-backdrop" class="hidden"></div><div id="quantity-modal" class="modal"><div class="modal-content"><button id="qty-confirm">決定</button></div></div><div id="selector-modal" class="modal hidden"></div><div id="dialog-modal" class="modal hidden"><div class="modal-content modal-small"><div id="dialog-left-name" class="hidden"></div><div id="dialog-left-face"></div><div id="dialog-message" class="message-area"></div><div id="dialog-right-name" class="hidden"></div><div id="dialog-right-face"></div><div class="modal-footer"><button id="dialog-btn-ok">進む</button></div></div></div><div id="intercept-confirm-modal" class="modal hidden"><div class="modal-content">迎撃</div></div></div></body></html>`;
+    for(const [width,height,pc] of [[1280,720,true],[390,844,false]])  {
+        await cdp.call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:!pc});
+        const r=await cdp.call('Runtime.evaluate',{expression:`(async()=>{
+            document.open();document.write(${JSON.stringify(html)});document.close();document.body.classList.toggle('is-pc',${pc});
+            new Function(${JSON.stringify(settings)})();
+            const UI=(new Function(${JSON.stringify(ui+'\nreturn UIManager;')}))();
+            const Prep=(new Function(${JSON.stringify(prep+'\nreturn WarPreparationController;')}))();
+            const War=(new Function(${JSON.stringify('class WarManager {}\n'+effort+'\nreturn WarManager;')}))();
+            const ui=Object.create(UI.prototype); const war=new War();
+            const def={id:2,ownerClan:1,provinceId:1,getConnectedCastles:()=>new Set([3])},helper={id:3,provinceId:1};
+            const game={phase:'game',isWatchMode:false,playerClanId:1,ui,getCastle:()=>helper,getProvince:()=>null,getBusho:id=>({id,name:'武将'}),diplomacyManager:{findAvailableReinforcements:()=>[]},reinforcementService:{createManualCastleReinforcement:(c,b,s)=>({castle:c,bushos:b,...s})}};
+            ui.game=game;war.game=game;war.state={};ui.dialogQueue=[];ui.isDialogShowing=false;ui._dialogGeneration=0;ui._dialogGuardHeld=false;ui.hideAIGuardTemporarily=()=>{};ui.restoreAIGuard=()=>{};ui._prepareDialogFaces=()=>new Promise(r=>setTimeout(()=>r({leftImg:null,rightImg:null}),150));
+            ui.quantityModal=document.getElementById('quantity-modal');ui.quantityConfirmBtn=document.getElementById('qty-confirm');const selector=document.getElementById('selector-modal'), dialog=document.getElementById('dialog-modal'),target=document.getElementById('intercept-confirm-modal'),back=document.getElementById('modal-handoff-backdrop');
+            ui.info={closeCommonModal:()=>selector.classList.add('hidden')};ui._initModalHandoffBackdrop();
+            let extraData, calls=0, confirmedSoldiers=0;ui.openQuantitySelector=(_t,_c,_u,opts)=>extraData=opts;
+            new Prep(game).handleBushoSelectionForDefSelfReinf(3,[1],def,reinf=>{confirmedSoldiers=reinf.soldiers;return war.checkDefenderReinforcement(def,9,async()=>{calls++;ui.showDialog('援軍が参戦しました',false,()=>{});});});
+            const deps={type:'def_self_reinf_supplies',extraData,selectionExtraData:extraData,parentSelectorSuspended:true,quantityOwnsAIGuardHide:false,inputs:{soldiers:{num:{value:'600'}},rice:{num:{value:'500'}}},targetId:2,data:[helper],checkValidQuantity(){},cancelQuantityUIUpdate(){},finishQuantityModalClose(){ui.quantityModal.classList.add('hidden')},closeQuantityModal(){ui.quantityModal.classList.add('hidden')}};
+            const build=new Function('deps','const {type,extraData,selectionExtraData,parentSelectorSuspended,quantityOwnsAIGuardHide,inputs,targetId,data,checkValidQuantity,cancelQuantityUIUpdate,finishQuantityModalClose,closeQuantityModal}=deps;'+${JSON.stringify(handler)}+';return this.ui.quantityConfirmBtn.onclick;');build.call({ui,game},deps);
+            let running=true,samples=0,uncovered=0,dialogSeen=false,backSeen=false;const visible=e=>!e.classList.contains('hidden');
+            const tick=()=>{if(!running)return;samples++;if(visible(dialog))dialogSeen=true;if(visible(back))backSeen=true;if(!visible(selector)&&!visible(ui.quantityModal)&&!visible(dialog)&&!visible(back))uncovered++;requestAnimationFrame(tick)};requestAnimationFrame(tick);
+            ui.quantityConfirmBtn.click();await new Promise(r=>setTimeout(r,650));running=false;
+            return {pc:${pc},samples,uncovered,dialogSeen,backSeen,calls,confirmedSoldiers};
+        })()`,returnByValue:true,awaitPromise:true});
+        if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));const d=r.result.value;console.log(JSON.stringify(d));assert.ok(d.samples>10&&d.dialogSeen&&d.backSeen&&d.calls===1&&d.confirmedSoldiers===600);assert.strictEqual(d.uncovered,0,'守備側数量確定→参戦会話準備中に暗幕なしのフレームを作らない');
+    }
+    console.log('✓ r1025 PC/スマホ 守備側援軍数量確定→参戦会話の復帰paint中に暗幕を解除しない');
+}
+
+// r1027: 雪は通常地図の継続状態。描画最適化が更新・復帰・雪解けを壊さないことを実Canvasで確認。
+async function validateSnowOverlayPersistence(cdp) {
+    const read = name => fs.readFileSync(path.join(ROOT, name), 'utf8');
+    const source = read('js/ui.js') + '\n' + read('js/ui_map.js') + '\nreturn UIManager;';
+    const html = '<!doctype html><html><body><div id="map-container" style="position:relative"></div></body></html>';
+    for (const [mode, pc, low] of [['PC', true, false], ['SP', false, false], ['SP-low', false, true]]) {
+        await cdp.call('Emulation.setDeviceMetricsOverride', {width:pc?1280:390,height:pc?720:844,deviceScaleFactor:1,mobile:!pc});
+        const r=await cdp.call('Runtime.evaluate',{expression:`(async()=>{
+            document.open();document.write(${JSON.stringify(html)});document.close();
+            document.body.classList.toggle('is-pc',${pc});window.__mobileLowMemoryMode=${low};
+            const UI=(new Function(${JSON.stringify(source)}))();
+            const ui=Object.create(UI.prototype), mapEl=document.getElementById('map-container');
+            const w=96,h=64, provinces=[{id:1,statusEffects:['heavySnow']},{id:2,statusEffects:[]}];
+            const ids=Uint8Array.from({length:w*h},(_,i)=>i%w<w/2?1:2);
+            window.DataManager={provincePixelMap:ids,castlePixelMap:ids,hexToRgb:()=>({r:100,g:110,b:120}),castlePixelBounds:{1:{minX:0,maxX:47,minY:0,maxY:63},2:{minX:48,maxX:95,minY:0,maxY:63}}};
+            const castles=[{id:1,ownerClan:1,x:24,y:32},{id:2,ownerClan:2,x:72,y:32}];
+            const game={phase:'game',selectionMode:null,validTargets:[],mapWidth:w,mapHeight:h,provinces,castles,clans:[{id:1,color:'#646e78'},{id:2,color:'#646e78'}],castleOwnershipVersion:0,_castleColorDirtyIds:new Set(),getCurrentTurnCastle:()=>null};
+            const base=document.createElement('div'), route=document.createElement('div');
+            let reuse=true, snowPaints=0;
+            Object.assign(ui,{game,mapEl,hasInitializedMap:true,isBackgroundPaused:false,_ensureMapBaseImage:()=>base,_canReuseCastleCardLayer:()=>reuse,_releaseCastleCardCache(){},_getOrBuildMapRouteSvg:()=>route,_syncCastleCardLayer(){},updateInfoPanel(){},updateCastleGlows(){},refreshCastlePresentations:()=>true,updateKeepHighlight(){},renderDaimyoLabels(){}});
+            mapEl.appendChild(base);
+            const original=ui._paintCanvasByStrips;ui._paintCanvasByStrips=function(canvas,...args){if(canvas.id==='snow-overlay')snowPaints++;return original.call(this,canvas,...args);};
+            const get=()=>document.getElementById('snow-overlay');
+            const check=()=>{
+                const c=get();if(!c)throw Error('snow canvas missing');
+                const pc=document.body.classList.contains('is-pc'), scale=pc?1:.25, step=pc?8:4,dot=pc?2:1;
+                if(c.width!==w*scale||c.height!==h*scale)throw Error('snow raster size');
+                const a=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+                let count=0;
+                for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){
+                    const ax=x%step,ay=y%step, draw=(ax<dot&&ay<dot)||(ax>=step/2&&ax<step/2+dot&&ay>=step/2&&ay<step/2+dot);
+                    const id=x<c.width/2?1:2;
+                    const expected=draw&&provinces[id-1].statusEffects.includes('heavySnow')?210:0;
+                    const i=(y*c.width+x)*4;
+                    if(a[i+3]!==expected||(expected&&(a[i]!==255||a[i+1]!==255||a[i+2]!==255)))throw Error('snow pixels '+x+','+y);
+                    if(expected)count++;
+                }return count;
+            };
+            ui.renderMap();const initial=get(), first=check();if(!first)throw Error('empty snow');
+            for(let i=0;i<20;i++){ui.renderMap();if(get()!==initial||check()!==first)throw Error('ordinary render '+i);}
+            if(snowPaints!==1)throw Error('unnecessary redraw');
+            castles[0].ownerClan=2;game.castleOwnershipVersion++;game._castleColorDirtyIds.add(1);
+            ui.refreshCastleOwnershipPresentation([1]);if(get()!==initial||check()!==first)throw Error('ownership update');
+            game.selectionMode='war';game.validTargets=[2];ui.renderMap();check();game.selectionMode=null;ui.renderMap();check();
+            for(let i=0;i<3;i++){ui.pauseBackgroundUpdates();ui.renderMap();check();ui.resumeBackgroundUpdates();await new Promise(requestAnimationFrame);check();}
+            reuse=false;ui.renderMap();reuse=true;if(get()!==initial||check()!==first)throw Error('DOM rebuild');
+            get().dispatchEvent(new Event('contextlost',{cancelable:true}));get().getContext('2d').clearRect(0,0,get().width,get().height);get().dispatchEvent(new Event('contextrestored'));check();
+            get().remove();ui.recoverPersistentMapPresentation();check();
+            document.body.classList.toggle('is-pc',!${pc});ui.syncMapLayoutResources();check();document.body.classList.toggle('is-pc',${pc});ui.syncMapLayoutResources();check();
+            ui.pauseBackgroundUpdates();provinces[1].statusEffects.push('heavySnow');ui.updateSnowOverlay();ui.resumeBackgroundUpdates();await new Promise(requestAnimationFrame);if(check()<=first)throw Error('snow expansion');
+            provinces.forEach(p=>p.statusEffects=[]);ui.updateSnowOverlay();if(get())throw Error('snow thaw');
+            provinces[0].statusEffects=['heavySnow'];ui.renderMap();check();
+            // シナリオ終了は通常更新と別。旧Canvasを縮小して参照を解放し、次回は正本から描画する。
+            const oldSnow=get(), oldClan=document.getElementById('clan-color-overlay');
+            ui.releaseScenarioTransientCaches();
+            if(get()||document.getElementById('clan-color-overlay')||ui._lastSnowOverlay||ui._lastClanColorOverlay||oldSnow.width!==1||oldClan.width!==1)throw Error('scenario canvas release');
+            ui.renderMap();if(get()===oldSnow||check()!==first)throw Error('new scenario snow');
+            // DOM欠損のまま雪解けになっても旧参照を残さない。
+            const detached=get();detached.remove();provinces[0].statusEffects=[];ui.updateSnowOverlay();
+            if(ui._lastSnowOverlay||detached.width!==1||ui._snowOverlayDirty||ui.lastSnowHash!==null)throw Error('detached snow release');
+            provinces[0].statusEffects=['heavySnow'];ui.renderMap();if(check()!==first)throw Error('snow after detached thaw');
+            // 解放済みCanvasの遅延復旧通知で、新Canvasの状態を無効にしない。
+            const live=get(), hash=ui.lastSnowHash, paints=snowPaints;
+            detached.dispatchEvent(new Event('contextrestored'));
+            if(get()!==live||ui.lastSnowHash!==hash||snowPaints!==paints||check()!==first)throw Error('stale context restore');
+            return {first,snowPaints};
+        })()`,returnByValue:true,awaitPromise:true});
+        assert.ok(!r.exceptionDetails,mode+': '+JSON.stringify(r.exceptionDetails));
+        assert.ok(r.result?.value?.first>0,mode+': snow persistence');
+        console.log('✓ 雪Canvas 継続状態・寿命 '+mode+' '+JSON.stringify(r.result.value));
+    }
+}
+
 async function main() {
     const browser = findBrowser();
     if (!browser) throw new Error('Chrome / Chromium / Edge が見つかりません。CHROME_PATH を指定してください。');
@@ -3657,6 +3765,7 @@ async function main() {
         await validateSiegeLayout(cdp);
         await validateTitleMenuStability(cdp);
         await validateMapCompositor(cdp);
+        await validateSnowOverlayPersistence(cdp);
         await validateCastleGlowDiff(cdp);
         await validateIncrementalListTextFit(cdp);
         await validateLoadingPresentation(cdp);
@@ -3672,6 +3781,7 @@ async function main() {
         await validateResultModalDoubleClose(cdp);
         await validateDialogToResultNoOverlap(cdp);
         await validateInterceptModalHandoff(cdp);
+        await validateDefenderQuantityBackdrop(cdp);
         await validateSelectorCloseContentHandoff(cdp);
         await validateCoveredCloseSuccessorHandoff(cdp);
         await validateDisasterMapHandoff(cdp);

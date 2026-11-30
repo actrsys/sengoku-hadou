@@ -47003,7 +47003,7 @@ test('初雪追加だけでは健全な勢力色Canvasを付け直さず、欠�
         let refreshed=0,snow=0;
         const ui=Object.assign(ctx.obj,{game:{phase:'game',provinces:[{statusEffects:['heavySnow']}]},mapEl:{},
             _snowOverlayDirty:true,lastSnowHash:null,_lastSnowOverlay:null,
-            _isClanColorOverlayHealthy:()=>mode!=='unhealthy',_invalidatePersistentMapCanvasesForRecovery(){},
+            _isClanColorOverlayHealthy:()=>mode!=='unhealthy',_invalidateMapOverlayPixels(){},
             updateSnowOverlay(){snow++;},_refreshPersistentMapCompositeLayers(){refreshed++;return true;}});
         ui.recoverPersistentMapPresentation(mode==='forced');
         assert.strictEqual(snow,1);assert.strictEqual(refreshed,mode==='new'?0:1,mode);
@@ -47715,6 +47715,179 @@ test('r1022 観戦開始確認はAI作戦準備のPromiseを引き継ぎ、旧�
         await action;
         assert.strictEqual(finished, true);
         assert.strictEqual(schedules, outcome === 'expired' ? 0 : 1);
+    }
+});
+
+// 守備側の援軍確認を断ったときも、既存の非同期迎撃準備を共通幕に返す。
+test('r1023 守備側の自家・他家援軍を断る確認は後続準備の戻り値を維持する', async () => {
+    const ctx = createContext({console: {...console, log() {}}});
+    loadScript(ctx, 'js/war.js');
+    loadScript(ctx, 'js/war_effort.js');
+    const War = vm.runInContext('WarManager', ctx);
+    for (const route of ['ally', 'self_no_ally', 'self_with_ally']) {
+        let dialog, released, calls = 0;
+        const preparation = new Promise(resolve => {released = resolve;});
+        const def = {id: 1, ownerClan: 1, soldiers: 1000, getConnectedCastles: () => [1,2]};
+        const helper = {id: 2, ownerClan: 1, soldiers: 500};
+        const game = {playerClanId: 1, getProvince: () => ({}),
+            diplomacyManager: {findAvailableReinforcements: self => self ? [helper] : route === 'self_no_ally' ? [] : [{castle: helper}]},
+            ui: {showDialog: (_m, _c, ok, cancel, opts) => {dialog = {ok,cancel,opts};}}};
+        const war = new War(game);
+        war.state = {attacker: {ownerClan: 2}};
+        // startWar内の実async完了処理と同じ境界。後続準備の末端だけ隔離。
+        const finish = async () => {calls++; await preparation;};
+        if (route === 'ally') war.checkDefenderReinforcement(def, 2, finish);
+        else war.checkDefenderSelfReinforcement(def, data => {
+            assert.strictEqual(data, null);
+            return war.checkDefenderReinforcement(def, 2, finish);
+        });
+        assert.strictEqual(dialog.opts.closeBeforeCancel, true);
+        let result = dialog.cancel();
+        if (route === 'self_with_ally') {
+            assert.strictEqual(calls, 0, '次の援軍確認を先に表示する');
+            assert.strictEqual(dialog.opts.closeBeforeCancel, true);
+            result = dialog.cancel();
+        }
+        assert.strictEqual(calls, 1);
+        assert.ok(result && typeof result.then === 'function', `${route}: 非同期準備を共通幕に返す`);
+        let done = false;
+        result.then(() => {done = true;});
+        await Promise.resolve();
+        assert.strictEqual(done, false);
+        released();
+        await result;
+        assert.strictEqual(done, true);
+    }
+});
+
+// 地図援軍選択の戻る確認から、非同期の迎撃準備を共通暗幕へ返す。
+test('守備側援軍地図選択の取消確認は後続処理のPromiseを返す', async () => {
+    const area = {id:'command-area', appendChild(node){this.button=node;}};
+    const ctx = createContext({console:{...console,log(){}},document:{getElementById:id=>id==='command-area'?area:null,body:{classList:{contains:()=>false}},createElement:()=>({})}});
+    for (const script of ['js/ui.js','js/war.js','js/war_effort.js']) loadScript(ctx,script);
+    const {UIManager,WarManager}=vm.runInContext('({UIManager,WarManager})',ctx);
+    for (const mode of ['self','ally']) {
+        let dialog, release, calls=0, scrolls=0;
+        const pending=new Promise(resolve=>{release=resolve;});
+        const def={id:1,ownerClan:1,soldiers:1000,getConnectedCastles:()=>[1,2]}, helper={id:2,ownerClan:1,soldiers:500};
+        const ui=Object.create(UIManager.prototype);
+        const game={playerClanId:1,ui,getProvince:()=>({}),diplomacyManager:{findAvailableReinforcements:self=>self?[helper]:mode==='ally'?[{castle:helper}]:[]}};
+        Object.assign(ui,{game,forceResetModals(){},renderMap(){},log(){},renderCommandMenu(){},scrollToActiveCastle(){scrolls++;},_canRenderSelectionModeMenu:()=>true,_setCommandAreasVisible(){},showDialog:(_m,_c,ok,cancel,opts)=>{dialog={ok,cancel,opts};}});
+        const war=new WarManager(game);war.state={attacker:{ownerClan:2}};
+        const finish=async()=>{calls++;await pending;};
+        if(mode==='self') war.checkDefenderSelfReinforcement(def,data=>{assert.strictEqual(data,null);return war.checkDefenderReinforcement(def,2,finish);});
+        else war.checkDefenderReinforcement(def,2,finish);
+        dialog.ok();
+        assert.strictEqual(game.selectionMode,`def_${mode}_reinforcement`);
+        area.button.onclick();assert.strictEqual(dialog.opts.closeBeforeOk,true);
+        dialog.cancel();assert.strictEqual(calls,0);assert.strictEqual(game.selectionMode,`def_${mode}_reinforcement`);
+        area.button.onclick();const returned=dialog.ok();
+        assert.strictEqual(calls,1);assert.strictEqual(scrolls,1);assert.strictEqual(game.selectionMode,null);assert.strictEqual(game.tempReinfData,null);
+        assert.ok(returned&&typeof returned.then==='function',`${mode}: 確認から後続準備を返す`);
+        let done=false;returned.then(()=>{done=true;});await Promise.resolve();assert.strictEqual(done,false);
+        release();await returned;assert.strictEqual(done,true);
+    }
+});
+
+// 数量画面の終了PromiseはMutationObserverの暗幕解除開始後に再開し得る。
+test('r1025 背景復帰paint中に会話が登録されても共通暗幕は準備完了まで保持する', async () => {
+    for (const pending of ['showing', 'queue', 'hold', 'none', 'reset', 'modalHold']) {
+        const paints = [], timers = [];
+        const ctx = createContext({setTimeout: fn => timers.push(fn)});
+        loadScript(ctx, 'js/ui.js');
+        const UI = vm.runInContext('UIManager', ctx), ui = Object.create(UI.prototype);
+        const classes = new Set();
+        ui._modalBackdrop = {classList:{contains:v=>classes.has(v),add:v=>classes.add(v)}};
+        Object.assign(ui,{_modalBackdropEpoch:0,_modalBackdropGeneration:0,_modalBackdropHolds:0,
+            isDialogShowing:false,dialogQueue:[],_dialogHandoffHoldCount:0,
+            waitForCoveredMapPaint:()=>new Promise(resolve=>paints.push(resolve))});
+        const flush = async () => {for (let i=0;i<5;i++) await Promise.resolve();};
+        ui._releaseModalHandoffBackdropAfterPaint();
+        assert.strictEqual(paints.length,1);
+        if (pending === 'showing') ui.isDialogShowing = true;
+        if (pending === 'queue') ui.dialogQueue.push({});
+        if (pending === 'hold') ui._dialogHandoffHoldCount = 1;
+        if (pending === 'reset') {ui._clearModalHandoffBackdrop();classes.delete('hidden');}
+        const release = pending === 'modalHold' ? ui.beginModalHandoff() : null;
+        paints.shift()();await flush();
+        if (pending === 'none') {assert.ok(classes.has('hidden'));continue;}
+        assert.ok(!classes.has('hidden'), `${pending}: 復帰paint待ち中の状態変化を再確認`);
+        if (pending === 'reset') {assert.strictEqual(timers.length,0);continue;}
+        if (release) release();
+        else {
+            ui.isDialogShowing=false;ui.dialogQueue=[];ui._dialogHandoffHoldCount=0;
+            assert.strictEqual(timers.length,1);timers.shift()();await flush();
+        }
+        assert.strictEqual(paints.length,1, '待機終了後の復帰paintを確認');
+        paints.shift()();await flush();assert.ok(classes.has('hidden'));
+    }
+});
+
+test('積雪Canvasは水玉候補以外の国IDを参照せず従来と同じRGBAを描く', () => {
+    class TestUIManager {}
+    let pc = true;
+    const ctx = createContext({ UIManager: TestUIManager, document: {
+        body: { classList: { contains: () => pc } }, getElementById: () => null
+    }});
+    loadScript(ctx, 'js/ui_map.js');
+    for (pc of [true, false]) {
+        const ui = Object.create(ctx.UIManager.prototype);
+        const mapW = 64, mapH = 64;
+        const { width, height } = ui._getSnowOverlayRasterSize(mapW, mapH);
+        const pixelMap = Uint8Array.from({ length: mapW * mapH }, (_, i) => (i % 3));
+        const overlay = { width, height };
+        ui.game = { mapWidth: mapW, mapHeight: mapH, provinces: [
+            { id: 1, statusEffects: ['heavySnow'] }, { id: 2, statusEffects: [] }
+        ] };
+        ui.pixelProvinceMap = pixelMap;
+        ui._ensureMapOverlayCanvas = () => overlay;
+        const sample = ui._sampleIdMap;
+        let calls = 0;
+        ui._sampleIdMap = function(...args) { calls++; return sample.apply(this, args); };
+        const actual = new Uint8ClampedArray(width * height * 4);
+        ui._paintCanvasByStrips = (_, paint) => {
+            for (let y = 0; y < height; y++) for (let x = 0; x < width; x++)
+                paint(actual, (y * width + x) * 4, x, y, width, height);
+            return true;
+        };
+        ui.updateSnowOverlay();
+        const expected = new Uint8ClampedArray(actual.length);
+        const step = pc ? 8 : 4, dot = pc ? 2 : 1;
+        let candidates = 0;
+        for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+            const a = x % step, b = y % step;
+            const draw = (a < dot && b < dot) || (a >= step / 2 && a < step / 2 + dot && b >= step / 2 && b < step / 2 + dot);
+            if (draw) candidates++;
+            if (sample.call(ui, pixelMap, mapW, mapH, width, height, x, y) === 1 && draw)
+                expected.set([255, 255, 255, 210], (y * width + x) * 4);
+        }
+        assert.deepStrictEqual(actual, expected);
+        assert.strictEqual(calls, candidates);
+        assert.ok(calls < width * height);
+    }
+});
+
+test('勢力色境界は4方向の従来判定と一致し成立後の参照を省く', () => {
+    class TestUIManager {}
+    const overlay = { width: 5, height: 5 };
+    const ctx = createContext({ UIManager: TestUIManager, document: {
+        getElementById: () => overlay
+    }});
+    ctx.DataManager = { hexToRgb: () => ({r: 100, g: 110, b: 120}) };
+    loadScript(ctx, 'js/ui_map.js');
+    const ui = Object.create(ctx.UIManager.prototype);
+    ui.pixelCastleMap = new Uint8Array(25);
+    ui.game = {mapWidth: 5, mapHeight: 5, castles: [{id:1, ownerClan:1}], clans:[{id:1,color:'#646e78'}]};
+    for (const neighbors of [[1,1,1,1],[2,1,1,1],[1,-1,2,1],[0,1,2,1],[0,0,0,0],[1,1,1,-1]]) {
+        let calls = 0;
+        ui.lastClanColorsHash = null;
+        ui._sampleTerritoryOwnerWithConservativeGapFill = () => [1,...neighbors][calls++];
+        const actual = new Uint8ClampedArray(4);
+        ui._paintCanvasByStrips = (_, paint) => { paint(actual,0,2,2); return true; };
+        ui.updateClanColors();
+        const boundary = neighbors.findIndex(id => id && id !== 1);
+        assert.deepStrictEqual(Array.from(actual), boundary < 0 ? [100,110,120,100] : [50,60,70,160]);
+        assert.strictEqual(calls, boundary < 0 ? 5 : 2 + boundary);
     }
 });
 

@@ -861,6 +861,12 @@ class UIManager {
         this._staticRouteMapW = 0;
         this._staticRouteMapH = 0;
 
+        // 通常の地図更新・モーダル中は保持する永続Canvasも、シナリオ終了時だけ解放する。
+        if (typeof this._releaseMapOverlayCanvas === 'function') {
+            this._releaseMapOverlayCanvas('clan-color-overlay');
+            this._releaseMapOverlayCanvas('snow-overlay');
+        }
+
         // 拠点カードDOMも同一シナリオ中だけの静的層。旧Castleオブジェクトやイベントhandlerを
         // 次シナリオへ持ち越さないよう、切替境界でDOMごと解放します。
         if (typeof this._releaseCastleCardCache === 'function') {
@@ -1054,14 +1060,23 @@ class UIManager {
         const finish = async () => {
             // 会話の顔画像decodeなどが進行中なら、完了前に暗幕を剥がさない。
             // 次画面公開・会話完了・強制画面失効のいずれかで待機を終了する。
-            while (epoch === this._modalBackdropEpoch && this._modalBackdropHolds === 0
-                && (this.isDialogShowing || (this.dialogQueue && this.dialogQueue.length > 0)
-                    || (this._dialogHandoffHoldCount || 0) > 0)) {
-                await new Promise(resolve => setTimeout(resolve, 50));
+            const isCurrent = () => epoch === this._modalBackdropEpoch && this._modalBackdropHolds === 0;
+            const isDialogPending = () => this.isDialogShowing || (this.dialogQueue && this.dialogQueue.length > 0)
+                || (this._dialogHandoffHoldCount || 0) > 0;
+            while (isCurrent()) {
+                if (isDialogPending()) {
+                    await new Promise(resolve => setTimeout(resolve, 50));
+                    continue;
+                }
+                if (typeof this.waitForCoveredMapPaint === 'function') await this.waitForCoveredMapPaint();
+                if (!isCurrent()) return;
+                // 復帰paintの待機中にも数量確定等から次の会話が登録され得る。
+                // 解放直前にも同じ待機条件を確認する。
+                if (!isDialogPending()) {
+                    if (this._modalBackdrop) this._modalBackdrop.classList.add('hidden');
+                    return;
+                }
             }
-            if (typeof this.waitForCoveredMapPaint === 'function') await this.waitForCoveredMapPaint();
-            if (epoch !== this._modalBackdropEpoch || this._modalBackdropHolds > 0) return;
-            if (this._modalBackdrop) this._modalBackdrop.classList.add('hidden');
         };
         finish().catch(e => console.error('モーダル暗幕解放に失敗しました:', e));
     }
@@ -3462,8 +3477,9 @@ class UIManager {
                             this.game.selectionMode = capturedMode || this.game.selectionMode;
                             this.game.tempReinfData = currentData;
                             
-                            this.cancelMapSelection(false); 
+                            const result = this.cancelMapSelection(false);
                             this.scrollToActiveCastle();
+                            return result;
                         },
                         () => {
                             // 「いいえ（やめない）」を選んだ時は何もしません
@@ -3524,10 +3540,11 @@ class UIManager {
         this.renderMap();
 
         // ★援軍要請をキャンセルした時の処理
+        let cancellationResult;
         if (this.game.tempReinfData && ['atk_self_reinforcement', 'atk_ally_reinforcement', 'def_self_reinforcement', 'def_ally_reinforcement'].includes(prevMode)) {
             const temp = this.game.tempReinfData;
             this.game.tempReinfData = null;
-            if (temp.onCancel) temp.onCancel();
+            if (temp.onCancel) cancellationResult = temp.onCancel();
         }
         
         if (!keepMenuState) {
@@ -3540,6 +3557,7 @@ class UIManager {
             }
             this.renderCommandMenu();
         }
+        return cancellationResult;
     }
     
     // PC/スマホ共通：確認画面を開いた拠点ターンにだけ「命令終了」を適用する。
