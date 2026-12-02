@@ -49046,6 +49046,67 @@ test('捕虜の登用・解放は必要な所領だけを走査し、処断後�
     assert.deepStrictEqual(calls,[['move',22,3]]);assert.strictEqual(scans,0);assert.strictEqual(reads,0);
 });
 
+test('官位の最高順位は保有順を維持し、月次大名・国主の授与も同じ窓口を使う', () => {
+    const math = Object.create(Math); let draws = 0;
+    math.random = () => { draws++; return 0.99; };
+    const ctx = createContext({Math:math});
+    loadScript(ctx,'js/constants.js'); loadScript(ctx,'js/courtRank_system.js');
+    const Court = vm.runInContext('CourtRankSystem',ctx);
+    const ranks = [{id:14,rankNo:14,rankName2:'旧官位'}, {id:40,rankNo:4,rankName2:'筑前守'},
+        {id:41,rankNo:4,rankName2:'近江守'}, {id:60,rankNo:6,rankName2:'越前守'},
+        {id:61,rankNo:6,rankName2:'美濃守'}, {id:80,rankNo:8,rankName2:'旧官位二'}]
+        .map(r=>({...r,necessaryPrestige:10,gainPrestige:10}));
+    const lord={id:10,clan:2,isDaimyo:true,status:'active',courtRankIds:[14],fullName:'当主'};
+    const commander={id:11,clan:2,isCommander:true,status:'active',courtRankIds:[80],fullName:'国主',castleId:3,achievementTotal:100};
+    const castle={id:3,province:'美濃国'}, logs=[];
+    const game={clans:[{id:2,leaderId:10,basePrestige:100,courtContribution:100}],bushos:[lord,commander],castles:[castle],
+        getBusho:()=>lord,getClanBushos:()=>[lord,commander],getClanCastles:()=>[castle],getCastle:()=>castle,ui:{log:(...a)=>logs.push(a)}};
+    const court=new Court(game);court.setRankData(ranks);
+    assert.strictEqual(court.getHighestRankData({courtRankIds:[999,14,41,40]}),ranks[2]);
+    assert.strictEqual(court.getHighestRankData({courtRankIds:[999]}),null);
+    assert.strictEqual(court.getHighestRankName({courtRankIds:[]}), 'なし');
+    const calls=[]; const highest=court.getHighestRankData.bind(court);
+    court.getHighestRankData=b=>{calls.push(b.id);return highest(b);};
+    const messages=court.processMonthlyPromotions();
+    assert.deepStrictEqual(calls,[10,11]);
+    assert.deepStrictEqual(lord.courtRankIds,[14,41]);assert.deepStrictEqual(commander.courtRankIds,[80,61]);
+    assert.strictEqual(messages.length,2);assert.strictEqual(logs.length,2);assert.strictEqual(draws,2);
+    assert.ok(!court.availableRanks.includes(41)&&!court.availableRanks.includes(61));
+    // 同順位の候補は元順で選ぶ。上位候補が途中に現れても以前の下位候補を残さない。
+    const person={id:12,clan:2,courtRankIds:[],fullName:'試験'};
+    const candidates=[ranks[3],ranks[1],ranks[2]];
+    court.availableRanks=[40,41,60];
+    assert.strictEqual(court.selectAndGrantRank(person,candidates,[],[]),4);
+    assert.deepStrictEqual(person.courtRankIds,[41]);assert.strictEqual(draws,3);
+});
+
+test('月次官位候補は大名・国主の個別条件と授与・返還直後の在庫を保持する', () => {
+    const ctx = createContext();
+    loadScript(ctx,'js/constants.js'); loadScript(ctx,'js/courtRank_system.js');
+    const Court = vm.runInContext('CourtRankSystem',ctx);
+    const court = new Court({bushos:[]});
+    const ranks = [
+        {id:1,rankNo:1,necessaryPrestige:0}, {id:98,rankNo:4,necessaryPrestige:0},
+        {id:46,rankNo:3,necessaryPrestige:10}, {id:40,rankNo:4,necessaryPrestige:20},
+        {id:60,rankNo:6,necessaryPrestige:30}, {id:61,rankNo:6,necessaryPrestige:30},
+        {id:80,rankNo:8,necessaryPrestige:100}, {id:90,rankNo:9,necessaryPrestige:10}
+    ];
+    court.setRankData(ranks);
+    const lord={id:1006006,isDaimyo:true,courtRankIds:[]};
+    const commander={id:11,isCommander:true,achievementTotal:30,courtRankIds:[]};
+    const ids=(...args)=>Array.from(court._collectPromotionCandidates(...args),r=>r.id);
+    assert.deepStrictEqual(ids(lord,20,100,450),[46,40,60,61,80,90]);
+    assert.deepStrictEqual(ids(commander,9,100,450,4),[60,61]);
+    assert.deepStrictEqual(ids(commander,9,100,134,4),[]);
+    assert.strictEqual(court.grantRank(lord,60),true);
+    assert.deepStrictEqual(ids(commander,9,100,450,4),[61]);
+    court.returnRank(60);
+    assert.deepStrictEqual(ids(commander,9,100,450,4),[60,61],'返還順ではなく官位マスター順');
+    assert.deepStrictEqual(ids(lord,4,100,450),[46]);
+    commander.achievementTotal=29;
+    assert.deepStrictEqual(ids(commander,9,100,450,4),[]);
+});
+
 Promise.all(pendingTests).then(() => {
     console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);
     if (failed > 0) process.exit(1);

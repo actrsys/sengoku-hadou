@@ -1,3 +1,5 @@
+- [r1062 月次官位候補条件一元化・在庫検索削減](./r1062_court_promotion_candidates_2026-12-02.md)
+- [r1061 官位順位選定一元化・ソート削減](./r1061_court_rank_selection_2026-12-02.md)
 - [r1060 捕虜処遇の所領走査削減](./r1060_prisoner_territory_scan_2026-12-02.md)
 - [r1059 通常・途中撤退援軍の帰還一元化](./r1059_reinforcement_return_commonization_2026-12-02.md)
 - [r1058 戦争装備損耗一元化・旧野戦処理撤去](./r1058_war_equipment_casualty_commonization_2026-12-02.md)

@@ -94,10 +94,13 @@ class CourtRankSystem {
     // 会話・威信などがrankNoを独自再解釈せず、この窓口を共用します。
     getHighestRankData(busho) {
         if (!busho || !busho.courtRankIds || busho.courtRankIds.length === 0) return null;
-        const validRanks = busho.courtRankIds.map(id => this.getRankData(id)).filter(r => r);
-        if (validRanks.length === 0) return null;
-        validRanks.sort((a, b) => Number(a.rankNo) - Number(b.rankNo));
-        return validRanks[0];
+        let highest = null;
+        for (const id of busho.courtRankIds) {
+            const rank = this.getRankData(id);
+            // 同順位なら従来の安定ソートと同じく先に保有していた官位を維持する。
+            if (rank && (!highest || Number(rank.rankNo) < Number(highest.rankNo))) highest = rank;
+        }
+        return highest;
     }
 
     // 武将が持っている官位の中で、一番偉い官位名を返します。
@@ -180,9 +183,16 @@ class CourtRankSystem {
         if (!candidates || candidates.length === 0) return null;
 
         // 候補の中で「一番偉い（rankNoが一番小さい）ランク」を見つけます
-        candidates.sort((a, b) => a.rankNo - b.rankNo);
-        const bestRankNo = candidates[0].rankNo;
-        const finalCandidates = candidates.filter(r => r.rankNo === bestRankNo);
+        let bestRankNo = candidates[0].rankNo;
+        const finalCandidates = [];
+        for (const rank of candidates) {
+            if (rank.rankNo < bestRankNo) {
+                bestRankNo = rank.rankNo;
+                finalCandidates.length = 0;
+            }
+            // 元の順序を保つことで同順位の乱数選択も従来と一致する。
+            if (rank.rankNo === bestRankNo) finalCandidates.push(rank);
+        }
 
         // ★優先官位のリストは、新しく作った専用の窓口から受け取ります！
         const preferredRankIds = this.getPreferredRankIds(busho);
@@ -233,6 +243,24 @@ class CourtRankSystem {
         return null;
     }
 
+    // 大名・国主の月次叙任候補を同じ条件で抽出する。
+    // 在庫は直前の授与・返還で変わるため、候補抽出ごとにだけSetを作る。
+    _collectPromotionCandidates(busho, currentRankNo, basePrestige, contribution, daimyoRankNo = null) {
+        const available = new Set(this.availableRanks);
+        const preferredRankIds = this.getPreferredRankIds(busho);
+        return this.ranks.filter(r => {
+            if (!available.has(r.id)) return false;
+            if (r.rankNo < 4 && !preferredRankIds.includes(r.id)) return false;
+            if (this.RANK_IDS_CANDIDATE.includes(r.id)) return false;
+            if (r.rankNo >= currentRankNo) return false;
+            if (daimyoRankNo !== null) {
+                if (r.rankNo < daimyoRankNo + 2) return false;
+                if ((busho.achievementTotal || 0) < r.necessaryPrestige) return false;
+            }
+            return basePrestige >= r.necessaryPrestige && contribution >= (r.necessaryPrestige * 4.5);
+        });
+    }
+
     processMonthlyPromotions() {
         let messages = [];
 
@@ -245,15 +273,7 @@ class CourtRankSystem {
             if (!leader || window.LifeStatusRules.isUnavailable(leader)) return;
 
             // 当主の現在の最高ランクを調べます (rankNoは小さいほど偉い)
-            let currentMaxRankNo = 20; // 何も持っていなければ一番下（20相当）とします
-            
-            if (leader.courtRankIds && leader.courtRankIds.length > 0) {
-                const validRanks = leader.courtRankIds.map(id => this.getRankData(id)).filter(r => r);
-                if (validRanks.length > 0) {
-                    validRanks.sort((a, b) => a.rankNo - b.rankNo);
-                    currentMaxRankNo = validRanks[0].rankNo; // 今持っている一番偉いランクの数字
-                }
-            }
+            let currentMaxRankNo = this.getHighestRankData(leader)?.rankNo ?? 20;
 
             // ★もし当主が「左馬頭」を持っていて、朝廷に「征夷大将軍」が空いていたら特別に就任する魔法！
             if (leader.courtRankIds && this.RANK_IDS_CANDIDATE.some(id => leader.courtRankIds.includes(id))) {
@@ -279,20 +299,7 @@ class CourtRankSystem {
             // ------------------------------------------
             // 1. 大名の官位チェック
             // ------------------------------------------
-            // ★大名の優先官位リストを窓口から受け取っておきます
-            const leaderPreferredRanks = this.getPreferredRankIds(leader);
-
-            let candidates = this.ranks.filter(r => {
-                if (!this.availableRanks.includes(r.id)) return false;
-                
-                // ランク３以上の官位は通常の手順では任官されません（★ただし本人の優先リストに入っていれば通します！）
-                if (r.rankNo < 4 && !leaderPreferredRanks.includes(r.id)) return false;
-                
-                // 左馬頭も通常の手順では任官されません
-                if (this.RANK_IDS_CANDIDATE.includes(r.id)) return false;
-                if (r.rankNo >= currentMaxRankNo) return false;
-                return basePrestige >= r.necessaryPrestige && contribution >= (r.necessaryPrestige * 4.5);
-            });
+            const candidates = this._collectPromotionCandidates(leader, currentMaxRankNo, basePrestige, contribution);
 
             // 大名家が所有しているお城の国名を集めます
             const clanCastles = this.game.getClanCastles ? this.game.getClanCastles(clan.id) : [];
@@ -317,30 +324,10 @@ class CourtRankSystem {
                 const commanders = this.game.getClanBushos(clan.id).filter(b => b.isCommander && window.BushoStatusRules.isActive(b));
                 
                 commanders.forEach(commander => {
-                    let cmdrMaxRankNo = 20; 
-                    if (commander.courtRankIds && commander.courtRankIds.length > 0) {
-                        const cmdrValidRanks = commander.courtRankIds.map(id => this.getRankData(id)).filter(r => r);
-                        if (cmdrValidRanks.length > 0) {
-                            cmdrValidRanks.sort((a, b) => a.rankNo - b.rankNo);
-                            cmdrMaxRankNo = cmdrValidRanks[0].rankNo;
-                        }
-                    }
+                    const cmdrMaxRankNo = this.getHighestRankData(commander)?.rankNo ?? 20;
 
-                    // ★国主の優先官位リストを窓口から受け取っておきます
-                    const cmdrPreferredRanks = this.getPreferredRankIds(commander);
-
-                    let cmdrCandidates = this.ranks.filter(r => {
-                        if (!this.availableRanks.includes(r.id)) return false;
-                        
-                        // ランク３以上の官位は通常の手順では任官されません（★優先リストに入っていれば通します！）
-                        if (r.rankNo < 4 && !cmdrPreferredRanks.includes(r.id)) return false;
-                        
-                        if (this.RANK_IDS_CANDIDATE.includes(r.id)) return false;
-                        if (r.rankNo >= cmdrMaxRankNo) return false;
-                        if (r.rankNo < currentMaxRankNo + 2) return false; // 大名より2低いランクまで
-                        if ((commander.achievementTotal || 0) < r.necessaryPrestige) return false; // 功績チェック
-                        return basePrestige >= r.necessaryPrestige && contribution >= (r.necessaryPrestige * 4.5);
-                    });
+                    const cmdrCandidates = this._collectPromotionCandidates(
+                        commander, cmdrMaxRankNo, basePrestige, contribution, currentMaxRankNo);
 
                     // 国主がいるお城の国名を調べます
                     const cmdrProvinces = [];
