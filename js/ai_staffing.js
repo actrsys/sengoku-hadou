@@ -43,26 +43,25 @@ class AIStaffing {
 
         if (reachableMyCastles.length <= 1) return false;
 
-        // ★追加：人口による候補の絞り込み（徴兵数重視）
-        const over20k = reachableMyCastles.filter(c => c.population >= 20000);
-        const over10k = reachableMyCastles.filter(c => c.population >= 10000);
-
-        let validCandidates = reachableMyCastles;
-
-        // 人口2万以上の拠点があり、その中に防御力500以上の拠点がある場合
-        if (over20k.length > 0 && over20k.some(c => c.defense >= 500)) {
-            validCandidates = over20k;
-        } 
-        // 2万以上の拠点が条件を満たさない（または存在しない）が、人口1万以上の拠点があり、その中に防御力500以上の拠点がある場合
-        else if (over10k.length > 0 && over10k.some(c => c.defense >= 500)) {
-            validCandidates = over10k;
+        // 防御500以上の拠点が存在する人口帯を優先する。候補順は到達順のまま。
+        // 2万帯が成立した時点で、1万帯を含む残りの存在確認は不要。
+        let minPopulation = 0;
+        for (const target of reachableMyCastles) {
+            const population = target.population;
+            if (population >= (minPopulation === 0 ? 10000 : 20000) && target.defense >= 500) {
+                if (population >= 20000) {
+                    minPopulation = 20000;
+                    break;
+                }
+                minPopulation = 10000;
+            }
         }
 
         let bestCastle = castle; // まずは「今いるお城」を一番良いお城（基準）としておきます
         let bestScore = 0; // 今のお城の点数は基準なので「0点」です
 
         // ★追加：今の城が絞り込みで除外された場合は、確実に引っ越すように基準点をうんと低くします
-        if (!validCandidates.includes(castle)) {
+        if (!reachableMyCastles.includes(castle) || (minPopulation && !(castle.population >= minPopulation))) {
             bestScore = -999999;
         }
 
@@ -96,7 +95,8 @@ class AIStaffing {
         };
 
         // 自分が移動できるお城（自領で繋がっているお城）を順番に調べて、点数をつけていきます
-        for (const target of validCandidates) {
+        for (const target of reachableMyCastles) {
+            if (minPopulation && !(target.population >= minPopulation)) continue;
             // 今いるお城は調べる必要がないので飛ばします
             if (target.id === castle.id) continue;
 
@@ -302,6 +302,10 @@ class AIStaffing {
         // 条件：直轄領が8城以上
         if (myDirectCastles.length < 8) return false; // ★変更：失敗時は false を返す
         
+        // 直轄兵力が条件を満たさない場合、国主候補・拠点評価を始めない。
+        const totalSoldiers = myDirectCastles.reduce((sum, c) => sum + c.soldiers, 0);
+        if (totalSoldiers <= 20000) return false;
+
         // ★今回追加：国ごとの直轄拠点の数を数えておきます
         const directCastleCountByProvince = {};
         myDirectCastles.forEach(c => {
@@ -340,7 +344,7 @@ class AIStaffing {
         
         // 新国主の選定
         const myBushos = this.game.getClanBushos(clanId).filter(b => window.BushoStatusRules.isActive(b));
-        let candidates = myBushos.filter(b => !b.isDaimyo && !b.isCommander && (b.achievementTotal || 0) >= 1000);
+        const candidates = myBushos.filter(b => !b.isDaimyo && !b.isCommander && (b.achievementTotal || 0) >= 1000);
         if (candidates.length === 0) return false; // ★変更：失敗時は false を返す
         
         let newCommander = null;
@@ -349,30 +353,45 @@ class AIStaffing {
             if (factionLeaders.length === 1) {
                 newCommander = factionLeaders[0];
             } else {
-                // sort比較のたびに全所属武将をfilterせず、同じ厳密factionIdごとの人数を一度だけ数える。
+                // 同じ厳密factionIdごとの人数を一度だけ数える。
                 const factionMemberCounts = new Map();
                 myBushos.forEach(b => {
                     if (Number.isNaN(b.factionId)) return; // NaN === NaN は従来falseなので数えない
                     factionMemberCounts.set(b.factionId, (factionMemberCounts.get(b.factionId) || 0) + 1);
                 });
-                factionLeaders.sort((a, b) => {
-                    const countA = Number.isNaN(a.factionId) ? 0 : (factionMemberCounts.get(a.factionId) || 0);
-                    const countB = Number.isNaN(b.factionId) ? 0 : (factionMemberCounts.get(b.factionId) || 0);
-                    if (countA !== countB) return countB - countA;
-                    return (b.achievementTotal || 0) - (a.achievementTotal || 0);
-                });
-                newCommander = factionLeaders[0];
+                let bestCount = -1;
+                for (const candidate of factionLeaders) {
+                    const count = Number.isNaN(candidate.factionId) ? 0 : (factionMemberCounts.get(candidate.factionId) || 0);
+                    if (count > bestCount || (count === bestCount
+                        && (candidate.achievementTotal || 0) - (newCommander.achievementTotal || 0) > 0)) {
+                        newCommander = candidate;
+                        bestCount = count;
+                    }
+                }
             }
         } else {
-            candidates.sort((a, b) => (b.achievementTotal || 0) - (a.achievementTotal || 0));
+            // 同点なら旧stable sortと同じく元の名簿で先に現れた候補を維持する。
             newCommander = candidates[0];
+            for (let i = 1; i < candidates.length; i++) {
+                const candidate = candidates[i];
+                if ((candidate.achievementTotal || 0) - (newCommander.achievementTotal || 0) > 0) {
+                    newCommander = candidate;
+                }
+            }
         }
-        
+
         // 対象城の選定：大名の居城移動ロジック（スコア計算）を参照して平均を基準に評価
-        const avgMaxKoku = Math.max(1, candidateCastles.reduce((s,c)=>s+c.maxKokudaka,0) / candidateCastles.length);
-        const avgMaxDef = Math.max(1, candidateCastles.reduce((s,c)=>s+c.maxDefense,0) / candidateCastles.length);
-        const avgKoku = Math.max(1, candidateCastles.reduce((s,c)=>s+c.kokudaka,0) / candidateCastles.length);
-        const avgDef = Math.max(1, candidateCastles.reduce((s,c)=>s+c.defense,0) / candidateCastles.length);
+        let sumMaxKoku = 0, sumMaxDef = 0, sumKoku = 0, sumDef = 0;
+        for (const target of candidateCastles) {
+            sumMaxKoku += target.maxKokudaka;
+            sumMaxDef += target.maxDefense;
+            sumKoku += target.kokudaka;
+            sumDef += target.defense;
+        }
+        const avgMaxKoku = Math.max(1, sumMaxKoku / candidateCastles.length);
+        const avgMaxDef = Math.max(1, sumMaxDef / candidateCastles.length);
+        const avgKoku = Math.max(1, sumKoku / candidateCastles.length);
+        const avgDef = Math.max(1, sumDef / candidateCastles.length);
 
         // 軍団新設では候補群の平均値が比較基準。居城移転とは基準だけ異なる。
         const relativeBaseline = {
@@ -382,31 +401,22 @@ class AIStaffing {
             defense: avgDef
         };
         const castleScores = [];
+        let best = null;
         for (const target of candidateCastles) {
             const score = this._scoreCastleRelativeToBaseline(target, relativeBaseline);
-            castleScores.push({ castle: target, score: score });
+            const entry = { castle: target, score };
+            castleScores.push(entry);
+            // 同点は従来の安定ソートと同じく候補の先着を優先。
+            if (best === null || score > best.score) best = entry;
         }
+        const baseCastle = best.castle;
 
-        castleScores.sort((a, b) => b.score - a.score);
-        const baseCastle = castleScores[0].castle;
-        
-        // 居城と同じ国にある直轄城をスコア順に選ぶ
+        // 選ばれた本拠と同じ国だけを順位付けする。他国の候補は採用しない。
         const sameProvinceCastles = castleScores.filter(cs => cs.castle.provinceId === baseCastle.provinceId);
-        
-        // ★大名や国主がすでにいる国の場合は、新しく軍団に任せる拠点を「最大2つまで」に制限します
-        let maxAssignCount = 3;
-        let requiredTotalSoldiers = 20000; // ★直轄領に合計20000人以上の余裕が必要です
-
-        if (occupiedProvinces.has(baseCastle.provinceId)) {
-            maxAssignCount = 2;
-        }
-
-        // ★移動してきた兵士数のチェック！
-        const totalSoldiers = myDirectCastles.reduce((sum, c) => sum + c.soldiers, 0);
-        if (totalSoldiers <= requiredTotalSoldiers) return false; 
-        
+        sameProvinceCastles.sort((a, b) => b.score - a.score);
+        const maxAssignCount = occupiedProvinces.has(baseCastle.provinceId) ? 2 : 3;
         const targetCastles = sameProvinceCastles.slice(0, maxAssignCount).map(cs => cs.castle);
-        
+
         // ==========================================
         // ★今回追加：解散条件を満たすような無駄な新設をブロックする魔法
         // ==========================================
@@ -557,13 +567,15 @@ class AIStaffing {
             if (currentTurnId - legion.establishedTurnId < 24) return;
 
             // 【条件②】所属拠点数を所属武将数が下回っている場合
-            // まず、この軍団のお城にいる武将を数えます
+            // 人数不足時だけ正確な総数がログに必要。充足したら後続の名簿・抽出は不要。
             let legionBushoCount = 0;
-            legionCastles.forEach(c => {
-                // その城にいる活動中の自勢力武将の数を足します
-                const bushosInCastle = this.game.getCastleBushos(c.id).filter(b => b.clan === clanId && window.BushoStatusRules.isActive(b));
-                legionBushoCount += bushosInCastle.length;
-            });
+            for (const c of legionCastles) {
+                for (const b of this.game.getCastleBushos(c.id)) {
+                    if (b.clan === clanId && window.BushoStatusRules.isActive(b)) legionBushoCount++;
+                    if (legionBushoCount >= legionCastles.length) break;
+                }
+                if (legionBushoCount >= legionCastles.length) break;
+            }
             
             if (legionBushoCount < legionCastles.length) {
                 // 解散前に国主を退避しておく。disbandLegion() は commanderId を0へ戻すため、
@@ -582,8 +594,13 @@ class AIStaffing {
 
             // もし敵と全く面していなければ（完全な後方になったら）、
             // 「現在の軍団が上限（8枠）まで埋まっている場合のみ」解散します
-            const currentActiveCount = this.game.legions.filter(l => l.clanId === clanId && l.commanderId > 0).length;
-            if (!hasEnemyNeighbor && currentActiveCount >= 8) {
+            if (hasEnemyNeighbor) return;
+            // 解散で国主席が空くので、初回の活動中軍団リストから現在の席だけ数える。
+            let currentActiveCount = 0;
+            for (const l of activeLegions) {
+                if (l.commanderId > 0) currentActiveCount++;
+            }
+            if (currentActiveCount >= 8) {
                 // disbandLegion() が commanderId を消す前に表示用情報を確保する。
                 const cmd = this.game.getBusho(legion.commanderId);
                 const clanName = this.game.getClan(clanId)?.name || "不明な大名家";
@@ -619,36 +636,32 @@ class AIStaffing {
         
         let totalSum = 0;
         let highestTotal = 0;
-        let lowestTotal = 9999;
-        
-        // 全員の能力の合計点を調べます（1.5倍にする前の素の合計点で計算します）
-        // ★高速化：後で武将ごとの点数を探し直すことがないよう、ID→点数の索引（Map）も一緒に作っておきます
-        const bushoStatMap = new Map();
-        const bushoStats = myBushos.map(b => {
-            const total = b.leadership + b.strength + b.politics + b.diplomacy + b.intelligence;
+        const sums = { ldr: 0, str: 0, pol: 0, dip: 0, int: 0 };
+        const totalByBushoId = new Map();
+        const totals = [];
+
+        // 素の合計点と能力別合計を同時に集計し、順位判定には数値だけを保持する。
+        for (const b of myBushos) {
+            const ldr = b.leadership, str = b.strength, pol = b.politics;
+            const dip = b.diplomacy, int = b.intelligence;
+            const total = ldr + str + pol + dip + int;
             totalSum += total;
             if (total > highestTotal) highestTotal = total;
-            if (total < lowestTotal) lowestTotal = total;
-            const stat = { busho: b, total: total };
-            bushoStatMap.set(b.id, stat);
-            return stat;
-        });
+            totalByBushoId.set(b.id, total);
+            totals.push(total);
+            sums.ldr += ldr; sums.str += str; sums.pol += pol;
+            sums.dip += dip; sums.int += int;
+        }
 
         const avgTotal = myBushos.length > 0 ? totalSum / myBushos.length : 0;
-        
+
         // 上位20%と下位20%の基準点を決めます
-        bushoStats.sort((a, b) => b.total - a.total);
+        totals.sort((a, b) => b - a);
         const top20Index = Math.max(0, Math.floor(myBushos.length * 0.2) - 1);
         const bottom20Index = Math.min(myBushos.length - 1, Math.floor(myBushos.length * 0.8));
-        const top20Threshold = bushoStats[top20Index] ? bushoStats[top20Index].total : 0;
-        const bottom20Threshold = bushoStats[bottom20Index] ? bushoStats[bottom20Index].total : 0;
+        const top20Threshold = totals.length ? totals[top20Index] : 0;
+        const bottom20Threshold = totals.length ? totals[bottom20Index] : 0;
 
-        // 各能力の平均点も調べます（特化型を見つけるため）
-        let sums = { ldr: 0, str: 0, pol: 0, dip: 0, int: 0 };
-        myBushos.forEach(b => {
-            sums.ldr += b.leadership; sums.str += b.strength;
-            sums.pol += b.politics; sums.dip += b.diplomacy; sums.int += b.intelligence;
-        });
         const avgs = {
             ldr: sums.ldr / myBushos.length, str: sums.str / myBushos.length,
             pol: sums.pol / myBushos.length, dip: sums.dip / myBushos.length, int: sums.int / myBushos.length
@@ -657,8 +670,7 @@ class AIStaffing {
         const types = new Map();
 
         myBushos.forEach(b => {
-            const stat = bushoStatMap.get(b.id); // ★高速化：探す代わりに索引から一瞬で取り出します
-            const t = stat.total;
+            const t = totalByBushoId.get(b.id);
             let type = 'バランス型';
 
             // 万能型（エース）：上位20%かつ最高値の85%以上
@@ -704,6 +716,18 @@ class AIStaffing {
             return adjacentByCastle.get(castle);
         };
 
+        // 前線・準前線で同じ相手勢力の不可侵判定を共有する。
+        // 同期評価内だけ有効とし、外交の正本と月次の評価寿命は変えない。
+        const enemyByClan = new Map();
+        const isEnemyNeighbor = ownerClan => {
+            if (ownerClan === clanId || ownerClan === 0) return false;
+            if (!enemyByClan.has(ownerClan)) {
+                const rel = this.game.getRelation(clanId, ownerClan);
+                enemyByClan.set(ownerClan, !(rel && this.game.diplomacyManager.isNonAggression(rel.status)));
+            }
+            return enemyByClan.get(ownerClan);
+        };
+
         // 本拠地の守備評価は、大名が一時出陣しても変えない。
         const daimyoHome = this.game.getDaimyoHomeCastle(clanId);
         const daimyoCastleId = daimyoHome ? Number(daimyoHome.id) : -1;
@@ -716,34 +740,22 @@ class AIStaffing {
             let enemyPower = 0;
             let adjacentEnemyRoutes = 0;
 
-            // お隣に敵がいるかチェックします
-            neighbors.forEach(n => {
-                if (n.ownerClan !== clanId && n.ownerClan !== 0) {
-                    const rel = this.game.getRelation(clanId, n.ownerClan);
-                    const isProtected = rel && this.game.diplomacyManager.isNonAggression(rel.status);
-                    if (!isProtected) {
-                        role = '前線拠点';
-                        enemyPower += n.soldiers + n.defense;
-                        adjacentEnemyRoutes++;
-                    }
+            // 敵の戦力・経路数と味方の支援を同じ隣接走査で集計する。
+            let allySupport = 0;
+            for (const n of neighbors) {
+                if (n.ownerClan === clanId) {
+                    allySupport += 10;
+                } else if (isEnemyNeighbor(n.ownerClan)) {
+                    role = '前線拠点';
+                    enemyPower += n.soldiers + n.defense;
+                    adjacentEnemyRoutes++;
                 }
-            });
+            }
 
             // 自分が前線でなければ、お隣が前線かどうか調べます（準前線拠点）
             if (role === '後方拠点') {
-                const isSubFront = neighbors.some(n => {
-                    if (n.ownerClan === clanId) {
-                        const nNeighbors = getNeighbors(n);
-                        return nNeighbors.some(nn => {
-                            if (nn.ownerClan !== clanId && nn.ownerClan !== 0) {
-                                const rel = this.game.getRelation(clanId, nn.ownerClan);
-                                return !(rel && this.game.diplomacyManager.isNonAggression(rel.status));
-                            }
-                            return false;
-                        });
-                    }
-                    return false;
-                });
+                const isSubFront = neighbors.some(n => n.ownerClan === clanId
+                    && getNeighbors(n).some(nn => isEnemyNeighbor(nn.ownerClan)));
                 if (isSubFront) {
                     role = '準前線拠点';
                 }
@@ -766,10 +778,6 @@ class AIStaffing {
             // 受け皿スコア（防衛・集結性能）を計算
             const defenseScore = castle.defense + castle.maxDefense;
             const militaryScore = castle.soldiers + (castle.kokudaka / 10);
-            let allySupport = 0;
-            neighbors.forEach(n => {
-                if (n.ownerClan === clanId) allySupport += 10;
-            });
             const receiverScore = defenseScore + militaryScore + allySupport + (neighbors.length * 5);
 
             roles.set(castle.id, {
@@ -849,8 +857,13 @@ class AIStaffing {
         // 1回の移動計画中は実際の所属変更を行わないため、各拠点の配置人数は不変です。
         // 候補武将×移動先の評価ごとに同じsamuraiIdsを数え直さず、この同期計画内だけ再利用します。
         const activeClanBushoCountByCastleId = new Map();
+        let totalBushosInNetwork = 0;
+        let totalScale = 0;
         for (const c of sameLegionCastles) {
-            activeClanBushoCountByCastleId.set(Number(c.id), this._getActiveClanBushoCount(c, clanId));
+            const count = this._getActiveClanBushoCount(c, clanId);
+            activeClanBushoCountByCastleId.set(Number(c.id), count);
+            totalBushosInNetwork += count;
+            totalScale += (c.maxKokudaka + c.maxCommerce);
         }
         const getActiveClanBushoCount = (c) => activeClanBushoCountByCastleId.get(Number(c && c.id)) || 0;
         
@@ -864,21 +877,20 @@ class AIStaffing {
         const clanOps = this.game.aiOperationManager.operations[clanId];
         const myOp = clanOps ? clanOps[castle.legionId] : null;
 
-        // 繋がっているお城の中だけで、全体の人数や大きさを計算するようにします
-        let totalBushosInNetwork = 0;
-        let totalScale = 0;
-        
-        sameLegionCastles.forEach(c => {
-            totalBushosInNetwork += getActiveClanBushoCount(c);
-            totalScale += (c.maxKokudaka + c.maxCommerce);
-        });
-
         const avgBushos = Math.max(1, totalBushosInNetwork / Math.max(1, sameLegionCastles.length));
         const avgScale = Math.max(1, totalScale / Math.max(1, sameLegionCastles.length));
 
+        // 同じ計画内の候補評価と移動人数の比較で収容能力・人数採点を共用する。
+        const calcCapacity = scale => Math.max(2, Math.floor(avgBushos * (scale / avgScale)));
+        const calcCountScore = (count, capacity) => {
+            if (count === 0) return 200;
+            const diff = capacity - count;
+            return diff > 0 ? diff * 20 : diff * 30;
+        };
+
         // 候補武将がいない場合は拠点側の事前計算自体を行わない。
         let scoringTargets = null;
-        let candidates = [];
+        const candidates = [];
 
         // 今のお城にいる武将たちを順番に見ていきます
         for (let busho of availableBushos) {
@@ -892,16 +904,7 @@ class AIStaffing {
                 // 各武将の能力補正と加点順序は下の候補評価に残す。
                 scoringTargets = sameLegionCastles.map(target => {
                     const targetScale = target.maxKokudaka + target.maxCommerce;
-                    const castleCapacity = Math.max(2, Math.floor(avgBushos * (targetScale / avgScale)));
-                    const targetBushoCount = getActiveClanBushoCount(target);
-                    let countScore = 0;
-                    if (targetBushoCount === 0) {
-                        countScore += 200;
-                    } else {
-                        const diff = castleCapacity - targetBushoCount;
-                        if (diff > 0) countScore += diff * 20;
-                        else countScore += diff * 30;
-                    }
+                    const countScore = calcCountScore(getActiveClanBushoCount(target), calcCapacity(targetScale));
 
                     const devRoom = targetScale - (target.kokudaka + target.commerce);
                     let devTier = 0;
@@ -926,6 +929,11 @@ class AIStaffing {
             }
 
             const bType = bTypeInfo.mainType;
+            // 能力getterは経験値・一門補正を計算する。同期計画では武将の状態が変化しない。
+            const politics = busho.politics;
+            const charm = busho.charm;
+            const isDevelopmentSpecialist = bTypeInfo.isSpecialist && politics >= 70;
+            const canSupportDomestic = politics >= 60 || charm >= 60;
             let currentCastleScore = 0;
             let bestTargetScore = 0;
             let targetForThisBusho = null;
@@ -945,20 +953,20 @@ class AIStaffing {
                 // 3. 開発余地。武将の適性による加点は従来どおり別計算する。
                 if (devTier === 2) {
                     score += 20;
-                    if (bTypeInfo.isSpecialist && busho.politics >= 70) score += 40;
+                    if (isDevelopmentSpecialist) score += 40;
                 } else if (devTier === 1) {
                     score += 10;
-                    if (bTypeInfo.isSpecialist && busho.politics >= 70) score += 20;
+                    if (isDevelopmentSpecialist) score += 20;
                 }
 
                 // 3.5. 防御力・民忠の不足と担当武将の適性
-                if (busho.politics >= 60 || busho.charm >= 60) {
+                if (canSupportDomestic) {
                     if (defenseBase !== null) {
-                        const polBonus = busho.politics / 100;
+                        const polBonus = politics / 100;
                         score += Math.floor(defenseBase * polBonus);
                     }
                     if (loyaltyScore !== null) {
-                        const charmBonus = busho.charm / 100;
+                        const charmBonus = charm / 100;
                         score += Math.floor(loyaltyScore * charmBonus);
                     }
                 }
@@ -1019,51 +1027,33 @@ class AIStaffing {
         const targetGroups = new Map();
         for (let cand of candidates) {
             if (!targetGroups.has(cand.target.id)) {
-                targetGroups.set(cand.target.id, { target: cand.target, movers: [], maxScoreDiff: 0 });
+                targetGroups.set(cand.target.id, { target: cand.target, movers: [], maxScoreDiff: cand.scoreDiff });
             }
             const group = targetGroups.get(cand.target.id);
             group.movers.push(cand.busho);
-            // グループの中で一番強い行きたい気持ちを、そのグループの代表点数にします
-            if (cand.scoreDiff > group.maxScoreDiff) {
-                group.maxScoreDiff = cand.scoreDiff;
-            }
         }
 
         // お城に残る人数のカウンターです（最初は今いる全員の数）
         let remainingCount = getActiveClanBushoCount(castle);
         const moveActions = []; // まとめた行動を入れる箱です
 
-        // 人数による点数を計算する魔法の道具です（全体の状況とお城の大きさの両方を考慮します）
-        const calcCountScore = (count, castleData) => {
-            const tScale = castleData.maxKokudaka + castleData.maxCommerce;
-            const sRatio = tScale / avgScale;
-            const capacity = Math.max(2, Math.floor(avgBushos * sRatio));
-            
-            let s = 0;
-            if (count === 0) {
-                s += 200;
-            } else {
-                const diff = capacity - count;
-                if (diff > 0) {
-                    s += diff * 20;
-                } else {
-                    s += diff * 30;
-                }
-            }
-            return s;
-        };
+        // 収容能力は移動人数に左右されない。人数だけを変えて採点する。
+        const sourceCapacity = targetGroups.size > 0 && remainingCount > 1
+            ? calcCapacity(castle.maxKokudaka + castle.maxCommerce) : null;
 
         // 目的地ごとに、まとめて移動の行動を作ります
         targetGroups.forEach(group => {
+            if (remainingCount <= 1) return;
             let actualMovers = [];
             let targetCount = getActiveClanBushoCount(group.target);
+            const targetCapacity = calcCapacity(group.target.maxKokudaka + group.target.maxCommerce);
             
             for (let busho of group.movers) {
                 // 最低でも城主1人は残すため、1人になったら絶対にお引越しさせません
                 if (remainingCount <= 1) break;
 
-                const currentTotalScore = calcCountScore(remainingCount, castle) + calcCountScore(targetCount, group.target);
-                const nextTotalScore = calcCountScore(remainingCount - 1, castle) + calcCountScore(targetCount + 1, group.target);
+                const currentTotalScore = calcCountScore(remainingCount, sourceCapacity) + calcCountScore(targetCount, targetCapacity);
+                const nextTotalScore = calcCountScore(remainingCount - 1, sourceCapacity) + calcCountScore(targetCount + 1, targetCapacity);
 
                 // 移動した方が点数が高くなる（または同じ）なら、お引越し決定です！
                 if (nextTotalScore >= currentTotalScore) {
@@ -1090,24 +1080,34 @@ class AIStaffing {
 
         // もし行きたい人が誰もいなくて、空き城があった時のお留守番機能です
         if (moveActions.length === 0) {
-            const emptyCastles = sameLegionCastles.filter(c => getActiveClanBushoCount(c) <= 1 && c.id !== castle.id);
-            if (emptyCastles.length > 0 && getActiveClanBushoCount(castle) > 4) {
-                const lowSkillMovers = availableBushos
-                    .filter(b => b.id !== castle.castellanId && !b.isCastellan)
-                    .sort((a, b) => {
-                        const totalA = a.leadership + a.strength + a.politics + a.diplomacy + a.intelligence;
-                        const totalB = b.leadership + b.strength + b.politics + b.diplomacy + b.intelligence;
-                        return totalA - totalB; 
-                    });
+            const emptyCastle = remainingCount > 4
+                ? sameLegionCastles.find(c => getActiveClanBushoCount(c) <= 1 && c.id !== castle.id) : null;
+            if (emptyCastle) {
+                // 最低点の1人だけを選ぶ。同点は従来の安定ソートと同じ名簿先着。
+                const totalAbility = b => b.leadership + b.strength + b.politics + b.diplomacy + b.intelligence;
+                let mover = null;
+                let minTotal;
+                for (const b of availableBushos) {
+                    if (b.id === castle.castellanId || b.isCastellan) continue;
+                    if (!mover) {
+                        mover = b;
+                        continue;
+                    }
+                    if (minTotal === undefined) minTotal = totalAbility(mover);
+                    const total = totalAbility(b);
+                    if (total < minTotal) {
+                        mover = b;
+                        minTotal = total;
+                    }
+                }
 
-                if (lowSkillMovers.length > 0) {
-                    const mover = lowSkillMovers[0];
+                if (mover) {
                     moveActions.push({
                         type: 'move',
                         stat: 'leadership',
                         score: 250,
                         cost: 0,
-                        targetId: emptyCastles[0].id,
+                        targetId: emptyCastle.id,
                         movers: [mover]
                     });
                 }

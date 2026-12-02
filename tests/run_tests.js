@@ -12023,8 +12023,9 @@ test('AI人事の配置人数は同居人物数ではなく自家の通常活動
     assert.ok(countBlock.includes('window.LifeStatusRules.isPresent(b)'));
     assert.ok(countBlock.includes('window.BushoStatusRules.isActive(b)'));
     assert.ok(!countBlock.includes('return castle.samuraiIds.length'), '物理在城人数をそのままAI配置人数として使わない');
-    assert.ok(staffing.includes('activeClanBushoCountByCastleId.set(Number(c.id), this._getActiveClanBushoCount(c, clanId));'), '移動計画開始時に従来条件で各拠点を一度だけ集計する');
-    ['totalBushosInNetwork += getActiveClanBushoCount(c);',
+    assert.ok(staffing.includes('const count = this._getActiveClanBushoCount(c, clanId);'), '移動計画開始時に従来条件で各拠点を一度だけ集計する');
+    ['activeClanBushoCountByCastleId.set(Number(c.id), count);',
+     'totalBushosInNetwork += count;',
      'let remainingCount = getActiveClanBushoCount(castle);',
      'let targetCount = getActiveClanBushoCount(group.target);'].forEach(text => assert.ok(staffing.includes(text)));
 });
@@ -13087,6 +13088,52 @@ test('AI軍団解散ログは disbandLegion が commanderId を消す前の国�
     assert.strictEqual(legion.commanderId, 0);
     assert.ok(logs.some(line => line.includes('国主太郎軍団')), logs.join('\n'));
     assert.ok(!logs.some(line => line.includes('不明な国主軍団')), logs.join('\n'));
+});
+
+// r1070: 人数充足後の名簿走査だけを省略し、外交照会・不足人数ログ・解散順は維持する。
+test('AI軍団解散は人員充足で名簿走査を終え、不足と24ヶ月境界では従来どおり判定する', () => {
+    const run = (mode, age) => {
+        const legions = Array.from({ length: 8 }, (_, i) => ({
+            id: i + 1, clanId: 1, legionNo: i + 1, commanderId: 100 + i, establishedTurnId: 30 - age
+        }));
+        const castles = [{ id: 11, legionId: 1 }, { id: 12, legionId: 1 }, { id: 13, legionId: 1 },
+            ...legions.slice(1).map(l => ({ id: l.id + 20, legionId: l.legionNo }))];
+        const logs = [], reads = [], relations = [], disbanded = [];
+        const active = id => ({ id, clan: 1, status: 'active' });
+        const game = {
+            legions, getCurrentTurnId: () => 30, getClanCastles: () => castles,
+            getCastleBushos(id) {
+                reads.push(id);
+                if (id === 11) return mode === 'enough' ? [active(100), active(201), active(202), active(203)]
+                    : [active(100), { id: 201, clan: 2, status: 'active' }, { id: 202, clan: 1, status: 'prisoner' }];
+                if (id === 12 || id === 13) return [];
+                return [active(id + 100)];
+            },
+            getBusho: id => ({ id, name: `国主${id}` }), getClan: () => ({ name: '検証家' }),
+            mapGraph: { getAdjacentCastles: c => [{ ownerClan: c.legionId === 1 ? 2 : 1 }] },
+            getRelation: (_, id) => { relations.push(id); return { status: 'normal' }; },
+            castleManager: { disbandLegion(id) { disbanded.push(id); legions[id - 1].commanderId = 0; } }
+        };
+        const ctx = createContext({ console: { log: x => logs.push(x) },
+            BushoStatusRules: { isActive: b => b.status === 'active' },
+            DiplomacyRules: { isAllianceOrVassal: () => false } });
+        loadScript(ctx, 'js/ai_staffing.js');
+        const Staff = vm.runInContext('AIStaffing', ctx);
+        const result = new Staff(game).checkLegionDisband(1);
+        return { result, reads, relations, disbanded, logs };
+    };
+    const enough = run('enough', 24);
+    assert.deepStrictEqual(enough.reads, [11, 22, 23, 24, 25, 26, 27, 28]);
+    assert.deepStrictEqual(enough.relations, [2]);
+    assert.deepStrictEqual(enough.disbanded, [2], '前線を維持し、後方の1軍団だけ解散');
+    const short = run('short', 24);
+    assert.deepStrictEqual(short.reads.slice(0, 3), [11, 12, 13]);
+    assert.deepStrictEqual(short.disbanded, [1], '人手不足解散後は後方化だけで追加解散しない');
+    assert.ok(short.logs[0].includes('拠点3に対して武将1人'));
+    const young = run('enough', 23);
+    assert.strictEqual(young.result, false);
+    assert.deepStrictEqual(young.reads, []);
+    assert.deepStrictEqual(young.relations, []);
 });
 
 test('一括吸収は軍団を一度だけ正規解散し、国主を二重解除しない', () => {
@@ -14544,8 +14591,8 @@ test('AI月次作戦と派閥代表選定は同じfilter集計を短命Mapへま
     assert.ok(ops.includes('grandObj.type, objectiveTargetId, myLegionCastles)'));
     assert.ok(ops.includes('const currentMyCastleCount = myCastles.length;'));
     assert.ok(staffing.includes('const factionMemberCounts = new Map();'));
-    assert.ok(staffing.includes('factionMemberCounts.get(a.factionId)'));
-    assert.ok(staffing.includes('factionMemberCounts.get(b.factionId)'));
+    assert.ok(staffing.includes('factionMemberCounts.get(candidate.factionId)'));
+    assert.ok(!staffing.includes('factionLeaders.sort('));
 });
 
 test('軍団の静的識別子は共通索引を使い動的な国主IDは索引へ焼き込まない', () => {
@@ -15572,18 +15619,13 @@ test('野戦の遅延callbackとawait継続は戦闘世代をまたいで次の�
     assert.ok(save.includes('this.game.fieldWarManager.abortForScenarioTransition();'), 'ロードで旧野戦寿命を終了する');
 });
 
-test('全武将行動済み確認は遅延中にターン状態を再検証して多重表示しない', () => {
+test('全武将行動済み確認は共通のターン資格と最新名簿判定を表示・確定時に使用する', () => {
     const turn = read('js/turn_manager.js');
-    const at = turn.indexOf('checkAllActionsDone()');
-    const block = turn.slice(at, at + 2600);
-    assert.ok(block.includes('if (this._allActionsDonePromptTimer) return;'));
-    assert.ok(block.includes('const expectedCastleId = Number(c.id);'));
-    assert.ok(block.includes('const expectedTurnIndex = Number(game.currentIndex);'));
-    assert.ok(block.includes("if (game.phase !== 'game' || game.isProcessingAI || game.selectionMode != null) return;"));
-    assert.ok(block.includes('Number(currentCastle.id) !== expectedCastleId'));
-    assert.ok(block.includes('Number(game.currentIndex) !== expectedTurnIndex'));
-    assert.ok(block.includes('game.fieldWarManager && game.fieldWarManager.active'));
-    assert.ok(block.includes('!currentBushos.every(b => b.isActionDone)'));
+    const block = turn.slice(turn.indexOf('    checkAllActionsDone() {'));
+    assert.ok(block.includes('game.isProcessingAI || this._allActionsDonePromptTimer'));
+    assert.strictEqual((block.match(/this\.isPlayerTurnContextCurrent\(turnContext\)/g) || []).length, 2);
+    assert.strictEqual((block.match(/this\._hasCompletedCastleActions\(castle\)/g) || []).length, 3);
+    assert.ok(!block.includes('.filter(') && !block.includes('.every('));
     assert.ok(turn.includes('this._cancelAllActionsDonePromptTimer();'), '月/ターン寿命境界で保留確認を破棄する');
 });
 
@@ -16045,10 +16087,11 @@ test('r942 AI通常配置換えは拠点固有の評価値を一計画内で共�
         ...values
     });
     const sourceCastle = makeCastle(1, 8, 0);
-    const targetCastle = makeCastle(2, 0, 800);
+    const targetCastle = makeCastle(2, 1, 800);
     const castles = [sourceCastle, targetCastle];
+    let politicsReads = 0;
     const bushos = Array.from({ length: 7 }, (_, i) => ({
-        id: i + 100, politics: 75, charm: 75, isCommander: false
+        id: i + 100, get politics() { politicsReads++; return 75; }, charm: 75, isCommander: false
     }));
     const game = { month: 1, playerClanId: 9, aiOperationManager: { operations: { 1: { 0: {} } } },
         getProvince: () => ({ statusEffects: [] }) };
@@ -16068,7 +16111,8 @@ test('r942 AI通常配置換えは拠点固有の評価値を一計画内で共�
         get() { scaleReads++; return originalScale; }
     });
     const first = staffing.planMoveAction(sourceCastle, bushos);
-    assert.ok(first && first.length > 0 && first[0].targetId === 2, '実際の移動候補が成立する条件で確認する');
+    assert.ok(first && first.length > 0 && first[0].targetId === 2 && first[0].score >= 350, '留守居ではなく通常の移動候補が成立する条件で確認する');
+    assert.strictEqual(politicsReads, bushos.length, '候補武将ごとに能力を一度だけ計算する');
     assert.ok(scaleReads < bushos.length, '移動先の規模を武将ごとに再計算しない');
 
     const readsBeforeNoCandidate = scaleReads;
@@ -23677,13 +23721,13 @@ test('r518 途中年代補正はシナリオ世代が有効な場合だけ従来
 });
 
 // r519: 全武将行動済み確認も「表示時の拠点ターン」でのみ確定できる。
-function createAllActionsDoneConfirmationFixture() {
+function createAllActionsDoneConfirmationFixture({ beforeDisplay = null } = {}) {
     let scheduled = null;
     const ctx = createContext({
         setTimeout(callback) { scheduled = callback; return 99; },
         clearTimeout() {}
     });
-    ctx.window.GameConstants = { BushoStatus: { ACTIVE: 'active' } };
+    loadScript(ctx, 'js/constants.js');
     loadScript(ctx, 'js/turn_manager.js');
     const castleA = { id: 10, ownerClan: 1, isDone: false };
     const castleB = { id: 11, ownerClan: 1, isDone: false };
@@ -23706,9 +23750,10 @@ function createAllActionsDoneConfirmationFixture() {
     game.turnManager = manager;
     manager.checkAllActionsDone();
     assert.strictEqual(typeof scheduled, 'function', '行動済み確認を予約した');
+    if (beforeDisplay) beforeDisplay({game, manager, busho});
     scheduled();
-    assert.strictEqual(typeof confirm, 'function', '確認画面を提示した');
-    return { game, manager, castleA, castleB, confirm, getFinished: () => finished };
+    if (!beforeDisplay) assert.strictEqual(typeof confirm, 'function', '確認画面を提示した');
+    return { game, manager, castleA, castleB, busho, confirm, getFinished: () => finished };
 }
 
 test('r519 行動済み確認の表示後に別拠点ターンへ進んでも旧確認から終了しない', () => {
@@ -23744,6 +23789,27 @@ test('r519 行動済み確認が同じ有効ターンで確定された場合は
     const { confirm, getFinished } = createAllActionsDoneConfirmationFixture();
     confirm();
     assert.strictEqual(getFinished(), 1);
+});
+
+test('行動済み確認は現役の自家武将だけを数え、表示前・確定前の未行動を再判定する', () => {
+    const fixture = createAllActionsDoneConfirmationFixture();
+    const {game, manager, castleA, busho, confirm, getFinished} = fixture;
+    let reads = 0;
+    const other = {clan: 2, status: 'active', get isActionDone() { throw new Error('他家武将'); }};
+    const ronin = {clan: 1, status: 'ronin', get isActionDone() { throw new Error('非現役'); }};
+    const later = {clan: 1, status: 'active', get isActionDone() { reads++; return true; }};
+    game.getCastleBushos = () => [other, ronin];
+    assert.strictEqual(manager._hasCompletedCastleActions(castleA), false);
+    game.getCastleBushos = () => [other, ronin, busho, later];
+    assert.strictEqual(manager._hasCompletedCastleActions(castleA), true);
+    assert.strictEqual(reads, 1);
+    busho.isActionDone = false;
+    assert.strictEqual(manager._hasCompletedCastleActions(castleA), false);
+    assert.strictEqual(reads, 1, '未行動を見つけた時点で打ち切る');
+    confirm();
+    assert.strictEqual(getFinished(), 0, '表示後の名簿状態を再確認');
+    const pending = createAllActionsDoneConfirmationFixture({beforeDisplay: ({busho}) => {busho.isActionDone = false;}});
+    assert.strictEqual(pending.confirm, null, '予約後に未行動となった場合は表示しない');
 });
 
 // r520: 手動［命令終了］もr519自動確認と同じターン同一性の正本を使う。
@@ -29875,6 +29941,17 @@ test('r618 AI軍団新設は新国主と随伴予定者を移した後の留守�
     assert.ok(takagi.achievementTotal >= 1000, '通常の合戦功績で国主候補となる');
     game.castleManager = Object.assign(new (vm.runInContext('CastleManager', ctx))(game), game.castleManager);
     game.getLegionByClanNo = (clan, no) => game.legions.find(l => Number(l.clanId) === Number(clan) && Number(l.legionNo) === Number(no));
+    // 兵力条件の境界では、新国主の名簿検索・相対評価に進まず見送る。
+    const direct = game.getClanCastles(1).filter(c => c.legionId === 0);
+    const originalSoldiers = direct.map(c => c.soldiers);
+    direct.forEach((c, i) => { c.soldiers = i === 0 ? 20000 : 0; });
+    const originalGetClanBushos = game.getClanBushos;
+    let rosterReads = 0;
+    game.getClanBushos = id => { rosterReads++; return originalGetClanBushos(id); };
+    assert.strictEqual(staffing.createNewLegionIfNeeded(1), false, '直轄兵力20000は新設不可');
+    assert.strictEqual(rosterReads, 0, '不足時に国主候補の名簿を取得しない');
+    game.getClanBushos = originalGetClanBushos;
+    direct.forEach((c, i) => { c.soldiers = originalSoldiers[i]; });
     assert.strictEqual(staffing.createNewLegionIfNeeded(1), false, '単独城主の移出で無人化する場合は新設しない');
     assert.strictEqual(takagi.castleId, 57);
     assert.strictEqual(narumi.castellanId, takagi.id, '元の城主を保持');
@@ -48204,14 +48281,15 @@ test('月次AI外交の直接隣接走査を一回にし、候補順・乱数・
     assert.strictEqual(rerun.rolls,changed.rolls);
 });
 
-test('AI人員配置の同期拠点評価は隣接一覧を一度だけ取得する', () => {
+test('AI人員配置の同期拠点評価は隣接一覧と相手勢力の外交判定を一度だけ取得する', () => {
     const ctx = createContext();
     loadScript(ctx, 'js/map_graph.js');
     loadScript(ctx, 'js/ai_staffing.js');
     const Staffing = vm.runInContext('AIStaffing', ctx), Graph = vm.runInContext('MapGraphService', ctx);
     const castles = [[1,4,[2]],[2,4,[3]],[3,4,[5,6]],[4,4,[]],[5,8,[]],[6,9,[]]].map(([id,ownerClan,adjacentCastleIds]) => ({id,ownerClan,adjacentCastleIds,soldiers:100,defense:100,maxDefense:300,kokudaka:200,maxKokudaka:300,commerce:200,maxCommerce:300}));
     let allied = false;
-    const game = {castles,month:1,getCastle:id=>castles.find(c=>c.id===id),getClanCastles:id=>castles.filter(c=>c.ownerClan===id),getDaimyoHomeCastle:()=>castles[0],getRelation:(_,id)=>({status:id===9||allied?'同盟':'敵対'}),diplomacyManager:{isNonAggression:s=>s==='同盟'}};
+    const relationReads = [];
+    const game = {castles,month:1,getCastle:id=>castles.find(c=>c.id===id),getClanCastles:id=>castles.filter(c=>c.ownerClan===id),getDaimyoHomeCastle:()=>castles[0],getRelation:(_,id)=>{relationReads.push(id);return {status:id===9||allied?'同盟':'敵対'};},diplomacyManager:{isNonAggression:s=>s==='同盟'}};
     game.mapGraph = new Graph(game);
     const read = game.mapGraph.getAdjacentCastles.bind(game.mapGraph), reads=[];
     game.mapGraph.getAdjacentCastles = c=>{reads.push(c.id);return read(c);};
@@ -48219,14 +48297,17 @@ test('AI人員配置の同期拠点評価は隣接一覧を一度だけ取得す
     staff.clearCacheIfNeeded();
     const roles = staff.evaluateCastles(4);
     assert.deepStrictEqual(Array.from(roles,([id,d])=>[id,d.role,d.isBase,d.militaryImportance,d.dangerLevel,d.economicValue,d.receiverScore,d.totalScore]),[[1,'後方拠点',true,0,0,10,535,10],[2,'準前線拠点',false,0,0,10,550,10],[3,'前線拠点',false,10,20,10,545,40],[4,'後方拠点',false,0,0,10,520,10]]);
+    assert.deepStrictEqual(relationReads,[8,9],'前線・準前線で相手勢力ごとに一度だけ取得');
     assert.strictEqual(reads.length,4,'同一評価中の一覧取得回数');
     assert.strictEqual(new Set(reads).size,4);
     assert.strictEqual(staff.evaluateCastles(4),roles);
     assert.strictEqual(reads.length,4);
-    game.month++; allied=true; reads.length=0;
+    assert.deepStrictEqual(relationReads,[8,9]);
+    game.month++; allied=true; reads.length=0; relationReads.length=0;
     staff.clearCacheIfNeeded();
     assert.deepStrictEqual(Array.from(staff.evaluateCastles(4).values(),d=>d.role),['後方拠点','後方拠点','後方拠点','後方拠点']);
     assert.strictEqual(reads.length,4);
+    assert.deepStrictEqual(relationReads,[8,9], '翌月は外交を再取得する');
 });
 
 test('r1035 共通BIN・地理画像は初回だけ取得し、別シナリオ/復元で共有する', async () => {
@@ -49105,6 +49186,123 @@ test('月次官位候補は大名・国主の個別条件と授与・返還直�
     assert.deepStrictEqual(ids(lord,4,100,450),[46]);
     commander.achievementTotal=29;
     assert.deepStrictEqual(ids(commander,9,100,450,4),[]);
+});
+
+
+test('月次官位候補がない場合の在庫と領国の不要照会を省き、在庫変動と国主叙任を維持する', () => {
+    let sets=0, clanReads=0, castleReads=0, draws=0;
+    const math=Object.create(Math);math.random=()=>{draws++;return 0;};
+    class CountSet extends Set { constructor(values){super(values);sets++;} }
+    const ctx=createContext({Set:CountSet,Math:math});
+    loadScript(ctx,'js/constants.js');loadScript(ctx,'js/courtRank_system.js');
+    const Court=vm.runInContext('CourtRankSystem',ctx);
+    const leader={id:10,clan:2,isDaimyo:true,status:'active',courtRankIds:[40],fullName:'当主'};
+    const commander={id:11,clan:2,isCommander:true,status:'active',courtRankIds:[80],fullName:'国主',castleId:3,achievementTotal:100};
+    const clan={id:2,leaderId:10,basePrestige:0,courtContribution:0};
+    const castle={id:3,province:'美濃国'},logs=[];
+    const game={clans:[clan],bushos:[leader,commander],castles:[castle],getBusho:()=>leader,getClanBushos:()=>[leader,commander],
+        getClanCastles:()=>{clanReads++;return [castle];},getCastle:()=>{castleReads++;return castle;},ui:{log:(...args)=>logs.push(args)}};
+    const ranks=[{id:40,rankNo:4,necessaryPrestige:10,rankName2:'旧官位'},
+        {id:60,rankNo:6,necessaryPrestige:20,rankName2:'美濃守'},
+        {id:61,rankNo:6,necessaryPrestige:20,rankName2:'越前守'},
+        {id:80,rankNo:8,necessaryPrestige:10,rankName2:'旧官位二'}];
+    const court=new Court(game);court.setRankData(ranks);sets=0;
+    assert.strictEqual(court.processMonthlyPromotions().length,0);
+    assert.deepStrictEqual([sets,clanReads,castleReads,draws],[0,0,0,0]);
+    clan.basePrestige=100;clan.courtContribution=100;
+    // 大名は昇格なしでも、既存官位に基づく国主の昇格を省略しない。
+    assert.strictEqual(court.processMonthlyPromotions().length,1);
+    assert.deepStrictEqual(commander.courtRankIds,[80,60]);
+    assert.deepStrictEqual([sets,clanReads,castleReads,draws],[1,0,1,1]);
+    assert.ok(!court.availableRanks.includes(60));court.returnRank(60);
+    assert.ok(court._collectPromotionCandidates({id:12,isCommander:true,achievementTotal:100},8,100,100,4).some(r=>r.id===60));
+    assert.strictEqual(logs.length,1);
+});
+
+test('AI居城移転の人口帯と軍団新設の代表選定は元の候補順・同点優先を保つ', () => {
+    const ctx = createContext();loadScript(ctx,'js/constants.js');loadScript(ctx,'js/ai_staffing.js');
+    const Staffing=vm.runInContext('AIStaffing',ctx);
+    const from={id:1,ownerClan:2,legionId:0,provinceId:1,population:10000,maxKokudaka:100,maxDefense:500,kokudaka:100,defense:500};
+    const a={...from,id:2,population:20000,defense:499,maxKokudaka:1000,kokudaka:1000};
+    const b={...a,id:3,population:10000,defense:500};
+    const c={...a,id:4,population:20000,defense:500};
+    const leader={id:10,castleId:1,isDaimyo:true,clan:2};
+    const guard={id:11,clan:2,status:'active'};
+    let destination=0,reachable=[from,a,b];
+    const game={getProvince:()=>null,aiOperationManager:{operations:{}},getCastleBushos:()=>[guard],
+        getClan:()=>null,affiliationSystem:{moveCastleGroup:(_,id)=>{destination=id;}}};
+    const staffing=new Staffing(game);staffing._getReachableOwnCastles=()=>reachable;
+    assert.strictEqual(staffing.relocateDaimyo(from,leader),true);assert.strictEqual(destination,3,'防御500未満の2万帯だけでは1万帯を排除しない');
+    reachable=[from,a,b,c];assert.strictEqual(staffing.relocateDaimyo(from,leader),true);assert.strictEqual(destination,4,'2万帯に防御500があれば2万帯を優先');
+    const d={...c,id:5};reachable=[from,d,c];staffing.relocateDaimyo(from,leader);assert.strictEqual(destination,5,'同点は到達順');
+    const source=read('js/ai_staffing.js');
+    const section=source.slice(source.indexOf('        // 新国主の選定'),source.indexOf('        // 対象城の選定'));
+    const select=vm.runInContext('(function(clanId){'+section+';return newCommander.id;})',ctx);
+    const member=(id,factionId,achievementTotal,isFactionLeader=false)=>({id,factionId,achievementTotal,isFactionLeader,status:'active'});
+    let roster=[member(1,1,2000,true),member(2,2,3000,true),member(3,1,0),member(4,1,0)];
+    const pick=()=>select.call({game:{getClanBushos:()=>roster}},2);
+    assert.strictEqual(pick(),1,'派閥人数を功績より優先');
+    roster.push(member(5,2,0),member(6,2,0));assert.strictEqual(pick(),2,'人数同点は功績優先');
+    roster[0].achievementTotal=3000;assert.strictEqual(pick(),1,'人数と功績の同点は名簿順');
+    roster.forEach(b=>b.isFactionLeader=false);assert.strictEqual(pick(),1,'一般候補の同点も名簿順');
+    roster[1].achievementTotal=4000;assert.strictEqual(pick(),2);
+});
+
+test('AI人事の能力分類は現役限定・順位境界・特化判定・月次キャッシュを維持する', () => {
+    const ctx = createContext();loadScript(ctx,'js/constants.js');loadScript(ctx,'js/ai_staffing.js');
+    const Staffing = vm.runInContext('AIStaffing',ctx);
+    const member = (id, stats, status='active') => ({id,status,leadership:stats[0],strength:stats[1],politics:stats[2],diplomacy:stats[3],intelligence:stats[4]});
+    const roster = [member(1,[100,100,100,100,100]),member(2,[100,100,100,100,100]),
+        member(3,[10,10,10,10,100]),member(4,[50,50,50,50,50]),member(5,[10,10,10,10,10]),
+        member(6,[999,999,999,999,999],'dead')];
+    const game = {month:1,getClanBushos: id => id===1 ? roster : []};
+    const staffing = new Staffing(game);
+    staffing.clearCacheIfNeeded();
+    const types = staffing.evaluateBushos(1);
+    assert.deepStrictEqual(Array.from(types.keys()),[1,2,3,4,5]);
+    const expect = (id, mainType, isSpecialist) => {assert.strictEqual(types.get(id).mainType,mainType);assert.strictEqual(types.get(id).isSpecialist,isSpecialist);};
+    expect(1,'万能型',true);expect(2,'万能型',true);expect(3,'バランス型',true);expect(4,'バランス型',false);expect(5,'無能型',false);
+    assert.strictEqual(staffing.evaluateBushos(1),types);
+    assert.strictEqual(staffing.evaluateBushos(2).size,0);
+    game.month=2;staffing.clearCacheIfNeeded();
+    assert.notStrictEqual(staffing.evaluateBushos(1),types);
+});
+
+test('AI通常配置換えの留守居選定は到達順・最低能力同点・単独候補の条件を維持する', () => {
+    const ctx = createContext();loadScript(ctx, 'js/ai_staffing.js');
+    const Staffing = vm.runInContext('AIStaffing', ctx);
+    const makeCastle = (id, count) => ({ id, count, ownerClan: 1, legionId: 0, provinceId: 1,
+        maxKokudaka: 1000, maxCommerce: 1000, kokudaka: 1000, commerce: 1000,
+        maxDefense: 500, defense: 500, peoplesLoyalty: 100, castellanId: 10 });
+    const source = makeCastle(1, 6), first = makeCastle(2, 1), second = makeCastle(3, 0);
+    const castles = [source, first, second];
+    let abilityReads = 0;
+    const member = (id, ability, isCastellan = false) => ({ id, isCastellan, leadership: ability,
+        get strength() { abilityReads++; return ability; }, politics: ability, diplomacy: ability, intelligence: ability, charm: 50 });
+    const leader = member(10, 1), flagged = member(11, 1, true);
+    const high = member(12, 80), low = member(13, 30), tie = member(14, 30), mid = member(15, 50);
+    const roster = [leader, flagged, high, low, tie, mid];
+    const staffing = new Staffing({ month: 2, aiOperationManager: { operations: {} }, getProvince: () => null });
+    staffing._getReachableOwnCastles = () => castles;
+    staffing._getActiveClanBushoCount = c => c.count;
+    staffing.evaluateBushos = () => new Map(roster.map(b => [b.id, { mainType: 'バランス型', isSpecialist: false }]));
+    staffing.evaluateCastles = () => new Map(castles.map(c => [c.id, { totalScore: c === source ? 4000 : 0,
+        role: '後方拠点', isBase: false, receiverScore: 0 }]));
+    staffing.determineClanGoal = () => '内政';
+    // 計画結果の取り出しで能力getterを呼ばない。
+    const pick = available => Array.from(staffing.planMoveAction(source, available), a => ({
+        targetId: a.targetId, score: a.score, movers: Array.from(a.movers, b => b.id) }));
+    assert.deepStrictEqual(pick(roster), [{ targetId: 2, score: 250, movers: [13] }]);
+    assert.strictEqual(abilityReads, 4, '資格のある4名を各1回だけ採点');
+    assert.deepStrictEqual(pick([leader, flagged, high, tie, low, mid]), [{ targetId: 2, score: 250, movers: [14] }]);
+    abilityReads = 0;
+    assert.deepStrictEqual(pick([leader, flagged, high]), [{ targetId: 2, score: 250, movers: [12] }]);
+    assert.strictEqual(abilityReads, 0, '単独候補の比較は不要');
+    assert.deepStrictEqual(pick([leader, flagged]), []);
+    first.count = 2;
+    assert.deepStrictEqual(pick(roster), [{ targetId: 3, score: 250, movers: [13] }]);
+    source.count = 4;
+    assert.deepStrictEqual(pick(roster), []);
 });
 
 Promise.all(pendingTests).then(() => {

@@ -244,12 +244,11 @@ class CourtRankSystem {
     }
 
     // 大名・国主の月次叙任候補を同じ条件で抽出する。
-    // 在庫は直前の授与・返還で変わるため、候補抽出ごとにだけSetを作る。
+    // 在庫は直前の授与・返還で変わるため、資格を満たす官位がある抽出時だけSetを作る。
     _collectPromotionCandidates(busho, currentRankNo, basePrestige, contribution, daimyoRankNo = null) {
-        const available = new Set(this.availableRanks);
+        let available = null;
         const preferredRankIds = this.getPreferredRankIds(busho);
         return this.ranks.filter(r => {
-            if (!available.has(r.id)) return false;
             if (r.rankNo < 4 && !preferredRankIds.includes(r.id)) return false;
             if (this.RANK_IDS_CANDIDATE.includes(r.id)) return false;
             if (r.rankNo >= currentRankNo) return false;
@@ -257,7 +256,9 @@ class CourtRankSystem {
                 if (r.rankNo < daimyoRankNo + 2) return false;
                 if ((busho.achievementTotal || 0) < r.necessaryPrestige) return false;
             }
-            return basePrestige >= r.necessaryPrestige && contribution >= (r.necessaryPrestige * 4.5);
+            if (!(basePrestige >= r.necessaryPrestige && contribution >= (r.necessaryPrestige * 4.5))) return false;
+            if (!available) available = new Set(this.availableRanks);
+            return available.has(r.id);
         });
     }
 
@@ -301,20 +302,23 @@ class CourtRankSystem {
             // ------------------------------------------
             const candidates = this._collectPromotionCandidates(leader, currentMaxRankNo, basePrestige, contribution);
 
-            // 大名家が所有しているお城の国名を集めます
-            const clanCastles = this.game.getClanCastles ? this.game.getClanCastles(clan.id) : [];
-            const ownedProvinces = [];
-            clanCastles.forEach(c => {
-                if (c.province) {
-                    const pName = c.province.replace(/国$/, '');
-                    if (!ownedProvinces.includes(pName)) ownedProvinces.push(pName);
-                }
-            });
+            // 候補がない場合は領国を参照する必要がない。
+            if (candidates.length > 0) {
+                // 大名家が所有しているお城の国名を集めます
+                const clanCastles = this.game.getClanCastles ? this.game.getClanCastles(clan.id) : [];
+                const ownedProvinces = [];
+                clanCastles.forEach(c => {
+                    if (c.province) {
+                        const pName = c.province.replace(/国$/, '');
+                        if (!ownedProvinces.includes(pName)) ownedProvinces.push(pName);
+                    }
+                });
 
-            // 共通の魔法を呼び出して、大名に官位を授与します
-            const newDaimyoRankNo = this.selectAndGrantRank(leader, candidates, ownedProvinces, messages);
-            if (newDaimyoRankNo !== null) {
-                currentMaxRankNo = newDaimyoRankNo;
+                // 共通の魔法を呼び出して、大名に官位を授与します
+                const newDaimyoRankNo = this.selectAndGrantRank(leader, candidates, ownedProvinces, messages);
+                if (newDaimyoRankNo !== null) {
+                    currentMaxRankNo = newDaimyoRankNo;
+                }
             }
 
             // ------------------------------------------
@@ -328,6 +332,7 @@ class CourtRankSystem {
 
                     const cmdrCandidates = this._collectPromotionCandidates(
                         commander, cmdrMaxRankNo, basePrestige, contribution, currentMaxRankNo);
+                    if (cmdrCandidates.length === 0) return;
 
                     // 国主がいるお城の国名を調べます
                     const cmdrProvinces = [];

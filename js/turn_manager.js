@@ -905,55 +905,41 @@ class TurnManager {
         }
     }
 
+    // 空の在城名簿では終了確認を出さない。所属と現役資格を満たす武将だけを判定する。
+    _hasCompletedCastleActions(castle) {
+        let hasActiveBusho = false;
+        for (const busho of this.game.getCastleBushos(castle.id)) {
+            if (busho.clan !== castle.ownerClan || !window.BushoStatusRules.isActive(busho)) continue;
+            if (!busho.isActionDone) return false;
+            hasActiveBusho = true;
+        }
+        return hasActiveBusho;
+    }
+
     checkAllActionsDone() {
         const game = this.game;
-        const c = game.getCurrentTurnCastle();
-        if (!c || Number(c.ownerClan) !== Number(game.playerClanId)) return; 
-    
-        if (game.isProcessingAI) return;
-    
-        const bushos = game.getCastleBushos(c.id).filter(b => b.clan === c.ownerClan && b.status === window.GameConstants.BushoStatus.ACTIVE);
-        
-        if(bushos.length > 0 && bushos.every(b => b.isActionDone)) {
-             // 同じ固定ダイアログへ複数の遅延確認を積まず、100ms後にも同じ拠点・同じターンで
-             // 全員行動済みかを再確認する。旧ターンの確認が戦闘開始後や次の拠点へ遅れて出ないようにする。
-             if (this._allActionsDonePromptTimer) return;
-             const expectedCastleId = Number(c.id);
-             const expectedTurnIndex = Number(game.currentIndex);
-             const turnContext = this.capturePlayerTurnContext();
-             const isExpectedTurn = () => this.isPlayerTurnContextCurrent(turnContext);
-             this._allActionsDonePromptTimer = setTimeout(() => {
-                 this._allActionsDonePromptTimer = null;
-                 if (!isExpectedTurn()) return;
-                 const currentCastle = game.getCurrentTurnCastle();
-                 if (game.phase !== 'game' || game.isProcessingAI || game.selectionMode != null) return;
-                 if (!currentCastle || Number(currentCastle.id) !== expectedCastleId || Number(game.currentIndex) !== expectedTurnIndex) return;
-                 if (Number(currentCastle.ownerClan) !== Number(game.playerClanId) || currentCastle.isDone) return;
-                 if (game.warManager && game.warManager.state && game.warManager.state.active) return;
-                 if (game.fieldWarManager && game.fieldWarManager.active) return;
-                 const currentBushos = game.getCastleBushos(currentCastle.id)
-                     .filter(b => b.clan === currentCastle.ownerClan && b.status === window.GameConstants.BushoStatus.ACTIVE);
-                 if (currentBushos.length === 0 || !currentBushos.every(b => b.isActionDone)) return;
+        const castle = game.getCurrentTurnCastle();
+        if (!castle || Number(castle.ownerClan) !== Number(game.playerClanId)) return;
+        if (game.isProcessingAI || this._allActionsDonePromptTimer) return;
+        if (!this._hasCompletedCastleActions(castle)) return;
 
-                 const nav = game.getNavigatorInfo(currentCastle);
-                 game.ui.showDialog("「すべての武将が行動を終えました。\n今月の命令を終了しますか？」", true, () => {
-                     // 確認を開いた後にもロード・別拠点・翌月へ進めるため、実行直前に再照合する。
-                     if (!isExpectedTurn() || game.isProcessingAI || game.selectionMode != null) return;
-                     if (Number(c.ownerClan) !== Number(game.playerClanId) || c.isDone) return;
-                     if (game.warManager && game.warManager.state && game.warManager.state.active) return;
-                     if (game.fieldWarManager && game.fieldWarManager.active) return;
-                     const remaining = game.getCastleBushos(c.id)
-                         .filter(b => b.clan === c.ownerClan && b.status === window.GameConstants.BushoStatus.ACTIVE);
-                     if (remaining.length === 0 || !remaining.every(b => b.isActionDone)) return;
-                     return game.finishTurn();
-                 }, null, {
-                     leftFace: nav.faceIcon,
-                     leftName: nav.name,
-                     closeBeforeOk: true,
-                     closeBeforeCancel: true
-                 });
-             }, 100);
-        }
+        // 予約・表示・確定で最新名簿を確認する。ターンの同一性と操作資格は手動終了と同じ正本を使う。
+        const turnContext = this.capturePlayerTurnContext();
+        this._allActionsDonePromptTimer = setTimeout(() => {
+            this._allActionsDonePromptTimer = null;
+            if (!this.isPlayerTurnContextCurrent(turnContext) || !this._hasCompletedCastleActions(castle)) return;
+
+            const nav = game.getNavigatorInfo(castle);
+            game.ui.showDialog("「すべての武将が行動を終えました。\n今月の命令を終了しますか？」", true, () => {
+                if (!this.isPlayerTurnContextCurrent(turnContext) || !this._hasCompletedCastleActions(castle)) return;
+                return game.finishTurn();
+            }, null, {
+                leftFace: nav.faceIcon,
+                leftName: nav.name,
+                closeBeforeOk: true,
+                closeBeforeCancel: true
+            });
+        }, 100);
     }
 
 }
