@@ -48919,6 +48919,43 @@ test('続きからの探索は操作権または世代失効で残りの復号�
     }
 });
 
+test('AI迎撃の装備持出しと部隊配分は一致し、無損耗の野戦帰還で在庫が増えない', async () => {
+    for (const stock of [0, 999, 1000, 1500]) for (const sea of [false,true]) {
+        const ctx = createContext({document:{getElementById:()=>null}, SkillManager:{getAptitudeLevel:()=>0}, MapGraphService:{isSeaRoute:()=>sea}, UserSettings:{aiWarNotify:false}});
+        for(const file of ['config','constants','troop_allocation','war','war_effort','field_war']) loadScript(ctx, 'js/'+file+'.js');
+        const War=vm.runInContext('WarManager',ctx), Field=vm.runInContext('FieldWarManager',ctx);
+        const defenders=Array.from({length:5},(_,i)=>({id:i+20,name:'守将'+i,clan:2,belongKunishuId:0,status:'active',leadership:90,strength:90,intelligence:90,isCastellan:i===0}));
+        const atk={id:1,name:'攻城',ownerClan:1,soldiers:2000,rice:5000,horses:0,guns:0};
+        const def={id:2,name:'守城',ownerClan:2,soldiers:5000,rice:10000,horses:stock,guns:stock,defense:0,castellanId:20};
+        const attacker={id:10,name:'攻将',leadership:80,strength:80,intelligence:80};
+        let completed=0, fieldStarted=0, endResult;
+        const game={phase:'game',year:1560,month:4,playerClanId:99,getClan:()=>null,getProvince:()=>null,getDaimyoHomeCastle:()=>null,getBusho:id=>defenders.find(b=>b.id===id),getCastleBushos:()=>defenders,ui:{log(){},restoreAIGuard(){},restoreAIGuardText(){},resumeMainMapAfterBattle(){}},finishTurn(){throw Error('unexpected finishTurn');}};
+        const war=new War(game);game.warManager=war;
+        war.checkDefenderSelfReinforcement=(_c,cb)=>cb(null);war.checkDefenderReinforcement=(_c,_id,cb)=>cb();
+        war.endWar=won=>{completed++;endResult=won;};
+        const field=Object.create(Field.prototype);game.fieldWarManager=field;field.game=game;
+        field.releaseFieldWarVisualResources=()=>{};
+        field.startFieldWar=(state,onComplete)=>{
+            fieldStarted++;
+            Object.assign(field,{active:true,_fieldWarGeneration:1,warState:state,onComplete,retreatedUnits:[],groupStats:{},units:[...state.atkAssignments.map(a=>({...a,isAttacker:true,bushoId:a.busho.id})),...state.defAssignments.map(a=>({...a,isAttacker:false,bushoId:a.busho.id}))].filter(a=>a.soldiers>0)});
+        };
+        await war.startWar(atk,def,[attacker],1000,2000);
+        for(let i=0;i<20&&!fieldStarted;i++) await Promise.resolve();
+        assert.strictEqual(fieldStarted,1,'AI迎撃から実野戦入口へ到達');
+        const s=war.state, carried=stock<1000?0:stock;
+        assert.strictEqual(s.defender.fieldHorses,carried);assert.strictEqual(s.defender.fieldGuns,carried);
+        const used=type=>s.defAssignments.filter(a=>a.troopType===type).reduce((sum,a)=>sum+a.soldiers,0);
+        const horses=used('kiba'),guns=used('teppo');
+        // 本物の終了・帰還コールバックを実行。損耗なしの境界条件では元の在庫へ戻る。
+        await field.endFieldWar('attacker_lose');
+        assert.strictEqual(completed,1);assert.strictEqual(endResult,false);
+        assert.strictEqual(def.soldiers,5000);assert.strictEqual(def.rice,10000);
+        assert.deepStrictEqual([def.horses,def.guns],[stock,stock],`無損耗帰還 stock=${stock} sea=${sea}`);
+        assert.ok(horses<=(sea?0:carried)&&guns<=carried,'持ち出しを超えて装備しない');
+        if(stock>=1000) assert.ok(guns+horses>0,'基準を満たす装備の配備を維持');
+    }
+});
+
 Promise.all(pendingTests).then(() => {
     console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);
     if (failed > 0) process.exit(1);

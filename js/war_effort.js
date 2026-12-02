@@ -1400,11 +1400,11 @@ Object.assign(WarManager.prototype, {
                             
                             this.setLeaderToFront(defBushos);
                             
-                            const handleDefDivide = (callback) => {
+                            const handleDefDivide = (defHorses, defGuns, callback) => {
                                 let finalDefAssignments = [];
                                 const finishDef = () => {
                                     const deploySoldiers = TroopAllocationService.clampArmySoldiers(defCastle.soldiers, defBushos, defCastle.soldiers);
-                                    const mainAssigns = this.autoDivideSoldiers(defBushos, deploySoldiers, defCastle.horses || 0, defCastle.guns || 0, false, false, true);
+                                    const mainAssigns = this.autoDivideSoldiers(defBushos, deploySoldiers, defHorses, defGuns, false, false, true);
                                     callback(mainAssigns.concat(finalDefAssignments));
                                 };
                                 const processNextDef = () => {
@@ -1475,7 +1475,8 @@ Object.assign(WarManager.prototype, {
                                 const defHorses = (defCastle.horses || 0) < defCastle.soldiers * 0.2 ? 0 : (defCastle.horses || 0);
                                 const defGuns = (defCastle.guns || 0) < defCastle.soldiers * 0.2 ? 0 : (defCastle.guns || 0);
 
-                                handleDefDivide((finalDefAssignments) => {
+                                // 本隊の配備は持ち出す装備数と同じ値を使う。拠点に残す装備は配備しない。
+                                handleDefDivide(defHorses, defGuns, (finalDefAssignments) => {
                                     handleAtkDivide(finalDefAssignments, (defAssigns, finalAtkAssignments) => {
                                         onResult('field', defAssigns, defCastle.rice, finalAtkAssignments, defHorses, defGuns);
                                     });

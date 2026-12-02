@@ -3179,7 +3179,8 @@ async function validateMonthlySavePresentation(cdp) {
             const g=ui.aiGuard,modal=document.getElementById('dialog-modal'),visible=()=>!g.classList.contains('hide-text')&&g.style.opacity!=='0';
             const frame=()=>new Promise(r=>requestAnimationFrame(r));
             ui.showProcessingStatus('月初準備中...');const monthStartImmediate=visible();await frame();const initialFrame=performance.now();await ui.waitForAIProgressMinimum();const monthStartMs=performance.now()-initialFrame;ui.updateAIProgress(1,2);const changed=g.textContent.includes('思考中')&&visible();
-            await sleep(330);const longReady=ui.waitForAIProgressMinimum()===null;
+            // 進捗への切替で表示開始時刻は次の描画に確定する。公開操作の時刻ではなくその描画から計測する。
+            await frame();await sleep(330);const longReady=ui.waitForAIProgressMinimum()===null;
             ui.showProcessingStatus('月末処理中...');await frame();const endFrame=performance.now();ui.showDialog('月末イベント',false);let dialogsDone=false;const dialogWait=ui.waitForDialogs().then(()=>{dialogsDone=true;});await sleep(30);const kept=modal.classList.contains('hidden')&&visible()&&!dialogsDone;
             for(let i=0;i<80&&modal.classList.contains('hidden');i++)await sleep(10);const endMs=performance.now()-endFrame;const opened=!modal.classList.contains('hidden')&&!visible();document.getElementById('dialog-btn-ok').click();
             for(let i=0;i<150&&!modal.classList.contains('hidden');i++)await sleep(10);const resumed=modal.classList.contains('hidden')&&visible()&&g.textContent==='月末処理中...';await frame();const resumeFrame=performance.now();await ui.waitForAIProgressMinimum();const resumeMs=performance.now()-resumeFrame;await dialogWait;
