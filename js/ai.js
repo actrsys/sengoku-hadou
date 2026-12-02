@@ -1792,6 +1792,7 @@ class AIEngine {
 
             // --- 候補となる行動の点数（スコア）をつける表を作ります ---
             let actions = [];
+            const canTrade = tradeCount < 5;
 
             // ★追加：城主の智謀によって、城の状況を「十分足りている」と高めに見誤る魔法です！
             let maxError = 0;
@@ -1860,7 +1861,7 @@ class AIEngine {
                 canBuyEq = true;
             }
 
-            if (canBuyEq && availableGold >= 500 && tradeCount < 5) {
+            if (canBuyEq && availableGold >= 500 && canTrade) {
                 // ① 自領で「道が繋がっている範囲」のお城にある、軍馬・鉄砲・兵士の合計を数えます（飛び地対策）
                 // ★さっき作ったリストを使って、パパッと数えちゃいます！
                 let totalHorses = 0;
@@ -2105,71 +2106,41 @@ class AIEngine {
                 a.score *= (0.9 + Math.random() * 0.2);
             });
 
-            // 8. 兵糧売却の判断
-            // ★修正：無駄売りを防ぐため、判断基準を3.0倍にし、残すラインを徴兵基準と同じ2.5倍にします
-            const sellTargetRice = Math.floor(baseSoldiers * 3.0);
-            const sellSafeRice = Math.floor(baseSoldiers * 2.5);
-            // 変更：徴兵の金銭感覚と合わせるため、ここも「1.5」に下げます！
-            // これで、無駄にお米を売りすぎるのを防ぎます。
-            const targetGold = Math.floor(baseSoldiers * 1.5);
-            
-            const shortageGold = Math.max(0, targetGold - castle.gold);
-            const surplusRice = Math.max(0, castle.rice - sellTargetRice);
-            
-            // 兵士が0人の時などにエラーにならないよう、分母に+1をしておきます
-            const surplusRate = surplusRice / (sellTargetRice + 1);
-            
-            let sellScore = 200 * Math.pow(surplusRate, 2) + 100 * surplusRate;
-            
-            const goldShortageRate = shortageGold / (targetGold + 1);
-            sellScore *= (1 + goldShortageRate);
-            
-            // marketRate は「金1で得られる兵糧量」。値が低いほど米が高く売れるため、売却スコアを上げます。
-            const standardRate = window.MainParams.Economy.TradeRateBase;
-            sellScore *= (standardRate / Math.max(0.01, baseRiceRate));
-            
-            // 安全ラインを下回っていたら、絶対に売りません
-            if (castle.rice <= sellSafeRice) {
-                sellScore = 0;
-            }
-            
-            // ★変更：最大5回までの制限を追加
-            if (sellScore > 30 && tradeCount < 5) {
-                actions.push({ type: 'sell_rice', stat: 'politics', score: sellScore, cost: 0 }); 
-            }
-            
-            // ===== 基本パラメータ =====
-            // ★修正：無駄買いを防ぎ、売却ラインと合わせるため3.0倍にします
-            const targetRice = Math.floor(baseSoldiers * 3.0);
-            const minRice = Math.floor(baseSoldiers * 0.3);
-            const shortage = Math.max(0, targetRice - castle.rice);
-            // 目標が0の時はエラーにならないように0にします
-            const shortageRate = targetRice > 0 ? shortage / targetRice : 0;
+            // 8. 兵糧売買の判断。装備購入と共通の取引回数上限に達したら採点不要。
+            if (canTrade) {
+                const targetRice = Math.floor(baseSoldiers * 3.0);
+                const sellSafeRice = Math.floor(baseSoldiers * 2.5);
+                const targetGold = Math.floor(baseSoldiers * 1.5);
+                const shortageGold = Math.max(0, targetGold - castle.gold);
+                const surplusRice = Math.max(0, castle.rice - targetRice);
+                const surplusRate = surplusRice / (targetRice + 1);
+                let sellScore = 200 * Math.pow(surplusRate, 2) + 100 * surplusRate;
+                const goldShortageRate = shortageGold / (targetGold + 1);
+                sellScore *= (1 + goldShortageRate);
 
-            // ===== 兵糧スコア =====
-            let riceScore = 200 * Math.pow(shortageRate, 2) + 100 * shortageRate;
+                // 相場は金1あたりの兵糧量。低いほど売却優先度を上げる。
+                const standardRate = window.MainParams.Economy.TradeRateBase;
+                sellScore *= (standardRate / Math.max(0.01, baseRiceRate));
+                if (castle.rice <= sellSafeRice) sellScore = 0;
+                if (sellScore > 30) {
+                    actions.push({ type: 'sell_rice', stat: 'politics', score: sellScore, cost: 0 });
+                }
 
-            // 飢餓ブースト
-            if (castle.rice < minRice) {
-                riceScore = 1000;
-            }
+                const minRice = Math.floor(baseSoldiers * 0.3);
+                const shortage = Math.max(0, targetRice - castle.rice);
+                const shortageRate = targetRice > 0 ? shortage / targetRice : 0;
+                let riceScore = 200 * Math.pow(shortageRate, 2) + 100 * shortageRate;
+                // 飢餓時は優先し、十分な兵糧があれば無駄買いを抑える。
+                if (castle.rice < minRice) riceScore = 1000;
+                if (castle.rice >= castle.soldiers * 1.3) riceScore *= 0.2;
 
-            // ===== ヒステリシス代替 =====
-            if (castle.rice >= castle.soldiers * 1.3) {
-                riceScore *= 0.2; // 強制的に優先度を落とす
-            }
-
-            // ===== 所持金補正 =====
-            const buyableAmount = castle.gold * buyActualRate; // 金1で得られる兵糧量から購入可能量を計算
-            const fillRate = Math.min(1, buyableAmount / (shortage + 1));
-            const goldMod = 0.5 + 0.5 * fillRate;
-
-            const finalRiceScore = riceScore * goldMod;
-
-            // ===== 購入判断 =====
-            if (finalRiceScore > 30 && tradeCount < 5) {
-                // ここでは点数をつけて「買いに行きたい！」と手を挙げるだけです
-                actions.push({ type: 'buy_rice', stat: 'politics', score: finalRiceScore, cost: 0 }); 
+                const buyableAmount = castle.gold * buyActualRate;
+                const fillRate = Math.min(1, buyableAmount / (shortage + 1));
+                const goldMod = 0.5 + 0.5 * fillRate;
+                const finalRiceScore = riceScore * goldMod;
+                if (finalRiceScore > 30) {
+                    actions.push({ type: 'buy_rice', stat: 'politics', score: finalRiceScore, cost: 0 });
+                }
             }
 
             // ★ここから変更：「お使いメモ（一括輸送）」を作って、まとめて1回で運ぶ魔法です！
@@ -2435,7 +2406,7 @@ class AIEngine {
             }
 
             // ★12. 褒美（承認欲求がたまっている、または忠誠度が低い武将がいる場合）
-            let rewardTargets = [];
+            let rewardTarget = null;
             // ★選ばれた人の中で「一番低い忠誠度」を覚えておく箱です！
             let minLoyaltyForReward = 100;
             
@@ -2454,16 +2425,9 @@ class AIEngine {
                 if ((b.recognitionNeed || 0) < 0) {
                     continue; // マイナスの人は飛ばして、次の人の順番に行きます！
                 }
-                // ① 承認欲求(recognitionNeed)がたまっている場合
-                if ((b.recognitionNeed || 0) > 30) { 
-                    rewardTargets.push(b);
-                    // 忠誠度の低さをチェックして箱を更新します
-                    if (b.loyalty < minLoyaltyForReward) minLoyaltyForReward = b.loyalty;
-                    continue; // この人はもうリストに入れたので、次の人へ
-                }
-                
-                // ② 忠誠度が95以下の場合（サイコロを振って対象にする魔法です！）
-                if (b.loyalty <= 95) {
+                // 承認欲求が高ければ確定候補。それ以外は従来の忠誠度による抽選を行う。
+                if (!((b.recognitionNeed || 0) > 30)) {
+                    if (!(b.loyalty <= 95)) continue;
                     // ★修正：基礎確率を少し上げました！(95で2%、70以下で20%)
                     let prob = 20; // 70以下の時は問答無用で20%
                     if (b.loyalty > 70) {
@@ -2482,15 +2446,27 @@ class AIEngine {
                     // 全部を足して最終的な確率を出します
                     let finalProb = prob + dutyMod + affinityMod;
                     
-                    // 確率のサイコロを振ります！（100面ダイス）
-                    if (Math.random() * 100 < finalProb) {
-                        rewardTargets.push(b);
-                        if (b.loyalty < minLoyaltyForReward) minLoyaltyForReward = b.loyalty;
+                    // 抽選順・消費回数は名簿順のまま維持する。
+                    if (!(Math.random() * 100 < finalProb)) continue;
+                }
+
+                // 行動の優先度は候補全員の最低忠誠、実行対象は城主・忠誠・承認欲求の順。
+                // 同点は先着の名簿順を維持し、候補配列や全件ソートは不要。
+                if (b.loyalty < minLoyaltyForReward) minLoyaltyForReward = b.loyalty;
+                if (!rewardTarget) {
+                    rewardTarget = b;
+                } else {
+                    const isCastellan = b.id === castle.castellanId;
+                    const targetIsCastellan = rewardTarget.id === castle.castellanId;
+                    if (isCastellan !== targetIsCastellan ? isCastellan
+                        : b.loyalty !== rewardTarget.loyalty ? b.loyalty < rewardTarget.loyalty
+                        : (b.recognitionNeed || 0) > (rewardTarget.recognitionNeed || 0)) {
+                        rewardTarget = b;
                     }
                 }
             }
-            
-            if (rewardTargets.length > 0 && availableGold >= window.MainParams.CommandCost.Reward) {
+
+            if (rewardTarget && availableGold >= window.MainParams.CommandCost.Reward) {
                 // ★修正：一番忠誠度が低い武将に合わせて、優先度スコア（やりたさ）を計算します！
                 // 忠誠95なら1点、60以下なら40点になります。
                 let rewardScore = 15; // 承認欲求だけで選ばれた時などの基本点です
@@ -2501,7 +2477,7 @@ class AIEngine {
                     rewardScore = 1 + ((95 - minLoyaltyForReward) / 35) * 39;
                 }
                 
-                actions.push({ type: 'reward', stat: 'none', score: rewardScore, cost: window.MainParams.CommandCost.Reward, targets: rewardTargets });
+                actions.push({ type: 'reward', stat: 'none', score: rewardScore, cost: window.MainParams.CommandCost.Reward, targetBusho: rewardTarget });
             }
             
             // ★13. 計略（スコアは一律低めに設定）
@@ -2667,27 +2643,8 @@ class AIEngine {
 
                 // ★追加：褒美は「実行する武将（doer）」を必要としない特別な行動です！
                 if (action.type === 'reward') {
-                    // ★変更：城主を最優先し、次に忠誠度が低い人、最後に承認欲求が高い人を1人選びます
-                    action.targets.sort((a, b) => {
-                        // ① まずは「このお城の城主かどうか」をチェックして、城主を一番前に並べます
-                        const aIsCastellan = (a.id === castle.castellanId) ? 1 : 0;
-                        const bIsCastellan = (b.id === castle.castellanId) ? 1 : 0;
-                        if (bIsCastellan !== aIsCastellan) {
-                            return bIsCastellan - aIsCastellan;
-                        }
+                    const targetBusho = action.targetBusho;
 
-                        // ② 次に、忠誠度の低さを比べます（忠誠度が低い人が先に来ます）
-                        if (a.loyalty !== b.loyalty) {
-                            return a.loyalty - b.loyalty;
-                        }
-
-                        // ③ 忠誠度も同じなら、最後は承認欲求の大きさを比べます
-                        const aAchieve = a.recognitionNeed || 0;
-                        const bAchieve = b.recognitionNeed || 0;
-                        return bAchieve - aAchieve; 
-                    });
-                    const targetBusho = action.targets[0];
-                    
                     if (availableGold >= window.MainParams.CommandCost.Reward) {
                         castle.gold -= window.MainParams.CommandCost.Reward;
                         // ★修正：新しく作った一元化の魔法を呼び出して、忠誠度アップと承認欲求ダウンをまとめて行います！

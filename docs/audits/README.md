@@ -1,3 +1,7 @@
+- [r1080 Web版初回起動の最新版確認・自動切替](./r1080_web_startup_release_check_2026-12-03.md)
+- [r1079 AI内政の取引上限判定共通化・最新版確認規則](./r1079_ai_domestic_trade_cap_2026-12-02.md)
+- [r1078 AI内政の褒美対象一回選定](./r1078_ai_domestic_reward_selection_2026-12-02.md)
+- [r1077 AI軍団目的の防衛対象選別](./r1077_ai_staffing_goal_selection_2026-12-02.md)
 - [r1076 通常配置換えの拠点基本点再利用・配布フォントフォルダ復元](./r1076_ai_staffing_base_score_reuse_2026-12-02.md)
 - [r1075 通常配置換えの人数採点再利用](./r1075_ai_staffing_move_count_score_reuse_2026-12-02.md)
 - [r1074 通常配置換え不成立時の採点省略](./r1074_ai_staffing_impossible_move_2026-12-02.md)

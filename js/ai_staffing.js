@@ -802,25 +802,30 @@ class AIStaffing {
         if (this.evaluationCache[cacheKey].goal) return this.evaluationCache[cacheKey].goal;
 
         const roles = this.evaluateCastles(clanId);
-        let goal = '集結';
-        
-        // 根拠地が危険かチェック
         let isBaseInDanger = false;
         let isFrontPushed = false;
 
-        roles.forEach((data, cId) => {
+        // 防衛条件を満たす評価だけ、現在の軍団所属を正本から確認する。
+        // 根拠地防衛は最優先なので成立後に他拠点を調べる必要はない。
+        for (const [cId, data] of roles) {
+            const baseDanger = data.isBase && data.dangerLevel > 30;
+            const frontDanger = !isFrontPushed && data.role === '前線拠点' && data.dangerLevel > 50;
+            if (!baseDanger && !frontDanger) continue;
             const c = this.game.getCastle(cId);
-            if (c && Number(c.legionId) === Number(legionId)) {
-                if (data.isBase && data.dangerLevel > 30) isBaseInDanger = true;
-                if (data.role === '前線拠点' && data.dangerLevel > 50) isFrontPushed = true;
+            if (!c || Number(c.legionId) !== Number(legionId)) continue;
+            if (baseDanger) {
+                isBaseInDanger = true;
+                break;
             }
-        });
+            if (frontDanger) isFrontPushed = true;
+        }
 
         // 作戦システムで攻撃準備中かチェック
         const clanOps = this.game.aiOperationManager.operations[clanId];
         const myOperation = clanOps ? clanOps[legionId] : null;
         const isPreparingAttack = (myOperation && myOperation.type === '攻撃');
 
+        let goal;
         if (isBaseInDanger) {
             goal = '防衛（根拠地）';
         } else if (isFrontPushed) {

@@ -16154,6 +16154,41 @@ test('r942 AI通常配置換えは拠点固有の評価値を一計画内で共�
     assert.notStrictEqual(second[0].score, originalScore, '次の配置計画では変化した拠点値を評価する');
 });
 
+test('AI軍団目的は根拠地防衛・前線防衛・攻撃準備・内政の優先順と月次評価を維持する', () => {
+    const ctx = createContext();
+    loadScript(ctx, 'js/ai_staffing.js');
+    const Staffing = vm.runInContext('AIStaffing', ctx);
+    const castles = new Map([[1, { legionId: 0 }], [2, { legionId: 1 }], [3, { legionId: 0 }], [4, { legionId: 0 }], [5, { legionId: 0 }]]);
+    let lookups = 0;
+    const game = { getCastle(id) { lookups++; return castles.get(id); }, aiOperationManager: { operations: { 1: { 0: { type: '攻撃' } } } } };
+    const roles = new Map([
+        [1, { role: '後方拠点', isBase: false, dangerLevel: 100 }],
+        [2, { role: '前線拠点', isBase: true, dangerLevel: 100 }],
+        [3, { role: '前線拠点', isBase: false, dangerLevel: 51 }],
+        [4, { role: '後方拠点', isBase: true, dangerLevel: 31 }],
+        [5, { role: '前線拠点', isBase: false, dangerLevel: 100 }]
+    ]);
+    const staffing = new Staffing(game);
+    staffing.evaluateCastles = () => roles;
+    assert.strictEqual(staffing.determineClanGoal(1, 0), '防衛（根拠地）');
+    const firstReads = lookups;
+    assert.strictEqual(firstReads, 3, '防衛対象外の拠点と根拠地防衛確定後の拠点は検索しない');
+    roles.get(4).dangerLevel = 30;
+    assert.strictEqual(staffing.determineClanGoal(1, 0), '防衛（根拠地）', '同じ月内の目的を再評価しない');
+    assert.strictEqual(lookups, firstReads);
+    staffing.resetCaches();
+    assert.strictEqual(staffing.determineClanGoal(1, 0), '防衛（前線）');
+    assert.strictEqual(lookups - firstReads, 2, '前線防衛確定後も根拠地だけを検討する');
+    roles.get(3).dangerLevel = 50;
+    roles.get(5).dangerLevel = 50;
+    staffing.resetCaches();
+    assert.strictEqual(staffing.determineClanGoal(1, 0), '攻撃準備');
+    assert.strictEqual(staffing.determineClanGoal(1, 1), '防衛（根拠地）', '別軍団の評価を混同しない');
+    delete game.aiOperationManager.operations[1][0];
+    staffing.resetCaches();
+    assert.strictEqual(staffing.determineClanGoal(1, 0), '内政');
+});
+
 test('四半期AI人事は実機停止位置を勢力単位で診断する', () => {
     const turn = read('js/turn_manager.js');
     const staffing = read('js/ai_staffing.js');
@@ -29127,8 +29162,8 @@ test('r585 1560年のAI褒美候補に大名本人を含めず、通常の家臣
 
     // AIの候補生成部分そのものを実行する。乱数0は通常の判定で取り得る当選側の値。
     const source = read('js/ai.js');
-    const start = source.indexOf('let rewardTargets = [];');
-    const end = source.indexOf('if (rewardTargets.length > 0 && availableGold', start);
+    const start = source.indexOf('let rewardTarget = null;');
+    const end = source.indexOf('if (rewardTarget && availableGold', start);
     assert.ok(start >= 0 && end > start, '候補生成の正本に到達できる');
     const section = source.slice(start, end);
     const zeroRandomMath = Object.assign(Object.create(Math), { random: () => 0 });
@@ -29137,14 +29172,15 @@ test('r585 1560年のAI褒美候補に大名本人を含めず、通常の家臣
         BushoStatusRules: { isActive: b => b.status === 'active' },
         PersonnelRules: { calcAffinityDiff: (a, b) => Math.min(Math.abs(Number(a) - Number(b)), 100 - Math.abs(Number(a) - Number(b))) }
     });
-    const buildCandidates = vm.runInContext(`(function(castle, daimyo) { ${section} return rewardTargets; })`, ctx);
+    const buildCandidates = vm.runInContext(`(function(castle, daimyo) { ${section} return rewardTarget; })`, ctx);
     const game = {
         getCastleBushos: id => Number(id) === Number(castle.id) ? members : [],
         getCurrentTurnId: () => 1
     };
-    const targets = buildCandidates.call({ game }, castle, daimyo);
-    assert.ok(targets.some(b => !b.isDaimyo && Number(b.loyalty) <= 85), '家臣への褒美は従来どおり候補');
-    assert.ok(!targets.some(b => b.isDaimyo), '大名自身は候補にならず、自己褒美で金を失わない');
+    const target = buildCandidates.call({ game }, castle, daimyo);
+    assert.ok(target && !target.isDaimyo && Number(target.loyalty) <= 85, '低忠誠の家臣が選ばれる');
+    game.getCastleBushos = () => [daimyo];
+    assert.strictEqual(buildCandidates.call({ game }, castle, daimyo), null, '大名本人しかいない場合は褒美対象なし');
 });
 
 // r586: 飢饉イベントの通常の兵士減少から兵士0へ到達する。
@@ -33794,7 +33830,7 @@ test('r687 初回ページにCSS・本編JSより前の独立ロード幕と遅�
     assert.strictEqual(new Set(files).size, files.length, '起動scriptを二重読込しない');
     assert.strictEqual(html.slice(0, start).match(/<script\s+[^>]*src=/g), null,
         'ロード入口以外で本編スクリプトを先行実行しない');
-    assert.ok(loader.includes('await givePaintOpportunity();') && /loadStylesheet\('css\/style\.css(?:\?[^']+)?'\)/.test(loader));
+    assert.ok(loader.includes('await givePaintOpportunity();') && loader.includes("loadStylesheet(releaseSource('css/style.css'))"));
     assert.ok(loader.includes('element.async = false;'), '動的scriptの実行順序を保証する');
     assert.ok(loader.includes('await Promise.all(batch.map(loadScript));'), '各batchが終わってから次の依存を読む');
     assert.ok(loader.includes('await window.__titleFontLoadPromise;'), 'タイトル書体の準備完了後に公開');
@@ -46932,17 +46968,82 @@ test('新規開始月の月初では浪人自主移動だけを見送り、月�
     assert.deepStrictEqual(observed,['startMonth_before','life','faction','ronin','startMonth_after','staffing','operations','turn']);
 });
 
-test('版付きgame.jsを含む実際の起動manifestをStartupLoaderが受理する', async () => {
-    const manifest=read('index.html').split('<template id="startup-script-manifest">')[1].split('</template>')[0];
-    const sources=[...manifest.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m=>m[1]);
-    const overlay={hidden:false,classList:{add(){}},setAttribute(){}},errorPanel={hidden:true};
-    const loaded=[];let done;
-    const complete=new Promise(r=>{done=r;});
-    const fakeDocument={getElementById:id=>({'startup-loading-screen':overlay,'startup-error':errorPanel,'startup-script-manifest':{content:{querySelectorAll:()=>sources.map(src=>({getAttribute:()=>src}))}}}[id]||null),
-        createElement:()=>({}),head:{appendChild(el){el.onload();}},body:{appendChild(el){loaded.push(el.src);el.onload();}}};
-    Object.defineProperty(overlay,'hidden',{set(v){if(v)done(true);},get(){return false;}});
-    const ctx=createContext({document:fakeDocument,GameApp:{ui:{},async prepareCommonAssets(){loaded.push('assets');}},AudioManager:{async prepareCommonSe(a,b,beforeGesture){assert.strictEqual(beforeGesture,true);loaded.push('se');}},DataManager:{async prepareInitialData(){loaded.push('common');}},setTimeout:fn=>fn(),requestAnimationFrame:fn=>fn(),console:{...console,error(){done(false);}}});
-    loadScript(ctx,'js/startup_loader.js');assert.strictEqual(await complete,true);assert.deepStrictEqual(loaded,[...sources,'common','assets','se']);assert.strictEqual(errorPanel.hidden,true);
+// 起動ローダーの本番manifestを使い、通信・遷移・本体起動の順序を検証する。
+async function runReleaseStartup({ mode = 'web', protocol = 'https:', published = global.GameConfig.Meta.Version.slice(1),
+    installed = global.GameConfig.Meta.Version.slice(1), marker = '', status = 200, networkError = false,
+    badHtml = false, actualVersion = `r${installed}` } = {}) {
+    const html = read('index.html');
+    const manifest = html.split('<template id="startup-script-manifest">')[1].split('</template>')[0];
+    const sources = [...manifest.matchAll(/<script src="([^"]+)"><\/script>/g)]
+        .map(m => m[1].replace(/^(js\/config\.js\?v=)\d+$/, `$1${installed}`));
+    const loaded = [], requests = [], navigations = [], errors = [];
+    let done, retryAction;
+    const complete = new Promise(resolve => { done = resolve; });
+    const overlay = {classList:{add(){}},setAttribute(){}};
+    const errorPanel = {};
+    Object.defineProperty(overlay, 'hidden', {set(v){if(v)done('started');}});
+    Object.defineProperty(errorPanel, 'hidden', {set(v){if(!v)done('error');}});
+    const fakeDocument = {documentElement:{dataset:{releaseCheck:mode}},
+        getElementById:id=>({'startup-loading-screen':overlay,'startup-error':errorPanel,
+            'startup-script-manifest':{content:{querySelectorAll:()=>sources.map(src=>({getAttribute:()=>src}))}},
+            'startup-retry':{addEventListener(type,action){assert.strictEqual(type,'click');retryAction=action;}}}[id]||null),
+        createElement:()=>({}),head:{appendChild(el){loaded.push(el.href);el.onload();}},
+        body:{appendChild(el){loaded.push(el.src);el.onload();}}};
+    const href = protocol === 'file:' ? 'file:///game/index.html' : `${protocol}//example.test/game/?test=1${marker ? `&__sh_release=${marker}` : ''}#title`;
+    const ctx = createContext({URL,document:fakeDocument,GameConfig:{Meta:{Version:actualVersion}},
+        location:{href,replace(url){navigations.push(['navigate',url]);done('update');},reload(){navigations.push(['reload']);}},
+        history:{state:{original:true},replaceState(state,title,url){navigations.push(['clean',url]);assert.strictEqual(state.original,true);}},
+        async fetch(url,options){requests.push([url,options]);if(networkError)throw Error('network error');
+            return {ok:status===200,status,async text(){return badHtml ? '<html>not a game</html>' : html.replace(/(js\/config\.js\?v=)\d+/, `$1${published}`);}};},
+        GameApp:{ui:{},async prepareCommonAssets(){loaded.push('assets');}},
+        AudioManager:{async prepareCommonSe(a,b,beforeGesture){assert.strictEqual(beforeGesture,true);loaded.push('se');}},
+        DataManager:{async prepareInitialData(){loaded.push('common');}},setTimeout:fn=>fn(),requestAnimationFrame:fn=>fn(),
+        console:{...console,error(...args){errors.push(args);}}});
+    loadScript(ctx,'js/startup_loader.js');
+    return {result:await complete,loaded,requests,navigations,errors,sources,retry:retryAction};
+}
+
+test('Web起動時の公開版一致は1回の非キャッシュ照会で本体を起動し、CSS/JSを同一版に統一する', async () => {
+    const r=await runReleaseStartup();
+    const release=global.GameConfig.Meta.Version.slice(1);
+    assert.strictEqual(r.result,'started');assert.strictEqual(r.requests.length,1);
+    assert.strictEqual(r.requests[0][0],'https://example.test/game/?test=1');
+    assert.strictEqual(r.requests[0][1].cache,'no-store');assert.strictEqual(r.requests[0][1].credentials,'same-origin');
+    assert.strictEqual(r.requests[0][1].redirect,'error');assert.deepStrictEqual(r.navigations,[]);
+    assert.deepStrictEqual(r.loaded,[`css/style.css?v=${release}`,`css/animation.css?v=${release}`,
+        ...r.sources.map(src=>`${src.split('?')[0]}?v=${release}`),'common','assets','se']);
+});
+
+test('Web起動版が古い時は本体読込前に公開版のURLへ置換し、更新成功後は一時URLを除去する', async () => {
+    const release=global.GameConfig.Meta.Version.slice(1), old=String(Number(release)-1);
+    const r=await runReleaseStartup({installed:old});
+    assert.strictEqual(r.result,'update');assert.deepStrictEqual(r.loaded,[]);
+    assert.deepStrictEqual(r.navigations,[['navigate',`https://example.test/game/?test=1&__sh_release=${release}#title`]]);
+    const next=await runReleaseStartup({marker:release});
+    assert.strictEqual(next.result,'started');assert.deepStrictEqual(next.navigations,[['clean','https://example.test/game/?test=1#title']]);
+    assert.strictEqual(next.requests[0][0],'https://example.test/game/?test=1');
+});
+
+test('Web起動の通信失敗・公開HTML異常・再切替失敗は旧版を公開せず無限再読込もしない', async () => {
+    const release=global.GameConfig.Meta.Version.slice(1), old=String(Number(release)-1);
+    for(const options of [{status:503},{networkError:true},{badHtml:true},{installed:old,marker:release}]){
+        const r=await runReleaseStartup(options);assert.strictEqual(r.result,'error');assert.deepStrictEqual(r.loaded,[]);
+        assert.deepStrictEqual(r.navigations,[]);assert.strictEqual(r.errors.length,1);
+    }
+    const mismatch=await runReleaseStartup({actualVersion:`r${old}`});
+    assert.strictEqual(mismatch.result,'error');assert.ok(!mismatch.loaded.includes('common'));
+    assert.ok(!mismatch.loaded.some(src=>src.startsWith('js/game.js')));
+    const failedSwitch=await runReleaseStartup({installed:old,marker:release});failedSwitch.retry();
+    assert.deepStrictEqual(failedSwitch.navigations,[['navigate','https://example.test/game/?test=1#title']]);
+    const failedCheck=await runReleaseStartup({networkError:true});failedCheck.retry();
+    assert.deepStrictEqual(failedCheck.navigations,[['reload']]);
+});
+
+test('パッケージ版・file起動は最新版確認の通信を一切行わない', async () => {
+    for(const options of [{mode:''},{protocol:'file:'}]){
+        const r=await runReleaseStartup(options);assert.strictEqual(r.result,'started');
+        assert.deepStrictEqual(r.requests,[]);assert.deepStrictEqual(r.navigations,[]);
+    }
 });
 
 test('新規開始月の攻撃作戦は即時出撃だけ翌月へ繰り延べ、予備目標・期限・積雪・競合を維持する', async () => {
@@ -48851,8 +48952,8 @@ test('AI出陣数上限・徴兵確定人口・褒美月IDの走査削減は資�
     pops[1]=2999;pops[2]=2999;assert.strictEqual(draft(castles),null);
     roster[7].lastRewardedTurnId=100; roster[7].rewardedCountThisMonth=1;roster[8].recognitionNeed=40;roster[9].loyalty=65;
     const evalReward=()=>reward.call(receiver,rules,ctx.PersonnelRules,{random(){randomReads++;return 0;}},castle,{duty:50,affinity:50},99999);
-    assert.deepStrictEqual(evalReward()[0].targets.map(b=>b.id),[9,10]);assert.strictEqual(turnReads,1);assert.strictEqual(randomReads,1);
-    turn=101;assert.deepStrictEqual(evalReward()[0].targets.map(b=>b.id),[8,9,10]);assert.strictEqual(turnReads,2);assert.strictEqual(randomReads,3);
+    assert.deepStrictEqual(evalReward()[0].targetBusho.id,10);assert.strictEqual(turnReads,1);assert.strictEqual(randomReads,1);
+    turn=101;assert.deepStrictEqual(evalReward()[0].targetBusho.id,10);assert.strictEqual(turnReads,2);assert.strictEqual(randomReads,3);
 });
 
 test('AI調略候補は拠点順・資格・乱数順を保ち、引抜予算不足時の宿敵照会を省く', () => {
@@ -49351,6 +49452,49 @@ test('AI居城移転の随伴選定は留守居数・派閥補正・同点順を
     assert.strictEqual(d.isActionDone,true);assert.strictEqual(e.isActionDone,true);assert.strictEqual(a.isActionDone,undefined);
     roster=[leader,d,c,b,a,e];reads=0;assert.strictEqual(staffing.relocateDaimyo(from,leader),true);
     assert.deepStrictEqual(moved,[11,15,10]);assert.strictEqual(reads,10);
+});
+
+// 褒美の行動優先度と実行対象は異なる。城主優先、忠誠、承認欲求、名簿順を維持する。
+test('AI褒美は行動優先度と実行対象を区別し、候補順・乱数順を維持する', () => {
+    const ctx=createContext();
+    for (const f of ['config','constants','personnel_rules']) loadScript(ctx,`js/${f}.js`);
+    const source=read('js/ai.js');
+    const start=source.indexOf('// ★12. 褒美（承認欲求'),end=source.indexOf('// ★13. 計略（スコア',start);
+    const selectStart=source.indexOf('const targetBusho = action.targetBusho;',end),selectEnd=source.indexOf('if (availableGold >= window.MainParams.CommandCost.Reward)',selectStart);
+    assert.ok(start>=0 && end>start && selectStart>=0 && selectEnd>selectStart);
+    const evaluate=new Function('window','PersonnelRules','Math','castle','daimyo','availableGold',
+        'const actions=[];'+source.slice(start,end)+'if(!actions.length)return null; const action=actions[0];'+source.slice(selectStart,selectEnd)+'return {id:targetBusho.id,score:action.score};');
+    const castle={id:1,ownerClan:1,castellanId:2};
+    const make=(id,loyalty,recognitionNeed,extra={})=>({id,loyalty,recognitionNeed,clan:1,status:'active',affinity:50,...extra});
+    const a=make(1,50,40),b=make(2,100,40),c=make(3,50,60),d=make(4,50,60),e=make(5,40,0,{isDaimyo:true}),f=make(6,30,-1),g=make(7,20,0,{lastRewardedTurnId:10,rewardedCountThisMonth:2}),h=make(8,80,0);
+    let roster=[a,b,c,d,e,f,g,h],randoms=0;
+    const receiver={game:{getCastleBushos:()=>roster,getCurrentTurnId:()=>10}};
+    const run=(gold=99999)=>evaluate.call(receiver,ctx,ctx.PersonnelRules,{random(){randoms++;return 0;}},castle,{duty:50,affinity:50},gold);
+    assert.deepStrictEqual(run(),{id:2,score:40});assert.strictEqual(randoms,1);
+    castle.castellanId=99;assert.deepStrictEqual(run(),{id:3,score:40});assert.strictEqual(randoms,2);
+    roster=[d,c,a,h];assert.deepStrictEqual(run(),{id:4,score:40});assert.strictEqual(randoms,3);
+    assert.strictEqual(run(0),null);assert.strictEqual(randoms,4,'予算不足でも従来の候補抽選を消費する');
+    roster=[make(9,100,40)];assert.deepStrictEqual(run(),{id:9,score:15});assert.strictEqual(randoms,4);
+});
+
+// 兵糧売買は共通の取引回数上限到達後に採点せず、次の候補評価へ進む。
+test('AI兵糧売買は取引5回で採点を省き、4回までは従来の候補点を維持する', () => {
+    const source=read('js/ai.js');
+    const start=source.indexOf('// 8. 兵糧売買の判断。'),end=source.indexOf('// ★ここから変更：',start);
+    assert.ok(start>=0 && end>start);
+    const guard=source.match(/const canTrade = tradeCount < 5;/)[0];
+    const evaluate=new Function('window','castle','baseSoldiers','baseRiceRate','buyActualRate','tradeCount',
+        'const actions=[];'+guard+source.slice(start,end)+'return actions;');
+    const window={MainParams:{Economy:{TradeRateBase:2}}};
+    let reads=0;
+    const run=(count,rice,gold)=>evaluate(window,{soldiers:2000,get rice(){reads++;return rice;},gold},2000,2,2,count);
+    const sale=run(4,12000,0);assert.strictEqual(sale.length,1);assert.strictEqual(sale[0].type,'sell_rice');
+    const surplus=6000/6001;
+    assert.strictEqual(sale[0].score,(200*Math.pow(surplus,2)+100*surplus)*(1+3000/3001));
+    const buy=run(4,100,10000);assert.strictEqual(buy.length,1);assert.strictEqual(buy[0].type,'buy_rice');assert.strictEqual(buy[0].score,1000);
+    reads=0;assert.deepStrictEqual(run(5,12000,0),[]);assert.deepStrictEqual(run(5,100,10000),[]);
+    assert.strictEqual(reads,0,'取引上限到達後に米の採点を行わない');
+    assert.match(source,/if \(canBuyEq && availableGold >= 500 && canTrade\)/);
 });
 
 Promise.all(pendingTests).then(() => {

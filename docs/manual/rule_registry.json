@@ -4,6 +4,13 @@
   "description": "現行マニュアルの主要規則を識別する索引。規則本文は複製せず、本文中の RULE タグを参照する。",
   "rules": [
     {
+      "id": "AUDIT-LATEST",
+      "area": "監査・改修方針",
+      "owner": "制作・監査担当",
+      "anchor": "制作・監査の着手時は必ず最新版を確認する。",
+      "status": "current"
+    },
+    {
       "id": "AUDIT-REAL",
       "area": "監査・到達性",
       "owner": "監査担当",
@@ -141,6 +148,13 @@
       "area": "画面・読み込み",
       "owner": "UIManager",
       "anchor": "PCは16:9、スマホは9:16の固定論理画面",
+      "status": "current"
+    },
+    {
+      "id": "UI-STARTUP-RELEASE",
+      "area": "起動・配布",
+      "owner": "StartupLoader",
+      "anchor": "Web版は初回起動時に公開中の版を確認して自動で切り替える。",
       "status": "current"
     },
     {
