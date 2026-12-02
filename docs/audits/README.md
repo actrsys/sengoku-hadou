@@ -1,3 +1,8 @@
+- [r1085 援軍候補の資源・武将資格共通化](./r1085_reinforcement_castle_force_2026-12-03.md)
+- [r1084 援軍候補の大名家別外交評価再利用](./r1084_reinforcement_clan_eligibility_2026-12-03.md)
+- [r1083 諸勢力戦の仮勢力IDによる保存失敗是正](./r1083_diplomacy_invalid_target_save_2026-12-03.md)
+- [r1082 AI内政の徴兵計画の不要集計撤去](./r1082_ai_domestic_draft_plan_2026-12-03.md)
+- [r1081 AI内政の勢力・軍団集計の走査統合](./r1081_ai_domestic_territory_scan_2026-12-03.md)
 - [r1080 Web版初回起動の最新版確認・自動切替](./r1080_web_startup_release_check_2026-12-03.md)
 - [r1079 AI内政の取引上限判定共通化・最新版確認規則](./r1079_ai_domestic_trade_cap_2026-12-02.md)
 - [r1078 AI内政の褒美対象一回選定](./r1078_ai_domestic_reward_selection_2026-12-02.md)

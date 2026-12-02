@@ -4545,6 +4545,8 @@ test('タイトル版表示は GameConfig.Meta.Version を正本にする', () =
     const version = global.GameConfig.Meta.Version.slice(1);
     const configSources = [...html.matchAll(/<script src="js\/config\.js([^"]*)"><\/script>/g)].map(m => m[1]);
     assert.deepStrictEqual(configSources, [`?v=${version}`], '設定ファイルのキャッシュ更新指定は現行版と一致する');
+    const loaderSources = [...html.matchAll(/<script src="js\/startup_loader\.js([^"]*)"><\/script>/g)].map(m => m[1]);
+    assert.deepStrictEqual(loaderSources, [`?v=${version}`], '起動ローダーのキャッシュ更新指定も現行版と一致する');
 });
 
 test('r411はブラウザの戻る進むをHistory APIのガードで吸収する', () => {
@@ -8740,6 +8742,34 @@ test('SaveManager は現行スキーマだけを復元前に受理し、旧形�
     assert.throws(() => checkSignedStructure({ ...valid, clans: [{ ...valid.clans[0],
         diplomacyValue: { '-1': { status: '普通' } } }] }), /diplomacyValue\[-1\]/,
         '負数や文字列などの無効な外交辞書キーは引き続き拒否する');
+
+    // 諸勢力の仮陣地(ownerClan=-1)への出陣では、WarPreparationController が
+    // 大名家の援軍承諾判定へそのIDを渡す。実際の承諾窓口から保存まで確認する。
+    const requester = { id: 2, leaderId: 0, diplomacyValue: {} };
+    const helper = { ...valid.clans[0], diplomacyValue: {} };
+    const reinforcementGame = {
+        getClan: id => [helper, requester].find(c => c.id === Number(id)),
+        getClanDaimyo: () => ({ duty: 50 }),
+        getClanTotalSoldiers: () => 10000
+    };
+    const reinforcementDiplomacy = new DiplomacyManagerForSave(reinforcementGame);
+    const request = {
+        requesterClanId: 2, helperForceId: 1, enemyClanId: -1, gold: 300,
+        requesterTotalSoldiers: 2000, enemyTotalSoldiers: 2000
+    };
+    const decision = reinforcementDiplomacy.checkAIReinforcementAcceptance(request, () => 0);
+    // 空き城の中立評価と同じ確率を維持し、仮陣地を大名家の外交辞書へ登録しない。
+    const neutral = reinforcementDiplomacy.checkAIReinforcementAcceptance({ ...request, enemyClanId: 0 }, () => 0);
+    assert.deepStrictEqual(decision, neutral);
+    assert.strictEqual(checkSignedStructure({ ...valid, clans: [helper, requester] }), true,
+        '諸勢力への出陣で大名家の援軍承諾を評価しても正常に保存できる');
+    assert.strictEqual(reinforcementDiplomacy.getRelation(1, -1), null);
+    for (const invalid of ['-1', -100, undefined, null, NaN, 1.5, '01', 'constructor', '__proto__']) {
+        assert.strictEqual(reinforcementDiplomacy.getRelation(1, invalid), null);
+    }
+    assert.deepStrictEqual(Object.keys(helper.diplomacyValue), [], '仮IDと無効キーは登録しない');
+    assert.strictEqual(reinforcementDiplomacy.getRelation(1, '2'), helper.diplomacyValue[2]);
+    assert.deepStrictEqual(Object.keys(helper.diplomacyValue), ['2'], '正規の大名家の関係は従来どおり遅延生成する');
 
     // 外部.savのJSONに含まれた__proto__をモデルのObject.assignへ通さない。
     // 普通のオブジェクトリテラルは特殊キーをown propertyにしないためJSON.parseで再現する。
@@ -13964,12 +13994,12 @@ test('AI内政の装備産地判定は行動ループ外で一度だけ計算し
     const beforeLoop = ai.slice(fnStart, loopStart);
     const loopBlock = ai.slice(loopStart, ai.indexOf('\n    }\n', loopStart) + 7);
 
-    assert.ok(beforeLoop.includes('const clanCastlesForEquipment = this.game.getClanCastles(castle.ownerClan);'));
-    assert.ok(beforeLoop.includes("const hasGunCastleAI = clanCastlesForEquipment.some(c => EconomyRules.isProdCastle(c, 'gun'));"));
-    assert.ok(beforeLoop.includes("const hasHorseCastleAI = clanCastlesForEquipment.some(c => EconomyRules.isProdCastle(c, 'horse'));"));
+    assert.ok(beforeLoop.includes('for (const c of this.game.getClanCastles(castle.ownerClan))'));
+    assert.ok(beforeLoop.includes("if (!hasGunCastleAI) hasGunCastleAI = EconomyRules.isProdCastle(c, 'gun');"));
+    assert.ok(beforeLoop.includes("if (!hasHorseCastleAI) hasHorseCastleAI = EconomyRules.isProdCastle(c, 'horse');"));
     assert.ok(!beforeLoop.includes('this.game.castles.some(c => {'), 'AIだけ国・地方由来の旧軍馬判定へ戻さない');
-    assert.ok(!loopBlock.includes('const hasGunCastleAI ='));
-    assert.ok(!loopBlock.includes('const hasHorseCastleAI ='));
+    assert.ok(!loopBlock.includes('hasGunCastleAI ='));
+    assert.ok(!loopBlock.includes('hasHorseCastleAI ='));
 });
 
 
@@ -17246,8 +17276,8 @@ test('AI内政は同じ軍団所属城を行動ごとに再抽出せず同一コ
     const fnStart = ai.indexOf('async execInternalAffairs');
     const fnEnd = ai.indexOf('\n    async ', fnStart + 10);
     const block = ai.slice(fnStart, fnEnd > fnStart ? fnEnd : fnStart + 34000);
-    assert.ok(block.includes('const legionCastlesForInternalAffairs = clanCastlesForEquipment.filter(c => c.legionId === castle.legionId);'));
-    assert.ok(block.includes('const totalLegionKokudaka = legionCastlesForInternalAffairs.reduce((sum, c) => sum + c.kokudaka, 0);'));
+    assert.ok(block.includes('if (c.legionId === castle.legionId) {'));
+    assert.ok(block.includes('totalLegionKokudaka += c.kokudaka;'));
     assert.ok(block.includes('const myTotalSoldiers = legionCastlesForInternalAffairs.reduce((sum, c) => sum + c.soldiers, 0);'));
     assert.strictEqual((block.match(/getClanCastles\(castle\.ownerClan\)/g) || []).length, 1, '内政1回の所属城集合取得は1回だけ');
     assert.ok(!block.includes('this.game.getClanCastles(castle.ownerClan).filter(c => c.legionId === castle.legionId)'));
@@ -18169,10 +18199,11 @@ test('r400では変換ツールとAIも拠点masterの港・産地属性を同�
     assert.ok(economy.includes('return !!c && c.isPort === true;'));
     assert.ok(!economy.includes('const portCastleIds = ['), '港ID直書きを再導入しない');
     assert.ok(!economy.includes('[33, 42, 185, 186].includes'), '鉄砲産地ID直書きを再導入しない');
-    assert.ok(ai.includes("clanCastlesForEquipment.some(c => EconomyRules.isProdCastle(c, 'gun'))"));
-    assert.ok(ai.includes("clanCastlesForEquipment.some(c => EconomyRules.isProdCastle(c, 'horse'))"));
-    const prodAt = ai.indexOf('const clanCastlesForEquipment = this.game.getClanCastles(castle.ownerClan);');
-    const prodBlock = ai.slice(prodAt, prodAt + 900);
+    assert.ok(ai.includes("if (!hasGunCastleAI) hasGunCastleAI = EconomyRules.isProdCastle(c, 'gun');"));
+    assert.ok(ai.includes("if (!hasHorseCastleAI) hasHorseCastleAI = EconomyRules.isProdCastle(c, 'horse');"));
+    const prodAt = ai.indexOf('for (const c of this.game.getClanCastles(castle.ownerClan))');
+    const prodBlock = ai.slice(prodAt, ai.indexOf('// ③ 決められた回数', prodAt));
+    assert.ok(prodAt >= 0 && prodBlock.length > 0);
     assert.ok(!prodBlock.includes('.provinceId'), 'AIの装備産地判定で国・地方から産地を推測しない');
 });
 
@@ -32734,6 +32765,75 @@ test('r659 援軍距離資格の共通化は旧全辺走査と攻守・双方向
     const source = read('js/diplomacy.js');
     assert.ok(source.includes('MapGraphService.getAdjacentIds(this.game, connectedCastle)'), '接続領の隣接は地図サービスに委譲');
     assert.ok(source.includes('MapGraphService.getAdjacentIds(this.game, registeredTarget)'), '目標の隣接も同じ正本を利用');
+});
+
+// r1084: 同じ勢力の複数城で外交資格を再利用し、次の探索では必ず再評価する。
+test('援軍候補の外交資格は同一探索内だけ再利用し、順序と外交変更を維持する', () => {
+    const ctx = createContext();
+    loadScript(ctx, 'js/constants.js');
+    loadScript(ctx, 'js/map_graph.js');
+    loadScript(ctx, 'js/diplomacy.js');
+    const Graph = vm.runInContext('MapGraphService', ctx);
+    const Diplomacy = vm.runInContext('DiplomacyManager', ctx);
+    const castles = [1, 2, 3, 3, 4, 4, 5, 5].map((ownerClan, i) => ({
+        id: i + 1, ownerClan, provinceId: 1, soldiers: 2000, rice: 1000,
+        castellanId: i + 101, adjacentCastleIds: []
+    }));
+    const clans = [1, 2, 3, 4, 5].map(id => ({id, diplomacyValue: {}}));
+    const game = {castles, clans, getCastle: id => castles.find(c => c.id === Number(id)),
+        getClan: id => clans.find(c => c.id === Number(id)), getProvince: () => null,
+        getBusho: () => null, getCastleBushos: id => [{clan: castles[id - 1].ownerClan, status: ctx.GameConstants.BushoStatus.ACTIVE}],
+        kunishuSystem: {getKunishusInCastle: () => []}};
+    game.mapGraph = new Graph(game);
+    const dm = new Diplomacy(game);
+    const relation = (a, b, status, sentiment) => {
+        for (const [from, to] of [[a, b], [b, a]]) Object.assign(dm.getRelation(from, to), {status, sentiment});
+    };
+    relation(1, 3, '同盟', 80); relation(1, 4, '同盟', 80);
+    relation(2, 4, '同盟', 80); relation(2, 5, '友好', 100);
+    const original = dm.getRelation.bind(dm);
+    const calls = [];
+    dm.getRelation = (a,b) => {calls.push([a,b]); return original(a,b);};
+    const scan = () => Array.from(dm.findAvailableReinforcements(false, true, 1, castles[1], 1, 2,
+        new Set(castles.map(c => c.id))), item => item.castle.id);
+    assert.deepStrictEqual(scan(), [3,4]);
+    assert.deepStrictEqual(calls, [[3,2],[1,3],[4,2],[5,2]]);
+    relation(2, 4, '普通', 50); calls.length = 0;
+    assert.deepStrictEqual(scan(), [3,4,5,6], '外交変更後は新しい関係で再評価する');
+    assert.deepStrictEqual(calls, [[3,2],[1,3],[4,2],[1,4],[5,2]]);
+});
+
+// 援軍候補の資源条件は自家・他家とも武将名簿より先に確認する。
+test('援軍候補の資源・現役所属資格と名簿走査の打切りは攻守で一致する', () => {
+    const ctx = createContext();
+    for (const f of ['constants','map_graph','diplomacy']) loadScript(ctx, `js/${f}.js`);
+    const Graph = vm.runInContext('MapGraphService', ctx);
+    const Diplomacy = vm.runInContext('DiplomacyManager', ctx);
+    const ACTIVE = ctx.GameConstants.BushoStatus.ACTIVE;
+    for (const isSelf of [true,false]) {
+        const owner = isSelf ? 1 : 3;
+        const castles = [1,2,owner,owner,owner,owner,owner].map((ownerClan,i)=>({
+            id:i+1, ownerClan, provinceId:1, soldiers:i===2?999:1000,
+            rice:i===3?499:500, castellanId:i+100, adjacentCastleIds:[]
+        }));
+        let reads=[], checks=0;
+        const game={castles, getCastle:id=>castles.find(c=>c.id===Number(id)), getProvince:()=>null,
+            getClan:id=>({id,name:'家'}), getBusho:()=>null,
+            getCastleBushos:id=>{reads.push(id); return id===5?[{clan:owner+10,status:ACTIVE},{clan:owner,status:'ronin'}]:[
+                {clan:owner+10,status:ACTIVE}, {clan:owner,get status(){checks++;return ACTIVE;}},
+                {clan:owner,get status(){checks++;return ACTIVE;}}];},
+            kunishuSystem:{getKunishusInCastle:()=>[]}};
+        game.mapGraph=new Graph(game);
+        const dm=new Diplomacy(game);
+        dm.getRelation=(a,b)=>a===1&&b===3?{status:'同盟',sentiment:80}:null;
+        for(const defending of [true,false]) {
+            reads=[]; checks=0;
+            const result=dm.findAvailableReinforcements(isSelf,defending,1,castles[1],1,2,new Set(castles.map(c=>c.id)));
+            assert.deepStrictEqual(Array.from(result,x=>isSelf?x.id:x.castle.id),defending?[6,7]:[4,6,7]);
+            assert.deepStrictEqual(reads,defending?[5,6,7]:[4,5,6,7]);
+            assert.strictEqual(checks,defending?2:3);
+        }
+    }
 });
 
 // r660: AI和睦・外交評価と面談助言の直接隣接勢力資格を一元管理する。
@@ -48848,27 +48948,35 @@ test('装備購入確定では単価と生存諸勢力一覧を一度だけ取�
     assert.ok(Number.isFinite(economy.calcBuyEquipUnitPrice(daimyo,castellan,'horse',null)));
 });
 
-test('AI徴兵候補の人口集計は一度の走査で行い、次の行動で現在人口を再評価する', () => {
+test('AI徴兵計画は資源不足時の走査を省き、人口3000境界と実行候補を維持する', () => {
     const source = read('js/ai.js');
     const start = source.indexOf('// 3. 徴兵（', source.indexOf('async execInternalAffairs('));
-    const end = source.indexOf('// ===== 基本パラメータ =====', start);
+    const end = source.indexOf('// 4. 訓練', start);
     assert.ok(start >= 0 && end > start);
-    const run = new Function('reachableMyCastles', 'castle', source.slice(start, end)
-        + 'return {eligible:true, actualTotalPopPlan, totalWeightedPopPlan}; } return {eligible:false, actualTotalPopPlan, totalWeightedPopPlan};');
-    let reads = 0;
+    const run = new Function('reachableMyCastles', 'castle', 'baseSoldiers', 'availableGold', 'DomesticRules',
+        'castellan', 'totalLegionKokudaka', 'neighbors', 'const actions=[];' + source.slice(start, end) + 'return actions;');
+    let reads = 0, unitCalls = 0;
     const populations = [3001, 2999, 4001, 0];
     const castles = populations.map((_, i) => ({id:i+1, get population(){reads++;return populations[i];}}));
-    const evaluate = (sourceId, expected) => {
-        reads = 0;
-        assert.deepStrictEqual(run(castles,{id:sourceId}),expected);
-        assert.strictEqual(reads,castles.length,'候補判定と人口集計を一度に実施');
+    const rules = {calcDraftUnitPrice(){unitCalls++;return 2;}};
+    const castle = {id:1, soldiers:1000, rice:100000, population:3001, peoplesLoyalty:100, kokudaka:10000};
+    const evaluate = (gold, rice) => {
+        reads = 0; unitCalls = 0; castle.rice = rice;
+        return run(castles, castle, 2000, gold, rules, {}, 10000, []);
     };
-    evaluate(1,{eligible:true,actualTotalPopPlan:7002,totalWeightedPopPlan:8502});
-    populations[0]=2999; populations[1]=3000;
-    evaluate(2,{eligible:true,actualTotalPopPlan:7001,totalWeightedPopPlan:8501});
-    populations[1]=2999; populations[2]=2999;
-    evaluate(1,{eligible:false,actualTotalPopPlan:0,totalWeightedPopPlan:0});
-    assert.deepStrictEqual(run([],{id:1}),{eligible:false,actualTotalPopPlan:0,totalWeightedPopPlan:0});
+    for (const [gold,rice] of [[2000,100000],[100000,5000],[100000,5003]]) {
+        assert.deepStrictEqual(evaluate(gold,rice),[]);
+        assert.strictEqual(reads,0); assert.strictEqual(unitCalls,0);
+    }
+    const first=evaluate(100000,100000);
+    assert.strictEqual(first.length,1); assert.strictEqual(first[0].plannedDraft,500);
+    assert.strictEqual(first[0].cost,1000); assert.strictEqual(reads,4); assert.strictEqual(unitCalls,1);
+    populations[0]=2999; populations[2]=2999;
+    assert.deepStrictEqual(evaluate(100000,100000),[]); assert.strictEqual(reads,4); assert.strictEqual(unitCalls,0);
+    populations[1]=3000;
+    assert.deepStrictEqual(evaluate(100000,100000),first); assert.strictEqual(reads,4);
+    const boundary=evaluate(2002,5004);
+    assert.strictEqual(boundary[0].plannedDraft,1); assert.strictEqual(boundary[0].cost,2);
 });
 
 test('AI守備能力・浪人登用・諸勢力親善候補の一走査化は資格・順序・最新値を維持する', () => {
@@ -48991,9 +49099,9 @@ test('AI内政の連結順と積雪除外を維持し、輸送先抽出を繰り
     const start=src.indexOf('const reachableMyCastles = ',src.indexOf('async execInternalAffairs('));
     const end=src.indexOf('// ★リーダーの城と',start);
     const snow=src.indexOf('const heavySnowProvIds = new Set()',end);
-    const snowEnd=src.indexOf('// 装備産地の有無',snow);
-    const loop=src.indexOf('for (let step = 0; step < maxActions; step++)',snowEnd);
     const target=src.indexOf('const targetCastlesForTransport = ',snow);
+    const loop=src.indexOf('for (let step = 0; step < maxActions; step++)',snow);
+    const snowEnd=target < loop ? src.indexOf(';',target)+1 : src.indexOf(';',src.indexOf('const isSrcHeavySnow = ',snow))+1;
     assert.ok(start>=0 && end>start && snow> end && target>snow && loop>snowEnd);
     const inner=target>loop;
     const evaluate=new Function('castle','steps',src.slice(start,end)+src.slice(snow,snowEnd)+
@@ -49495,6 +49603,34 @@ test('AI兵糧売買は取引5回で採点を省き、4回までは従来の候�
     reads=0;assert.deepStrictEqual(run(5,12000,0),[]);assert.deepStrictEqual(run(5,100,10000),[]);
     assert.strictEqual(reads,0,'取引上限到達後に米の採点を行わない');
     assert.match(source,/if \(canBuyEq && availableGold >= 500 && canTrade\)/);
+});
+
+// 産地判定は勢力全体、石高・所属城は同じ軍団だけ。どちらも元の順序を維持する。
+test('AI内政の産地・軍団石高一走査集計は両シナリオの旧集計と一致する', () => {
+    const source = read('js/ai.js');
+    const start = source.indexOf('let hasGunCastleAI = false;');
+    const end = source.indexOf('// ③ 決められた回数', start);
+    assert.ok(start >= 0 && end > start);
+    const evaluate = new Function('EconomyRules', 'castle', source.slice(start, end) +
+        'return [hasGunCastleAI, hasHorseCastleAI, legionCastlesForInternalAffairs, totalLegionKokudaka];');
+    const ctx = createContext(); loadScript(ctx, 'js/economy_rules.js');
+    const rules = ctx.EconomyRules;
+    for (const folder of ['1560_okehazama','1570_anegawa']) {
+        const {common, scenario} = getRuntimeData(folder);
+        const castles = mergeRuntimeRows(common.castlesMaster, scenario.castlesState).filter(c => c.enabled === true && Number(c.ownerClan) > 0);
+        for (const castle of castles) {
+            const owned = castles.filter(c => Number(c.ownerClan) === Number(castle.ownerClan));
+            const legion = owned.filter(c => c.legionId === castle.legionId);
+            const expected = [owned.some(c => rules.isProdCastle(c,'gun')), owned.some(c => rules.isProdCastle(c,'horse')), legion, legion.reduce((sum,c) => sum + c.kokudaka, 0)];
+            let calls = 0;
+            const actual = evaluate.call({game:{getClanCastles(){calls++;return owned;}}}, rules, castle);
+            assert.deepStrictEqual(actual, expected, `${folder} castle=${castle.id}`);
+            assert.strictEqual(calls, 1);
+        }
+    }
+    const owned = [{id:1,legionId:0,kokudaka:10,isGunProd:false,isHorseProd:false},
+        {id:2,legionId:1,kokudaka:20,isGunProd:true,isHorseProd:true}];
+    assert.deepStrictEqual(evaluate.call({game:{getClanCastles:()=>owned}},rules,owned[0]), [true,true,[owned[0]],10]);
 });
 
 Promise.all(pendingTests).then(() => {

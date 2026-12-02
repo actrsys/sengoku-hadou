@@ -1758,17 +1758,21 @@ class AIEngine {
         // 連結一覧・国ID・積雪集合はこの内政中に固定。候補の資源と確定時の所属は毎行動確認する。
         const targetCastlesForTransport = isSrcHeavySnow ? [] : reachableMyCastles.filter(c => c.id !== castle.id && !heavySnowProvIds.has(c.provinceId));
 
-        // 装備産地の有無は、この城の内政行動ループ中に変わらない勢力所有地だけで決まります。
-        // 行動候補を作るたびに全国/自勢力拠点を再走査せず、1回だけ同じ答えを確定します。
-        const clanCastlesForEquipment = this.game.getClanCastles(castle.ownerClan);
-        const hasGunCastleAI = clanCastlesForEquipment.some(c => EconomyRules.isProdCastle(c, 'gun'));
-        const hasHorseCastleAI = clanCastlesForEquipment.some(c => EconomyRules.isProdCastle(c, 'horse'));
+        // 所有地と軍団所属はこの内政ループ中に固定。産地の有無と軍団石高を同じ走査で確定する。
+        // 兵士数など行動で変わる値は、軍団所属城の現在値から都度集計する。
+        let hasGunCastleAI = false;
+        let hasHorseCastleAI = false;
+        const legionCastlesForInternalAffairs = [];
+        let totalLegionKokudaka = 0;
+        for (const c of this.game.getClanCastles(castle.ownerClan)) {
+            if (!hasGunCastleAI) hasGunCastleAI = EconomyRules.isProdCastle(c, 'gun');
+            if (!hasHorseCastleAI) hasHorseCastleAI = EconomyRules.isProdCastle(c, 'horse');
+            if (c.legionId === castle.legionId) {
+                legionCastlesForInternalAffairs.push(c);
+                totalLegionKokudaka += c.kokudaka;
+            }
+        }
 
-        // 同じ内政コンテキスト中は城の所属勢力・軍団は変わらないため、軍団所属城の集合も1回だけ確定します。
-        // 兵士数など可変値はこの配列の現在値を都度reduceし、所属集合の再抽出だけを省きます。
-        const legionCastlesForInternalAffairs = clanCastlesForEquipment.filter(c => c.legionId === castle.legionId);
-        const totalLegionKokudaka = legionCastlesForInternalAffairs.reduce((sum, c) => sum + c.kokudaka, 0);
-        
         // ③ 決められた回数だけ、行動を繰り返します！
         // 初回は必ず制御を譲り、それ以降は約8msの処理時間で分割する。
         // 軽い内政行動にも固定タイマーを積まない一方、長い内政判断は従来どおり
@@ -1946,47 +1950,24 @@ class AIEngine {
                 actions.push({ type: 'tribute', stat: 'diplomacy', score: 15, cost: tributeGold });
             }
 
-            // 3. 徴兵（お金と兵糧の余裕を見ながら、計画的に集めます！）
-            // 徴兵計画は人口3000以上の拠点だけを対象とし、同じ順序で件数と人口を集計する。
-            // 候補配列は計画内で使わないため生成せず、次の行動では現在人口から再集計する。
-            let draftableCastleCountPlan = 0;
-            let totalWeightedPopPlan = 0;
+            // 3. 徴兵（資源余力があり、人口3000以上の連結拠点がある場合だけ計画する）
+            const draftTargetRice = Math.floor(baseSoldiers * 2.5);
+            const draftTargetGold = Math.floor(baseSoldiers * 1.0);
+            const draftSurplusGold = Math.max(0, availableGold - draftTargetGold);
+            const affordByRice = Math.floor(Math.max(0, castle.rice - draftTargetRice) / 3.5);
             let actualTotalPopPlan = 0;
-            for (const c of reachableMyCastles) {
-                const population = c.population;
-                if (!(population >= 3000)) continue;
-                draftableCastleCountPlan++;
-                actualTotalPopPlan += population;
-                // 徴兵を実行するお城（自分のお城）は、負担を「1.5倍」重くして計算します
-                const weight = (c.id === castle.id) ? 1.5 : 1.0;
-                totalWeightedPopPlan += Math.floor(population * weight);
+            if (draftSurplusGold > 0 && affordByRice > 0) {
+                for (const c of reachableMyCastles) {
+                    const population = c.population;
+                    if (population >= 3000) actualTotalPopPlan += population;
+                }
             }
 
-            // 徴兵できるお城が1つでもあれば計画を立てます
-            if (draftableCastleCountPlan > 0 && totalWeightedPopPlan > 1000) {
-                // ===== 基本パラメータ =====
-                const targetRice = Math.floor(baseSoldiers * 2.5);
-                // ★修正：最低残す兵糧ラインを2.5から2.0に下げて、徴兵しやすくします
-                const safeRice = Math.floor(baseSoldiers * 2.0);
-                // ★修正：金銭感覚をさらに緩く「1.0」に下げて、お財布の紐を緩くします！
-                const targetGold = Math.floor(baseSoldiers * 1.0);
-                
-                // ★変更：およそ1人集めるのにかかるお金（単価）を、GameSystemに計算してもらいます！
+            // 人口負担の重み付けは実行時の配分で扱う。計画では実人口の上限だけが必要。
+            if (actualTotalPopPlan > 0) {
                 const unitPrice = DomesticRules.calcDraftUnitPrice(castellan, castle.peoplesLoyalty, castle.population);
-                
-                // ===== 余力計算 =====
-                const surplusGold = Math.max(0, availableGold - targetGold);
-                const surplusRice = Math.max(0, castle.rice - targetRice);
-
-                // ===== 雇用可能数 =====
-                const affordByGold = Math.floor(surplusGold / unitPrice);
-                const affordByRice = Math.floor(surplusRice / 3.5);
-                
-                // 実際の雇用上限（お金と兵糧、どちらか少ない方に合わせます）
-                let maxDraft = Math.max(0, Math.min(affordByGold, affordByRice));
-                
-                // ネットワーク全体の人口（重み付けなしの実際の総人口）も超えられないようにします
-                maxDraft = Math.min(maxDraft, actualTotalPopPlan);
+                const affordByGold = Math.floor(draftSurplusGold / unitPrice);
+                const maxDraft = Math.min(Math.max(0, Math.min(affordByGold, affordByRice)), actualTotalPopPlan);
 
                 // ===== 目標兵力の計算 =====
                 // 自分の軍団全体の「総石高」を調べます！
@@ -2020,14 +2001,6 @@ class AIEngine {
                 // 変更：そのまま掛け算するとすぐに点数が下がるので、ルート（Math.sqrt）の魔法で
                 // 減り方を緩やかにします。これで目標の9割近くまで積極的に集めるようになります！
                 let scoreDraft = 150 * Math.sqrt(shortRatio);
-                
-                // ===== 安全制御 =====
-                if (castle.rice < safeRice) {
-                    scoreDraft = 0; // 兵糧が危ないならやめる
-                }
-                if (availableGold < targetGold) {
-                    scoreDraft = 0; // お金が危ないならやめる
-                }
                 
                 // 兵士が最低ライン(目標の1/3)未満の時は、大ピンチなのでスコアを底上げしてあげます！
                 if (scoreDraft > 0 && castle.soldiers < minTarget) {

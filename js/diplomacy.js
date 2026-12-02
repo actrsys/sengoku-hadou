@@ -14,6 +14,12 @@ class DiplomacyManager {
      * データが存在しない場合はデフォルト値を生成して返します
      */
     getDiplomacyData(clanId, targetId) {
+        // 諸勢力の仮陣地(-1)などは大名家間の外交対象ではない。
+        // 遅延初期化の前に正規の辞書キーへ限定し、無効な参照を保存状態へ持ち込まない。
+        // 未所有城(0)については現行の評価・保存契約を維持する。
+        if (typeof targetId === 'number'
+            ? !Number.isSafeInteger(targetId) || targetId < 0
+            : typeof targetId !== 'string' || !/^(0|[1-9]\d*)$/.test(targetId)) return null;
         const clan = this.game.getClan(clanId);
         if (!clan) return null;
 
@@ -4243,6 +4249,15 @@ class DiplomacyManager {
             }
         }
 
+        // 同期した候補探索内では外交状態は変わらない。初回照会の順を保ち、
+        // 同じ大名家の別城では判定結果だけ再利用する。
+        const clanEligibility = isSelf ? null : new Map();
+        const isTargetKunishu = targetCastle.isKunishu;
+        const actualEnemyClanId = isTargetKunishu ? 0 : Number(enemyClanId);
+        // 自家・他家の通常拠点は同じ資源・現役家臣資格で判定する。
+        const minRice = isDefending ? 500 : 0;
+        const hasAvailableCastleForce = c => c.soldiers >= 1000 && c.rice >= minRice &&
+            this.game.getCastleBushos(c.id).some(b => b.clan === c.ownerClan && window.BushoStatusRules.isActive(b));
         this.game.castles.forEach(c => {
             // 1. 共通の条件：大雪の国からは出陣できません
             const prov = this.game.getProvince(c.provinceId);
@@ -4262,60 +4277,37 @@ class DiplomacyManager {
                 const isConnected = connectedOrAdjacentIds.has(Number(c.id));
                 const isNextToEnemy = targetOrAdjacentIds.has(Number(c.id));
                 
-                if (isConnected || isNextToEnemy) {
-                    const availableBushos = this.game.getCastleBushos(c.id).filter(b => b.clan === c.ownerClan && window.BushoStatusRules.isActive(b));
-                    // 守備の場合は兵糧も500必要
-                    const minRice = isDefending ? 500 : 0;
-                    
-                    if (c.soldiers >= 1000 && c.rice >= minRice && availableBushos.length > 0) {
-                        forces.push(c); // 自勢力の場合はお城のデータをそのまま渡します
-                    }
+                if ((isConnected || isNextToEnemy) && hasAvailableCastleForce(c)) {
+                    forces.push(c); // 自勢力の場合はお城のデータをそのまま渡します
                 }
             } 
             // 3. 他勢力（同盟国や諸勢力）を探す場合
             else {
-                // 目標が諸勢力かどうかで敵大名を判定
-                const isTargetKunishu = targetCastle.isKunishu;
-                const actualEnemyClanId = isTargetKunishu ? 0 : Number(enemyClanId);
                 const cOwnerClanId = Number(c.ownerClan);
 
                 // --- 大名家のチェック ---
-                // ★大名家の他勢力援軍として、出陣元や対象の城は除外します
-                if (!isInitiatorOrTarget && cOwnerClanId !== 0 && cOwnerClanId !== Number(myClanId)) {
-                    // ★追加：敵対陣営として参加確定している勢力は呼べない
-                    if (hostileClans.has(cOwnerClanId)) {
-                        // 除外
-                    } else {
+                if (!isInitiatorOrTarget && cOwnerClanId !== 0 && cOwnerClanId !== Number(myClanId)
+                    && !hostileClans.has(cOwnerClanId)) {
+                    // null は敵との関係による除外、true/false は自家との同盟・主従資格。
+                    if (!clanEligibility.has(cOwnerClanId)) {
                         const enemyRel = this.getRelation(cOwnerClanId, actualEnemyClanId);
                         const isEnemyAlly = enemyRel && window.DiplomacyRules.isProtectedFromImmediateAttack(enemyRel.status);
                         const isEnemyMaxGoodwill = enemyRel && enemyRel.sentiment >= 100;
-                        
-                        // 敵と仲良し過ぎないかチェック（戦争相手と同盟・支配・従属等ではないか）
-                        if (!isEnemyAlly && !isEnemyMaxGoodwill) {
-                            
-                            // ★自分と「同盟・支配・従属」関係にあるかをチェックします！
+                        if (isEnemyAlly || isEnemyMaxGoodwill) {
+                            clanEligibility.set(cOwnerClanId, null);
+                        } else {
                             const myRel = this.getRelation(Number(myClanId), cOwnerClanId);
-                            const isMyAllyOrVassal = myRel && window.DiplomacyRules.isAllianceOrVassal(myRel.status);
-                            
-                            // ★同盟・支配・従属関係であれば、自勢力を通って繋がる拠点（攻撃先と隣接していなくても）を援軍として呼べるようにします！
-                            let isConnected = false;
-                            if (isMyAllyOrVassal) {
-                                isConnected = connectedOrAdjacentIds.has(Number(c.id));
-                            }
-                            
-                            // 自軍側が応援を呼ぶ時は、対象と直接隣接していればOK（敵の敵は味方として）
-                            const isNextToEnemy = !isDefending && (targetOrAdjacentIds.has(Number(c.id)));
-                            
-                            if (isConnected || isNextToEnemy) {
-                                const availableBushos = this.game.getCastleBushos(c.id).filter(b => b.clan === c.ownerClan && window.BushoStatusRules.isActive(b));
-                                const minRice = isDefending ? 500 : 0;
-                                
-                                if (c.soldiers >= 1000 && c.rice >= minRice && availableBushos.length > 0) {
-                                    const clan = this.game.getClan(c.ownerClan);
-                                    const castellan = this.game.getBusho(c.castellanId) || {name: "城主"};
-                                    forces.push({ castle: c, force: { isKunishu: false, id: c.ownerClan, name: clan ? clan.name : "大名家", leaderName: castellan.name, soldiers: c.soldiers } });
-                                }
-                            }
+                            clanEligibility.set(cOwnerClanId, !!myRel && window.DiplomacyRules.isAllianceOrVassal(myRel.status));
+                        }
+                    }
+                    const isMyAllyOrVassal = clanEligibility.get(cOwnerClanId);
+                    if (isMyAllyOrVassal !== null) {
+                        const isConnected = isMyAllyOrVassal && connectedOrAdjacentIds.has(Number(c.id));
+                        const isNextToEnemy = !isDefending && targetOrAdjacentIds.has(Number(c.id));
+                        if ((isConnected || isNextToEnemy) && hasAvailableCastleForce(c)) {
+                            const clan = this.game.getClan(c.ownerClan);
+                            const castellan = this.game.getBusho(c.castellanId) || {name: "城主"};
+                            forces.push({ castle: c, force: { isKunishu: false, id: c.ownerClan, name: clan ? clan.name : "大名家", leaderName: castellan.name, soldiers: c.soldiers } });
                         }
                     }
                 }
