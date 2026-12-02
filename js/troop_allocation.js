@@ -60,6 +60,23 @@ class TroopAllocationService {
         return Math.max(0, result);
     }
 
+    // 手動編成の確定境界。描画済みボタンの状態ではなく全配分の実数を検証する。
+    static getManualAllocationError(assignments, { totalSoldiers, totalHorses, totalGuns, isSeaBattle }) {
+        const maxPerUnit = this.getMaxSoldiersPerUnit();
+        let soldiers = 0, horses = 0, guns = 0;
+        for (let i = 0; i < assignments.length; i++) {
+            const { soldiers: count, troopType } = assignments[i];
+            if (!Number.isInteger(count) || count < (i === 0 ? 1 : 0) || count > maxPerUnit) return 'soldiers';
+            soldiers += count;
+            if (troopType === 'kiba' && !isSeaBattle) horses += count;
+            else if (troopType === 'teppo') guns += count;
+            else if (troopType !== 'ashigaru') return 'equipment';
+        }
+        if (soldiers !== totalSoldiers) return 'soldiers';
+        if (horses > totalHorses || guns > totalGuns) return 'equipment';
+        return null;
+    }
+
     static _capInitialRequests(assignments, totalSoldiers) {
         const maxPerUnit = this.getMaxSoldiersPerUnit();
         let overflow = 0;

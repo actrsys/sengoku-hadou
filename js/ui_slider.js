@@ -817,6 +817,23 @@ class UISliderManager {
             type: assignment.troopType
         }));
 
+        const selectableType = (type, currentType, otherHorses, otherGuns) => {
+            if (type === 'kiba') return !isSeaBattleForDivide && (currentType === type || totalHorses > otherHorses);
+            if (type === 'teppo') return currentType === type || totalGuns > otherGuns;
+            return type === 'ashigaru';
+        };
+        const getOtherAllocation = (id) => {
+            let otherSum = 0, otherHorses = 0, otherGuns = 0;
+            for (const [otherId, ref] of divideRefs) {
+                if (otherId === id) continue;
+                const count = parseInt(ref.num.value) || 0;
+                otherSum += count;
+                if (ref.typeSel.value === 'kiba') otherHorses += count;
+                if (ref.typeSel.value === 'teppo') otherGuns += count;
+            }
+            return {otherSum, otherHorses, otherGuns};
+        };
+
         const updateRemain = () => {
             let sum = 0;
             let usedHorses = 0;
@@ -893,33 +910,19 @@ class UISliderManager {
                     }
                 }
 
-                const btnKiba = ref.btnKiba;
-                const btnTeppo = ref.btnTeppo;
-                if (btnKiba) {
-                    const availHorses = totalHorses - (usedHorses - (d.type === 'kiba' ? d.count : 0));
-                    if (availHorses <= 0 && d.type !== 'kiba') {
-                        btnKiba.disabled = true;
-                        btnKiba.classList.add('disabled');
-                    } else {
-                        btnKiba.disabled = false;
-                        btnKiba.classList.remove('disabled');
-                    }
+                const otherHorses = usedHorses - (d.type === 'kiba' ? d.count : 0);
+                const otherGuns = usedGuns - (d.type === 'teppo' ? d.count : 0);
+                const hasKibaAlternative = selectableType('kiba', d.type, otherHorses, otherGuns);
+                const hasTeppoAlternative = selectableType('teppo', d.type, otherHorses, otherGuns);
+                if (ref.btnKiba) {
+                    ref.btnKiba.disabled = !hasKibaAlternative;
+                    ref.btnKiba.classList.toggle('disabled', !hasKibaAlternative);
                 }
-                if (btnTeppo) {
-                    const availGuns = totalGuns - (usedGuns - (d.type === 'teppo' ? d.count : 0));
-                    if (availGuns <= 0 && d.type !== 'teppo') {
-                        btnTeppo.disabled = true;
-                        btnTeppo.classList.add('disabled');
-                    } else {
-                        btnTeppo.disabled = false;
-                        btnTeppo.classList.remove('disabled');
-                    }
+                if (ref.btnTeppo) {
+                    ref.btnTeppo.disabled = !hasTeppoAlternative;
+                    ref.btnTeppo.classList.toggle('disabled', !hasTeppoAlternative);
                 }
                 if (ref.cycleBtn) {
-                    const otherHorses = usedHorses - (d.type === 'kiba' ? d.count : 0);
-                    const otherGuns = usedGuns - (d.type === 'teppo' ? d.count : 0);
-                    const hasKibaAlternative = !isSeaBattleForDivide && (d.type === 'kiba' || totalHorses - otherHorses > 0);
-                    const hasTeppoAlternative = d.type === 'teppo' || totalGuns - otherGuns > 0;
                     const selectableCount = 1 + (hasKibaAlternative ? 1 : 0) + (hasTeppoAlternative ? 1 : 0);
                     ref.cycleBtn.disabled = selectableCount <= 1;
                     ref.cycleBtn.classList.toggle('disabled', selectableCount <= 1);
@@ -1016,25 +1019,11 @@ class UISliderManager {
             const num = div.querySelector(`#div-num-${b.id}`);
             const typeSel = div.querySelector(`#div-type-${b.id}`);
             
-            // ★修正：第3引数に isChangeEvent を追加して受け取れるようにしました
-            const onInput = (val, mode = 'normal', isChangeEvent = false) => {
+            const onInput = (val, mode = 'normal', otherAllocation = getOtherAllocation(b.id)) => {
                 let v = parseInt(val) || 0;
                 const minAllowed = Number(range.min);
-                
-                let otherSum = 0;
-                let otherHorses = 0;
-                let otherGuns = 0;
-                bushos.forEach(busho => {
-                    if (busho.id !== b.id) {
-                        const ref = divideRefs.get(busho.id);
-                        const t = ref && ref.typeSel ? ref.typeSel.value : 'ashigaru';
-                        const count = ref && ref.num ? (parseInt(ref.num.value) || 0) : 0;
-                        otherSum += count;
-                        if (t === 'kiba') otherHorses += count;
-                        if (t === 'teppo') otherGuns += count;
-                    }
-                });
-                
+                const { otherSum, otherHorses, otherGuns } = otherAllocation;
+
                 const myType = typeSel.value;
                 const equipmentStock = myType === 'kiba' ? totalHorses : (myType === 'teppo' ? totalGuns : Number.POSITIVE_INFINITY);
                 const equipmentUsedByOthers = myType === 'kiba' ? otherHorses : (myType === 'teppo' ? otherGuns : 0);
@@ -1102,47 +1091,35 @@ class UISliderManager {
             const aptitudeSummary = div.querySelector('.troop-aptitude-summary');
             divideRefs.set(b.id, { busho: b, range, num, typeSel, btnMin, btnHalf, btnMax, btnKiba, btnTeppo, typeBtns, cycleBtn, aptitudeSummary });
 
+            const changeType = (nextType, otherAllocation) => {
+                const currentType = typeSel.value || 'ashigaru';
+                if (!selectableType(nextType, currentType, otherAllocation.otherHorses, otherAllocation.otherGuns)) return;
+                if (window.AudioManager) window.AudioManager.playSE('choice.ogg');
+                typeSel.value = nextType;
+                if (isPcDivide) {
+                    typeBtns.forEach(item => item.classList.toggle('active', item.getAttribute('data-type') === nextType));
+                } else if (cycleBtn) {
+                    cycleBtn.dataset.type = nextType;
+                    cycleBtn.textContent = troopTypeLabel(nextType);
+                    if (aptitudeSummary) aptitudeSummary.innerHTML = aptitudeSummaryHtml(b, nextType, isSeaBattleForDivide);
+                }
+                onInput(0, 'max', otherAllocation);
+            };
             if (isPcDivide) {
                 typeBtns.forEach(btn => {
                     btn.onclick = () => {
-                        if (btn.disabled || btn.classList.contains('disabled')) return;
-                        if (window.AudioManager) window.AudioManager.playSE('choice.ogg');
-                        typeBtns.forEach(item => item.classList.remove('active'));
-                        btn.classList.add('active');
-                        typeSel.value = btn.getAttribute('data-type');
-                        onInput(0, 'max');
+                        changeType(btn.getAttribute('data-type'), getOtherAllocation(b.id));
                     };
                 });
             } else if (cycleBtn) {
                 cycleBtn.onclick = () => {
                     const currentType = typeSel.value || 'ashigaru';
-                    let usedHorsesNow = 0;
-                    let usedGunsNow = 0;
-                    bushos.forEach(busho => {
-                        const ref = divideRefs.get(busho.id);
-                        if (!ref) return;
-                        const count = parseInt(ref.num.value) || 0;
-                        if (ref.typeSel.value === 'kiba') usedHorsesNow += count;
-                        if (ref.typeSel.value === 'teppo') usedGunsNow += count;
-                    });
-                    const ownCount = parseInt(num.value) || 0;
-                    const ownHorses = currentType === 'kiba' ? ownCount : 0;
-                    const ownGuns = currentType === 'teppo' ? ownCount : 0;
-                    const candidates = (isSeaBattleForDivide ? ['ashigaru', 'teppo'] : ['ashigaru', 'kiba', 'teppo']).filter(type => {
-                        if (type === currentType) return true;
-                        if (type === 'kiba') return totalHorses - (usedHorsesNow - ownHorses) > 0;
-                        if (type === 'teppo') return totalGuns - (usedGunsNow - ownGuns) > 0;
-                        return true;
-                    });
+                    const otherAllocation = getOtherAllocation(b.id);
+                    const candidates = (isSeaBattleForDivide ? ['ashigaru', 'teppo'] : ['ashigaru', 'kiba', 'teppo']).filter(type =>
+                        selectableType(type, currentType, otherAllocation.otherHorses, otherAllocation.otherGuns));
                     if (candidates.length <= 1) return;
                     const currentIndex = candidates.indexOf(currentType);
-                    const nextType = candidates[(currentIndex + 1 + candidates.length) % candidates.length];
-                    if (window.AudioManager) window.AudioManager.playSE('choice.ogg');
-                    typeSel.value = nextType;
-                    cycleBtn.dataset.type = nextType;
-                    cycleBtn.textContent = troopTypeLabel(nextType);
-                    if (aptitudeSummary) aptitudeSummary.innerHTML = aptitudeSummaryHtml(b, nextType, isSeaBattleForDivide);
-                    onInput(0, 'max');
+                    changeType(candidates[(currentIndex + 1 + candidates.length) % candidates.length], otherAllocation);
                 };
             }
         });
@@ -1173,18 +1150,19 @@ class UISliderManager {
         });
 
         confirmBtn.onclick = () => {
-            let sum = 0;
             const finalAssignments = [];
             bushos.forEach(b => {
                 const ref = divideRefs.get(b.id);
                 const val = ref && ref.num ? (parseInt(ref.num.value) || 0) : 0;
                 const typeVal = ref && ref.typeSel ? ref.typeSel.value : 'ashigaru';
-                sum += val;
                 finalAssignments.push({ busho: b, soldiers: val, troopType: typeVal });
             });
             
-            if (sum !== totalSoldiers) {
-                this.ui.showDialog("未分配の兵士がいます。兵士を残さず分配してください。", false);
+            const error = TroopAllocationService.getManualAllocationError(finalAssignments, {
+                totalSoldiers, totalHorses, totalGuns, isSeaBattle: isSeaBattleForDivide
+            });
+            if (error) {
+                this.ui.showDialog(error === 'equipment' ? "装備の在庫を超えています。兵科と兵数を確認してください。" : "未分配の兵士がいます。兵士を残さず分配してください。", false);
                 return;
             }
             

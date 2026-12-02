@@ -17058,6 +17058,26 @@ test('野戦AI本隊の総大将重点配分は手動・援軍・海戦へ波及
     }
 });
 
+test('手動部隊編成の確定は総兵数・総大将・兵科・装備在庫を共通Serviceで検証する', () => {
+    const ctx = createContext();
+    loadScript(ctx, 'js/config.js');
+    loadScript(ctx, 'js/troop_allocation.js');
+    const service = ctx.TroopAllocationService;
+    const opts = {totalSoldiers:2,totalHorses:1,totalGuns:1,isSeaBattle:false};
+    const rows = (a,b,c=1,d=1) => [{troopType:a,soldiers:c},{troopType:b,soldiers:d}];
+    assert.strictEqual(service.getManualAllocationError(rows('ashigaru','kiba'),opts),null);
+    assert.strictEqual(service.getManualAllocationError(rows('kiba','teppo'),opts),null);
+    assert.strictEqual(service.getManualAllocationError(rows('kiba','kiba'),opts),'equipment');
+    assert.strictEqual(service.getManualAllocationError(rows('teppo','teppo'),opts),'equipment');
+    assert.strictEqual(service.getManualAllocationError(rows('kiba','ashigaru'),{...opts,isSeaBattle:true}),'equipment');
+    assert.strictEqual(service.getManualAllocationError(rows('ashigaru','teppo'),{...opts,isSeaBattle:true}),null);
+    assert.strictEqual(service.getManualAllocationError(rows('ashigaru','kiba',2,0),opts),null);
+    assert.strictEqual(service.getManualAllocationError(rows('ashigaru','ashigaru',0,2),opts),'soldiers');
+    assert.strictEqual(service.getManualAllocationError(rows('ashigaru','ashigaru',1,0),opts),'soldiers');
+    const max = service.getMaxSoldiersPerUnit();
+    assert.strictEqual(service.getManualAllocationError(rows('ashigaru','ashigaru',max+1,0),{...opts,totalSoldiers:max+1}),'soldiers');
+});
+
 test('r406の手動・自動援軍も選択武将数に応じた共通兵数上限を使う', () => {
     const ctx = createContext({ SkillManager: { getAptitudeLevel: () => 0 } });
     loadScript(ctx, 'js/config.js');

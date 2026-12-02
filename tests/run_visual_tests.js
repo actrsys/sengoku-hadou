@@ -1016,7 +1016,7 @@ async function validateUnitDivideZeroAllocation(cdp) {
                     unitDivideModal: document.getElementById('unit-divide-modal'),
                     hideAIGuardTemporarily() {}, restoreAIGuard() {},
                     prepareCoveredViewForOpen(modal) { modal.classList.remove('hidden'); },
-                    updateCustomScrollbars() {}
+                    updateCustomScrollbars() {}, showDialog(message) { throw new Error(message); }
                 };
                 const game = {
                     playerClanId:1, getClanGunshi:() => null, getClanDaimyo:() => null,
@@ -1052,7 +1052,20 @@ async function validateUnitDivideZeroAllocation(cdp) {
                 const afterDecrease = row(2).number.value;
                 input(1,5); await paint();
                 document.getElementById('divide-confirm-btn').click();
-                return {initial,increaseAvailable,afterIncrease,afterDecrease,confirmed};
+                const zeroConfirmed = confirmed;
+                const equipmentCases = [];
+                for (const [type, horses, guns, sea] of [['kiba',1,0,false], ['teppo',0,1,false], ['teppo',1,1,true]]) {
+                    game.warManager.state.isSeaBattle = sea;
+                    game.warManager.autoDivideSoldiers = chosen => chosen.map((busho,i) => ({busho,soldiers:i===0?1:0,troopType:'ashigaru'}));
+                    confirmed = null;
+                    slider.showUnitDivideModal(bushos.slice(0,2), 2, horses, guns, rows => { confirmed=rows.map(r=>[r.troopType,r.soldiers]); });
+                    const choose = id => document.querySelector('#troop-type-group-'+id+( ${isPc} ? ' [data-type="'+type+'"]' : ' .troop-type-cycle-btn')).click();
+                    // Same frame: second officer consumes the last item before the general's selection.
+                    choose(2); choose(1); await paint();
+                    document.getElementById('divide-confirm-btn').click();
+                    equipmentCases.push({type,confirmed});
+                }
+                return {initial,increaseAvailable,afterIncrease,afterDecrease,confirmed:zeroConfirmed,equipmentCases};
             })()`,
             returnByValue: true, awaitPromise: true
         });
@@ -1068,6 +1081,7 @@ async function validateUnitDivideZeroAllocation(cdp) {
         assert.strictEqual(data.afterIncrease, '1', `${label}: 0人から1人へ再配分できる`);
         assert.strictEqual(data.afterDecrease, '0', `${label}: 1人から0人へ戻せる`);
         assert.deepStrictEqual(data.confirmed, [5,0,0,0,0], `${label}: 総大将5人/他0人で確定できる`);
+        for (const entry of data.equipmentCases) assert.deepStrictEqual(entry.confirmed, [['ashigaru',1],[entry.type,1]], `${label}: ${entry.type}の同一フレーム変更で在庫を超えない`);
     }
     console.log('✓ 部隊分割の兵士0人：PC・スマホで値表示・再配分・再確定が一致');
 }
@@ -2532,12 +2546,13 @@ async function validateDiplomacyQuantityHandoff(cdp) {
     const css = fs.readFileSync(path.join(ROOT, 'css', 'style.css'), 'utf8');
     const uiSource = fs.readFileSync(path.join(ROOT, 'js', 'ui.js'), 'utf8');
     const sliderSource = fs.readFileSync(path.join(ROOT, 'js', 'ui_slider.js'), 'utf8');
+    const settingsSource = fs.readFileSync(path.join(ROOT, 'js', 'user_settings.js'), 'utf8');
     const start = sliderSource.indexOf('this.ui.quantityConfirmBtn.onclick = async () => {');
     const end = sliderSource.indexOf('\n        const cancelBtn = this.ui.quantityModal.querySelector', start);
     assert.ok(start >= 0 && end > start);
     const handler = sliderSource.slice(start, end);
     const html = `<!doctype html><html><head><meta charset="utf-8"><style>${css.replace(/<\/style/gi, '<\\/style')}</style></head><body>
-        <div id="quantity-modal" class="modal"><div class="modal-content"><button id="qty-confirm">金額を決定</button></div></div>
+        <div id="quantity-modal" class="modal"><div class="modal-content quantity-content"><button id="qty-confirm">金額を決定</button></div></div>
         <div id="selector-modal" class="modal hidden"></div>
         <div id="dialog-modal" class="modal hidden"><div class="modal-content modal-small"><div class="dialog-body-container">
         <div class="dialog-face-column"><div id="dialog-left-name" class="dialog-name-label hidden"></div><div id="dialog-left-face" class="dialog-face-space"></div></div>
@@ -2547,7 +2562,7 @@ async function validateDiplomacyQuantityHandoff(cdp) {
     for (const [width, height, pc] of [[1280, 720, true], [390, 844, false]]) {
         await cdp.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: !pc });
         await cdp.call('Runtime.evaluate', {
-            expression: `document.open();document.write(${JSON.stringify(html)});document.close();document.body.classList.toggle('is-pc', ${pc});window.__r603UIManager=(new Function(${JSON.stringify(uiSource + '\nreturn UIManager;')}))();true`,
+            expression: `document.open();document.write(${JSON.stringify(html)});document.close();document.body.classList.toggle('is-pc', ${pc});new Function(${JSON.stringify(settingsSource)})();window.__r603UIManager=(new Function(${JSON.stringify(uiSource + '\nreturn UIManager;')}))();true`,
             returnByValue: true
         });
         const result = await cdp.call('Runtime.evaluate', {
@@ -2570,7 +2585,7 @@ async function validateDiplomacyQuantityHandoff(cdp) {
                     inputs:{gold:{num:{value:'500'}}},targetId:2,data:[1],checkValidQuantity(){},cancelQuantityUIUpdate(){},
                     finishQuantityModalClose(){ui.quantityModal.classList.add('hidden');},closeQuantityModal(){ui.quantityModal.classList.add('hidden');}};
                 const handler=${JSON.stringify(handler)};
-                const build=new Function('deps','const {type,extraData,selectionExtraData,parentSelectorSuspended,quantityOwnsAIGuardHide,inputs,targetId,data,checkValidQuantity,cancelQuantityUIUpdate,finishQuantityModalClose,closeQuantityModal}=deps;'+handler+';return this.ui.quantityConfirmBtn.onclick;');
+                const build=new Function('deps','const {type,extraData,selectionExtraData,parentSelectorSuspended,quantityOwnsAIGuardHide,inputs,targetId,data,checkValidQuantity,cancelQuantityUIUpdate,finishQuantityModalClose,closeQuantityModal}=deps;let confirming=false;const quantityContent=this.ui.quantityModal.querySelector(".quantity-content");'+handler+';return this.ui.quantityConfirmBtn.onclick;');
                 const onConfirm=build.call(self,deps);
                 let running=true;let blanks=0;let observed=0;let changed=false;
                 const poll=()=>{if(!running)return;
@@ -3586,7 +3601,7 @@ async function validateDefenderQuantityBackdrop(cdp) {
     const settings=read('js/user_settings.js');
     const src=read('js/ui_slider.js');
     const handler=src.slice(src.indexOf('this.ui.quantityConfirmBtn.onclick = async () => {'),src.indexOf('\n        const cancelBtn = this.ui.quantityModal.querySelector',src.indexOf('this.ui.quantityConfirmBtn.onclick = async () => {')));
-    const html=`<!doctype html><html><head><meta charset="utf-8"><style>${css.replace(/<\/style/gi,'<\\/style')}</style></head><body><div id="game-screen" style="position:absolute;inset:0;background:#405944"><div id="modal-handoff-backdrop" class="hidden"></div><div id="quantity-modal" class="modal"><div class="modal-content"><button id="qty-confirm">決定</button></div></div><div id="selector-modal" class="modal hidden"></div><div id="dialog-modal" class="modal hidden"><div class="modal-content modal-small"><div id="dialog-left-name" class="hidden"></div><div id="dialog-left-face"></div><div id="dialog-message" class="message-area"></div><div id="dialog-right-name" class="hidden"></div><div id="dialog-right-face"></div><div class="modal-footer"><button id="dialog-btn-ok">進む</button></div></div></div><div id="intercept-confirm-modal" class="modal hidden"><div class="modal-content">迎撃</div></div></div></body></html>`;
+    const html=`<!doctype html><html><head><meta charset="utf-8"><style>${css.replace(/<\/style/gi,'<\\/style')}</style></head><body><div id="game-screen" style="position:absolute;inset:0;background:#405944"><div id="modal-handoff-backdrop" class="hidden"></div><div id="quantity-modal" class="modal"><div class="modal-content quantity-content"><button id="qty-confirm">決定</button></div></div><div id="selector-modal" class="modal hidden"></div><div id="dialog-modal" class="modal hidden"><div class="modal-content modal-small"><div id="dialog-left-name" class="hidden"></div><div id="dialog-left-face"></div><div id="dialog-message" class="message-area"></div><div id="dialog-right-name" class="hidden"></div><div id="dialog-right-face"></div><div class="modal-footer"><button id="dialog-btn-ok">進む</button></div></div></div><div id="intercept-confirm-modal" class="modal hidden"><div class="modal-content">迎撃</div></div></div></body></html>`;
     for(const [width,height,pc] of [[1280,720,true],[390,844,false]])  {
         await cdp.call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:!pc});
         const r=await cdp.call('Runtime.evaluate',{expression:`(async()=>{
@@ -3604,7 +3619,7 @@ async function validateDefenderQuantityBackdrop(cdp) {
             let extraData, calls=0, confirmedSoldiers=0;ui.openQuantitySelector=(_t,_c,_u,opts)=>extraData=opts;
             new Prep(game).handleBushoSelectionForDefSelfReinf(3,[1],def,reinf=>{confirmedSoldiers=reinf.soldiers;return war.checkDefenderReinforcement(def,9,async()=>{calls++;ui.showDialog('援軍が参戦しました',false,()=>{});});});
             const deps={type:'def_self_reinf_supplies',extraData,selectionExtraData:extraData,parentSelectorSuspended:true,quantityOwnsAIGuardHide:false,inputs:{soldiers:{num:{value:'600'}},rice:{num:{value:'500'}}},targetId:2,data:[helper],checkValidQuantity(){},cancelQuantityUIUpdate(){},finishQuantityModalClose(){ui.quantityModal.classList.add('hidden')},closeQuantityModal(){ui.quantityModal.classList.add('hidden')}};
-            const build=new Function('deps','const {type,extraData,selectionExtraData,parentSelectorSuspended,quantityOwnsAIGuardHide,inputs,targetId,data,checkValidQuantity,cancelQuantityUIUpdate,finishQuantityModalClose,closeQuantityModal}=deps;'+${JSON.stringify(handler)}+';return this.ui.quantityConfirmBtn.onclick;');build.call({ui,game},deps);
+            const build=new Function('deps','const {type,extraData,selectionExtraData,parentSelectorSuspended,quantityOwnsAIGuardHide,inputs,targetId,data,checkValidQuantity,cancelQuantityUIUpdate,finishQuantityModalClose,closeQuantityModal}=deps;let confirming=false;const quantityContent=this.ui.quantityModal.querySelector(".quantity-content");'+${JSON.stringify(handler)}+';return this.ui.quantityConfirmBtn.onclick;');build.call({ui,game},deps);
             let running=true,samples=0,uncovered=0,dialogSeen=false,backSeen=false;const visible=e=>!e.classList.contains('hidden');
             const tick=()=>{if(!running)return;samples++;if(visible(dialog))dialogSeen=true;if(visible(back))backSeen=true;if(!visible(selector)&&!visible(ui.quantityModal)&&!visible(dialog)&&!visible(back))uncovered++;requestAnimationFrame(tick)};requestAnimationFrame(tick);
             ui.quantityConfirmBtn.click();await new Promise(r=>setTimeout(r,650));running=false;
