@@ -1972,8 +1972,8 @@ Object.assign(WarManager.prototype, {
                 return isRetreatingTeam ? retreatRecoveryRate : baseRecoveryRate;
             };
 
-            // 4. 援軍部隊を元の城に帰還させるお帰り魔法
-            const returnReinforcement = (reinf, isAttackerData, reinforcementKey) => {
+            // 4. 通常・途中撤退の援軍帰還を同じ窓口で確定する。
+            const returnReinforcement = (reinf, isAttackerData, reinforcementKey, individuallyRetreated = false) => {
                 if (!reinf) return;
 
                 const { survivingSoldiers: surviveSoldiers, totalLoss } =
@@ -1984,8 +1984,8 @@ Object.assign(WarManager.prototype, {
                 else defReinfTotalLoss += totalLoss;
                 
                 // ★追加: 自分が撤退する側のチームかどうかを判定します
-                let isThisGroupRetreating = (isRetreat && ((isAttackerData && !attackerWon) || (!isAttackerData && attackerWon)));
-                let recRate = getGroupRecoveryRate(reinf.bushos, isThisGroupRetreating);
+                const isThisGroupRetreating = individuallyRetreated || (isRetreat && ((isAttackerData && !attackerWon) || (!isAttackerData && attackerWon)));
+                const recRate = getGroupRecoveryRate(reinf.bushos, isThisGroupRetreating);
 
                 // 負傷兵の一部が回復して、一緒に帰ります！
                 const recovered = Math.floor(totalLoss * recRate);
@@ -2006,9 +2006,8 @@ Object.assign(WarManager.prototype, {
                         reinf.bushos.forEach(b => {
                             this.game.affiliationSystem.setCastleIdRaw(b, kunishu.castleId); b.isCastellan = false;
                         });
-                        const myClanId = isAttackerData ? s.sourceCastle.ownerClan : s.defender.ownerClan;
-                        let isWin = isAttackerData ? attackerWon : !attackerWon;
-                        if (isWin) {
+                        if (!individuallyRetreated && (isAttackerData ? attackerWon : !attackerWon)) {
+                            const myClanId = isAttackerData ? s.sourceCastle.ownerClan : s.defender.ownerClan;
                             this.game.kunishuSystem.setRelation(kunishu, myClanId, kunishu.getRelation(myClanId) + 5);
                             if (s.isPlayerInvolved) this.game.ui.log(`(援軍が勝利に貢献し、${kunishu.getName(this.game)}との友好度が上がりました)`, { history: false });
                         }
@@ -2018,7 +2017,7 @@ Object.assign(WarManager.prototype, {
                     const helperCastle = this.game.getCastle(reinf.castle.id); 
                     if (helperCastle) {
                         // 援軍部隊が持っている残りの兵糧をそのまま持ち帰ります
-                        let returnRice = reinf.rice || 0;
+                        const returnRice = reinf.rice || 0;
                         
                         this.mergeReturningArmyReadiness(helperCastle, reinf, finalReturnSoldiers);
                         helperCastle.rice = Math.min(GameConfig.Limits.CastleStock, helperCastle.rice + returnRice);
@@ -2032,10 +2031,10 @@ Object.assign(WarManager.prototype, {
                         });
                         this.game.updateCastleLord(helperCastle);
 
-                        if (!reinf.isSelf) {
+                        if (!individuallyRetreated && !reinf.isSelf) {
                             const myClanId = isAttackerData ? s.sourceCastle.ownerClan : s.defender.ownerClan;
                             const helperClanId = helperCastle.ownerClan;
-                            let isWin = isAttackerData ? attackerWon : !attackerWon;
+                            const isWin = isAttackerData ? attackerWon : !attackerWon;
                             if (isWin) {
                                 this.game.diplomacyManager.updateSentiment(myClanId, helperClanId, 5);
                                 if (s.isPlayerInvolved) this.game.ui.log(`(援軍が勝利に貢献し、${this.game.getClan(helperClanId)?.name}との友好度が上がりました)`, { history: false });
@@ -2055,56 +2054,10 @@ Object.assign(WarManager.prototype, {
             returnReinforcement(s.defSelfReinforcement, false, 'defSelfReinforcement');
             returnReinforcement(s.defReinforcement, false, 'defReinforcement');
             
-            // 5. 途中で撤退した援軍たちを、無事にお城へ帰してあげる魔法
+            // 5. 個別撤退は撤退回復率を使い、勝利協力報酬を与えない。
             if (s.retreatedReinforcements) {
                 s.retreatedReinforcements.forEach(ret => {
-                    const reinf = ret.data;
-                    const isAttackerData = ret.isAttackerData;
-                    
-                    // 攻城中に退いた援軍も、通常帰還と同じ損害正本を使う。
-                    // 野戦だけで退いた場合は攻城開始記録がなく、従来の fieldLoss のみとなる。
-                    const { survivingSoldiers, totalLoss } =
-                        this.getReinforcementReturnCounts(reinf, ret.reinforcementKey, s);
-
-                    // 個別撤退した部隊には従来の撤退回復率を適用する。
-                    const recRate = getGroupRecoveryRate(reinf.bushos, true);
-                    const recovered = Math.floor(totalLoss * recRate);
-                    const finalReturnSoldiers = survivingSoldiers + recovered;
-
-                    // 野戦損害と攻城損害の両方を全軍側の集計へ反映する。
-                    if (isAttackerData) atkReinfTotalLoss += totalLoss;
-                    else defReinfTotalLoss += totalLoss;
-                    
-                    if (reinf.isKunishuForce) {
-                        const kunishu = this.game.kunishuSystem.getKunishu(reinf.kunishuId);
-                        if (kunishu && !kunishu.isDestroyed) {
-                            this.mergeReturningArmyReadiness(kunishu, reinf, finalReturnSoldiers);
-                            kunishu.horses = Math.min(GameConfig.Limits.CastleStock, (kunishu.horses || 0) + (reinf.horses || 0)); 
-                            kunishu.guns = Math.min(GameConfig.Limits.CastleStock, (kunishu.guns || 0) + (reinf.guns || 0));       
-                            reinf.bushos.forEach(b => {
-                                this.game.affiliationSystem.setCastleIdRaw(b, kunishu.castleId); 
-                                b.isCastellan = false;
-                            });
-                        }
-                    } else {
-                        const helperCastle = this.game.getCastle(reinf.castle.id); 
-                        if (helperCastle) {
-                            this.mergeReturningArmyReadiness(helperCastle, reinf, finalReturnSoldiers);
-                            helperCastle.rice = Math.min(GameConfig.Limits.CastleStock, helperCastle.rice + reinf.rice);
-                            helperCastle.horses = Math.min(GameConfig.Limits.CastleStock, (helperCastle.horses || 0) + (reinf.horses || 0));
-                            helperCastle.guns = Math.min(GameConfig.Limits.CastleStock, (helperCastle.guns || 0) + (reinf.guns || 0));
-                            reinf.bushos.forEach(b => {
-                                // 途中撤退の帰還でも、援軍参加前の城主資格を保持する。
-                                this.game.affiliationSystem.setCastleIdRaw(b, helperCastle.id);
-                                if (!helperCastle.samuraiIds.includes(b.id)) helperCastle.samuraiIds.push(b.id);
-                            });
-                            this.game.updateCastleLord(helperCastle);
-                        }
-                    }
-                    
-                    if (isAttackerData) {
-                        reinf.bushos.forEach(rb => { s.atkBushos = s.atkBushos.filter(b => b.id !== rb.id); });
-                    }
+                    returnReinforcement(ret.data, ret.isAttackerData, ret.reinforcementKey, true);
                 });
             }
             

@@ -359,119 +359,6 @@ class WarManager {
         return null;
     }
     
-    resolveAutoFieldWar() {
-        const s = this.state; let safetyLimit = 20; let turn = 1;
-        const atkStats = WarSystem.calcUnitStats(s.atkBushos); const defStats = WarSystem.calcUnitStats([s.defBusho]);
-        const consumeRate = (window.WarParams.War.RiceConsumptionAtk) * 0.5;
-
-        // ★修正: 野戦は全員で一斉にぶつかるため、合算した兵士数を使います！
-        let totalAtkSoldiers = s.atkAssignments ? s.atkAssignments.reduce((sum, a) => sum + a.soldiers, 0) : s.attacker.soldiers;
-        let totalAtkRice = s.attacker.rice + (s.reinforcement ? s.reinforcement.rice : 0) + (s.selfReinforcement ? s.selfReinforcement.rice : 0);
-
-        while (turn <= 20 && totalAtkSoldiers > 0 && s.defender.fieldSoldiers > 0 && safetyLimit > 0) {
-            // ★追加：野戦（自動）の毎ターン開始時に経験値を加算します
-            const isIntTurn = (turn % 2 === 1);
-            const addExp = (bushos) => {
-                if (!bushos) return;
-                bushos.forEach(b => {
-                    if (b && b.id && String(b.id).indexOf('dummy') === -1) {
-                        b.expLeadership = (b.expLeadership || 0) + 1;
-                        b.expStrength = (b.expStrength || 0) + 1;
-                        if (isIntTurn) b.expIntelligence = (b.expIntelligence || 0) + 1;
-                    }
-                });
-            };
-            if (s.atkAssignments) s.atkAssignments.forEach(a => { if (a.soldiers > 0) addExp([a.busho]); });
-            else if (s.atkBushos) addExp(s.atkBushos);
-
-            if (s.defAssignments) s.defAssignments.forEach(a => { if (a.soldiers > 0) addExp([a.busho]); });
-            else if (s.defBusho) addExp([s.defBusho]);
-
-            let resAtk = WarSystem.calcWarDamage(atkStats, defStats, totalAtkSoldiers, s.defender.fieldSoldiers, 0, s.attacker.morale, s.defender.training, 'charge');
-            if (!s.isPlayerInvolved) { 
-                const autoRate = window.WarParams.War.AutoWarDamageRate;
-                resAtk.soldierDmg = Math.floor(resAtk.soldierDmg * autoRate); 
-                resAtk.counterDmg = Math.floor(resAtk.counterDmg * autoRate); 
-            }
-            
-            let actDefDmg1 = Math.min(s.defender.fieldSoldiers, resAtk.soldierDmg);
-            let actAtkDmg1 = Math.min(totalAtkSoldiers, resAtk.counterDmg);
-            s.defender.fieldSoldiers -= actDefDmg1; 
-            totalAtkSoldiers -= actAtkDmg1;
-            s.deadSoldiers.defender += actDefDmg1;
-            s.deadSoldiers.attacker += actAtkDmg1;
-
-            if (s.defender.fieldSoldiers <= 0 || totalAtkSoldiers <= 0) break;
-            
-            let resDef = WarSystem.calcWarDamage(defStats, atkStats, s.defender.fieldSoldiers, totalAtkSoldiers, 0, s.defender.morale, s.attacker.training, 'charge');
-            if (!s.isPlayerInvolved) { 
-                const autoRate = window.WarParams.War.AutoWarDamageRate;
-                resDef.soldierDmg = Math.floor(resDef.soldierDmg * autoRate); 
-                resDef.counterDmg = Math.floor(resDef.counterDmg * autoRate); 
-            }
-            
-            let actAtkDmg2 = Math.min(totalAtkSoldiers, resDef.soldierDmg);
-            let actDefDmg2 = Math.min(s.defender.fieldSoldiers, resDef.counterDmg);
-            totalAtkSoldiers -= actAtkDmg2; 
-            s.defender.fieldSoldiers -= actDefDmg2;
-            s.deadSoldiers.attacker += actAtkDmg2;
-            s.deadSoldiers.defender += actDefDmg2;
-            
-            totalAtkRice = Math.max(0, totalAtkRice - Math.floor(totalAtkSoldiers * consumeRate));
-            s.defFieldRice = Math.max(0, s.defFieldRice - Math.floor(s.defender.fieldSoldiers * consumeRate)); 
-            if (totalAtkRice <= 0 || s.defFieldRice <= 0 || totalAtkSoldiers < s.defender.fieldSoldiers * 0.2 || s.defender.fieldSoldiers < totalAtkSoldiers * 0.2) break;
-
-            turn++; safetyLimit--;
-        }
-
-        const atkLost = totalAtkSoldiers <= 0 || totalAtkRice <= 0 || (totalAtkSoldiers < s.defender.fieldSoldiers * 0.2);
-        const defLost = s.defender.fieldSoldiers <= 0 || s.defFieldRice <= 0 || (s.defender.fieldSoldiers < totalAtkSoldiers * 0.2);
-        
-        // ★修正: 生き残った割合を計算して、本隊・援軍それぞれの兵士数を減らします！
-        const originalAtkSoldiers = s.atkAssignments ? s.atkAssignments.reduce((sum, a) => sum + a.soldiers, 0) : Math.max(1, s.attacker.soldiers);
-        const atkSurviveRate = originalAtkSoldiers > 0 ? Math.max(0, totalAtkSoldiers) / originalAtkSoldiers : 0;
-        
-        s.attacker.soldiers = Math.floor(s.attacker.soldiers * atkSurviveRate);
-        if (s.reinforcement) s.reinforcement.soldiers = Math.floor(s.reinforcement.soldiers * atkSurviveRate);
-        if (s.selfReinforcement) s.selfReinforcement.soldiers = Math.floor(s.selfReinforcement.soldiers * atkSurviveRate);
-
-        if (s.atkAssignments) {
-            const atkDead = originalAtkSoldiers - Math.max(0, totalAtkSoldiers);
-            const horseEquipRate = Math.min(1.0, (s.attacker.horses || 0) / Math.max(1, originalAtkSoldiers));
-            const gunEquipRate = Math.min(1.0, (s.attacker.guns || 0) / Math.max(1, originalAtkSoldiers));
-
-            s.atkAssignments.forEach(a => {
-                a.soldiers = Math.floor(a.soldiers * atkSurviveRate);
-            });
-            s.attacker.horses = Math.max(0, (s.attacker.horses || 0) - Math.floor(atkDead * horseEquipRate));
-            s.attacker.guns = Math.max(0, (s.attacker.guns || 0) - Math.floor(atkDead * gunEquipRate));
-        }
-
-        if (s.defAssignments) {
-            const originalDefSoldiers = s.defAssignments.reduce((sum, a) => sum + a.soldiers, 0);
-            const defSurviveRate = originalDefSoldiers > 0 ? Math.max(0, s.defender.fieldSoldiers) / originalDefSoldiers : 0;
-            const defDead = originalDefSoldiers - Math.max(0, s.defender.fieldSoldiers);
-            const horseEquipRate = Math.min(1.0, (s.defender.fieldHorses || 0) / Math.max(1, originalDefSoldiers));
-            const gunEquipRate = Math.min(1.0, (s.defender.fieldGuns || 0) / Math.max(1, originalDefSoldiers));
-
-            s.defAssignments.forEach(a => {
-                a.soldiers = Math.floor(a.soldiers * defSurviveRate);
-            });
-            s.defender.fieldHorses = Math.max(0, (s.defender.fieldHorses || 0) - Math.floor(defDead * horseEquipRate));
-            s.defender.fieldGuns = Math.max(0, (s.defender.fieldGuns || 0) - Math.floor(defDead * gunEquipRate));
-        }
-
-        s.defender.soldiers += s.defender.fieldSoldiers;
-        s.defender.rice += s.defFieldRice; 
-        s.defender.horses = (s.defender.horses || 0) + (s.defender.fieldHorses || 0);
-        s.defender.guns = (s.defender.guns || 0) + (s.defender.fieldGuns || 0);
-
-        if (atkLost && !defLost) this.endWar(false); 
-        else if (defLost && !atkLost) this.startSiegeWarPhase(); 
-        else if (turn > 20) this.startSiegeWarPhase(); 
-        else this.endWar(false);
-    }
-
     // 固定攻城戦DOMは現在の戦況・顔画像を準備してから公開し、公開完了後に進行する。
     // 旧戦争の顔画像読み込みが遅れて完了しても新戦争を再開しない。
     _openPlayerSiegeWar(onReady) {
@@ -2162,14 +2049,7 @@ class WarManager {
                 if (s.isHeavySnow) {
                     let snowDmg = Math.floor(s.attacker.soldiers * 0.04);
                     if (snowDmg > 0) {
-                        let S_old = s.attacker.soldiers;
-                        let H_old = s.attacker.horses || 0;
-                        let G_old = s.attacker.guns || 0;
-                        let horseEquipRate = Math.min(1.0, H_old / Math.max(1, S_old));
-                        let gunEquipRate = Math.min(1.0, G_old / Math.max(1, S_old));
-                        s.attacker.soldiers = Math.max(0, s.attacker.soldiers - snowDmg);
-                        s.attacker.horses = Math.max(0, H_old - Math.floor(snowDmg * horseEquipRate));
-                        s.attacker.guns = Math.max(0, G_old - Math.floor(snowDmg * gunEquipRate));
+                        this.applyWarArmyCasualties(s.attacker, snowDmg);
                         if (s.isPlayerInvolved) this.game.ui.addWarDetailLog(`【大雪】猛吹雪の中での攻城戦により、攻撃本隊は${snowDmg}の兵を失った。`);
                     }
                 }
@@ -2184,14 +2064,7 @@ class WarManager {
                     if (s.isHeavySnow) {
                         let snowDmg = Math.floor(s.selfReinforcement.soldiers * 0.04);
                         if (snowDmg > 0) {
-                            let S_old = s.selfReinforcement.soldiers;
-                            let H_old = s.selfReinforcement.horses || 0;
-                            let G_old = s.selfReinforcement.guns || 0;
-                            let horseEquipRate = Math.min(1.0, H_old / Math.max(1, S_old));
-                            let gunEquipRate = Math.min(1.0, G_old / Math.max(1, S_old));
-                            s.selfReinforcement.soldiers = Math.max(0, s.selfReinforcement.soldiers - snowDmg);
-                            s.selfReinforcement.horses = Math.max(0, H_old - Math.floor(snowDmg * horseEquipRate));
-                            s.selfReinforcement.guns = Math.max(0, G_old - Math.floor(snowDmg * gunEquipRate));
+                            this.applyWarArmyCasualties(s.selfReinforcement, snowDmg);
                             if (s.isPlayerInvolved) this.game.ui.addWarDetailLog(`【大雪】猛吹雪により、攻撃側応援軍は${snowDmg}の兵を失った。`);
                         }
                     }
@@ -2206,14 +2079,7 @@ class WarManager {
                     if (s.isHeavySnow) {
                         let snowDmg = Math.floor(s.reinforcement.soldiers * 0.04);
                         if (snowDmg > 0) {
-                            let S_old = s.reinforcement.soldiers;
-                            let H_old = s.reinforcement.horses || 0;
-                            let G_old = s.reinforcement.guns || 0;
-                            let horseEquipRate = Math.min(1.0, H_old / Math.max(1, S_old));
-                            let gunEquipRate = Math.min(1.0, G_old / Math.max(1, S_old));
-                            s.reinforcement.soldiers = Math.max(0, s.reinforcement.soldiers - snowDmg);
-                            s.reinforcement.horses = Math.max(0, H_old - Math.floor(snowDmg * horseEquipRate));
-                            s.reinforcement.guns = Math.max(0, G_old - Math.floor(snowDmg * gunEquipRate));
+                            this.applyWarArmyCasualties(s.reinforcement, snowDmg);
                             if (s.isPlayerInvolved) this.game.ui.addWarDetailLog(`【大雪】猛吹雪により、攻撃側友軍は${snowDmg}の兵を失った。`);
                         }
                     }

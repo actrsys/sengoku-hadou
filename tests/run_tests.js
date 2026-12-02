@@ -19985,7 +19985,9 @@ test('r457 攻城戦途中離脱援軍の損害・回復対象を失わない', 
     const ret = manager.state.retreatedReinforcements[0];
     assert.strictEqual(manager.getReinforcementReturnCounts(ret.data, ret.reinforcementKey, manager.state).totalLoss, 100);
     // 攻城戦開始時記録と途中離脱した援軍の経路が共通の正本へ接続されている。
-    assert.ok(read('js/war_effort.js').includes('this.getReinforcementReturnCounts(reinf, ret.reinforcementKey, s)'));
+    const effort = read('js/war_effort.js');
+    assert.ok(effort.includes('returnReinforcement(ret.data, ret.isAttackerData, ret.reinforcementKey, true)'));
+    assert.ok(effort.includes('this.getReinforcementReturnCounts(reinf, reinforcementKey, s)'));
 });
 
 
@@ -29589,14 +29591,42 @@ test('r614 攻城途中撤退した援軍の帰還で兵数と士気をともに
     assert.deepStrictEqual([full.soldiers, full.morale, full.training], [99999, 80, 75],
         '満員の拠点は帰還兵を受け入れず、士気と訓練度も変えない');
     const src = read('js/war_effort.js');
-    const start = src.indexOf('if (s.retreatedReinforcements) {', src.indexOf('const returnReinforcement ='));
+    const start = src.indexOf('const returnReinforcement = (');
     const end = src.indexOf('// ★敵の援軍に参加した大名との友好度を', start);
-    const retreatReturn = src.slice(start, end);
     assert.ok(start >= 0 && end > start);
-    assert.ok(retreatReturn.includes('this.mergeReturningArmyReadiness(helperCastle, reinf, finalReturnSoldiers);'),
-        '攻城中の途中撤退でも、通常の城援軍帰還と同じ合流処理を使う');
-    assert.ok(retreatReturn.includes('this.mergeReturningArmyReadiness(kunishu, reinf, finalReturnSoldiers);'),
-        '諸勢力援軍の途中撤退でも士気・訓練度を統合する');
+    // 製品の帰還区間を実行。途中撤退の城・諸勢力援軍を同じ条件で比較する。
+    const castle = { ...original, rice: 99990, horses: 99990, guns: 99990, samuraiIds: [] };
+    const kunishu = { id: 77, castleId: 101, soldiers: 1000, morale: 80, training: 75, horses: 99990, guns: 99990, isDestroyed: false };
+    const second = { id: 34, clan: 10, isCastellan: true };
+    Object.assign(ret.data, { horses: 20, guns: 20, rice: 20 });
+    const kData = { ...ret.data, isKunishuForce: true, kunishuId: 77, bushos: [second], fieldLoss: 200 };
+    manager.state.retreatedReinforcements.push({ data: kData, reinforcementKey: 'selfReinforcement', isAttackerData: true });
+    manager.state.atkBushos = [officer, second, { id: 999 }];
+    manager.state.sourceCastle = { ownerClan: 1 };
+    const rateCalls = [];
+    Object.assign(manager.game, {
+        getCastle: id => id === 101 ? castle : null,
+        kunishuSystem: { getKunishu: () => kunishu, setRelation: () => { throw Error('途中撤退に勝利報酬'); } },
+        diplomacyManager: { updateSentiment: () => { throw Error('途中撤退に勝利報酬'); } },
+        affiliationSystem: { setCastleIdRaw: (b, id) => { b.castleId = id; } },
+        updateCastleLord: () => {}
+    });
+    ctx.__war = manager;
+    ctx.__rates = rateCalls;
+    const totals = vm.runInContext(`(function () {
+        const s = this.state, isRetreat = false, attackerWon = true;
+        let atkReinfTotalLoss = 0, defReinfTotalLoss = 0;
+        const getGroupRecoveryRate = (_b, retreat) => { __rates.push(retreat); return 0.3; };
+        ${src.slice(start, end)}
+        return [atkReinfTotalLoss, defReinfTotalLoss];
+    }).call(__war)`, ctx);
+    assert.deepStrictEqual(Array.from(totals), [400, 0]);
+    assert.deepStrictEqual(rateCalls, [true, true]);
+    assert.deepStrictEqual([castle.soldiers, castle.morale, castle.training, castle.rice, castle.horses, castle.guns], [1410,56,75,99999,99999,99999]);
+    assert.deepStrictEqual([kunishu.soldiers,kunishu.morale,kunishu.training,kunishu.horses,kunishu.guns],[1410,56,75,99999,99999]);
+    assert.deepStrictEqual(castle.samuraiIds,[officer.id]);
+    assert.strictEqual(second.isCastellan,false);
+    assert.deepStrictEqual(Array.from(manager.state.atkBushos, b => b.id),[999]);
 });
 
 
@@ -29639,7 +29669,7 @@ test('r615 諸勢力援軍の通常帰還も士気・兵数を同じ受入人数
     const returned = survivingSoldiers + Math.floor(totalLoss * 0.25);
     const expected = Math.floor((80 * 900 + 40 * returned) / (900 + returned));
     const source = read('js/war_effort.js');
-    const start = source.indexOf('const returnReinforcement = (reinf, isAttackerData, reinforcementKey) => {');
+    const start = source.indexOf('const returnReinforcement = (');
     const end = source.indexOf('returnReinforcement(s.selfReinforcement, true,', start);
     assert.ok(start > 0 && end > start, '実際の援軍通常帰還関数を取得できる');
     // endWar内部の関数定義を変更せず実行し、途中撤退分岐ではなく通常帰還を通す。
@@ -48953,6 +48983,33 @@ test('AI迎撃の装備持出しと部隊配分は一致し、無損耗の野戦
         assert.deepStrictEqual([def.horses,def.guns],[stock,stock],`無損耗帰還 stock=${stock} sea=${sea}`);
         assert.ok(horses<=(sea?0:carried)&&guns<=carried,'持ち出しを超えて装備しない');
         if(stock>=1000) assert.ok(guns+horses>0,'基準を満たす装備の配備を維持');
+    }
+});
+
+test('攻城ラウンド末の大雪損耗は本隊・応援軍・友軍で共通損耗処理を使い、兵糧・士気・戦死者集計を維持する', () => {
+    const ctx = createContext({WarParams:{Military:{WarMaxRounds:15}}, SkillManager:{isMoraleDecayIgnoredForArmy:army=>army?.[0]?.akazonae===true}});
+    loadScript(ctx,'js/war.js');
+    const War=vm.runInContext('WarManager',ctx);
+    for(const snow of [false,true]) for(const soldiers of [0,1,24,25,99,1000,99999]) for(const stock of [0,1,17,1000,99999]) {
+        const logs=[];const calls=[];let rounds=0;
+        const war=new War({ui:{addWarDetailLog:m=>logs.push(m)}});
+        const make=(immune=false)=>({soldiers,horses:stock,guns:Math.floor(stock/2),rice:200000,morale:50,bushos:[{akazonae:immune}]});
+        const s=war.state={active:true,phase:'action',actionQueue:[],round:1,isHeavySnow:snow,weather:snow?'snow':'clear',isPlayerInvolved:true,attacker:make(),selfReinforcement:make(true),reinforcement:make(),defender:make(),defSelfReinforcement:make(),defReinforcement:make(),deadSoldiers:{attacker:11,defender:12},atkBushos:[{}]};
+        war.processWarRound=()=>rounds++;
+        const original=war.applyWarArmyCasualties.bind(war);
+        war.applyWarArmyCasualties=(army,damage)=>{calls.push(army);return original(army,damage);};
+        war.advanceWarTurn();
+        const damage=snow?Math.floor(soldiers*.04):0;
+        const loss=value=>value-Math.floor(damage*Math.min(1,value/Math.max(1,soldiers)));
+        for(const key of ['attacker','selfReinforcement','reinforcement']){
+            const a=s[key];assert.deepStrictEqual([a.soldiers,a.horses,a.guns,a.rice,a.morale],[soldiers-damage,loss(stock),loss(Math.floor(stock/2)),200000-Math.floor(soldiers*(snow?.1:.05)),key==='selfReinforcement'?50:50-(snow?3:1)]);
+        }
+        for(const key of ['defender','defSelfReinforcement','defReinforcement']){
+            const a=s[key];assert.deepStrictEqual([a.soldiers,a.horses,a.guns,a.rice,a.morale],[soldiers,stock,Math.floor(stock/2),200000-Math.floor(soldiers*.05),50]);
+        }
+        assert.deepStrictEqual(s.deadSoldiers,{attacker:11,defender:12});
+        assert.strictEqual(logs.length,damage>0?3:0);assert.strictEqual(rounds,1);assert.strictEqual(s.round,2);
+        assert.deepStrictEqual(calls,damage>0?[s.attacker,s.selfReinforcement,s.reinforcement]:[]);
     }
 });
 

@@ -1,3 +1,5 @@
+- [r1059 通常・途中撤退援軍の帰還一元化](./r1059_reinforcement_return_commonization_2026-12-02.md)
+- [r1058 戦争装備損耗一元化・旧野戦処理撤去](./r1058_war_equipment_casualty_commonization_2026-12-02.md)
 - [r1057 AI迎撃装備持出し・帰還整合](./r1057_ai_intercept_equipment_stock_audit_2026-12-02.md)
 - [r1056 部隊編成装備上限・画面回帰試験](./r1056_unit_equipment_audit_2026-12-02.md)
 - [r1055 数量確定再入防止・失効セーブ探索打切り](./r1055_数量確定再入防止失効セーブ探索監査記録_2026-12-02.md)
