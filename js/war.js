@@ -97,13 +97,14 @@ class WarSystem {
 
     static calcRetreatScore(game, castle) {
         if (!castle) return 0;
-        const defenderCount = game && typeof game.getCastleBushos === 'function'
-            ? game.getCastleBushos(castle.id).filter(b =>
-                Number(b.clan) === Number(castle.ownerClan) &&
-                Number(b.belongKunishuId || 0) === 0 &&
-                window.BushoStatusRules.isActive(b)
-            ).length
-            : 0;
+        let defenderCount = 0;
+        if (game && typeof game.getCastleBushos === 'function') {
+            for (const b of game.getCastleBushos(castle.id)) {
+                if (Number(b.clan) === Number(castle.ownerClan) &&
+                    Number(b.belongKunishuId || 0) === 0 &&
+                    window.BushoStatusRules.isActive(b)) defenderCount++;
+            }
+        }
         return castle.soldiers + (castle.defense * 0.5) + (castle.gold * 0.1) + (castle.rice * 0.1) + (defenderCount * 100);
     }
 

@@ -1735,8 +1735,9 @@ Object.assign(WarManager.prototype, {
                 this.endWar(true, true, capturedBushos, target.id, retreatingDefenders); 
             }
         };
-        candidates.sort((a,b) => WarSystem.calcRetreatScore(this.game, b) - WarSystem.calcRetreatScore(this.game, a)); 
-        runRetreat(candidates[0].id);
+        const target = candidates.length === 1 ? candidates[0]
+            : GameMath.maxBy(candidates, castle => WarSystem.calcRetreatScore(this.game, castle));
+        runRetreat(target.id);
     },
     
     async endWar(attackerWon, isRetreat = false, capturedInRetreat = [], retreatTargetId = null, retreatingDefenders = null) { // ★ async を追加

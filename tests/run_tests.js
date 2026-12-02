@@ -12175,7 +12175,32 @@ test('撤退先評価の武将数は城主家所属の通常活動中武将だ�
     assert.ok(block.includes('window.BushoStatusRules.isActive(b)'));
     assert.ok(!block.includes('castle.samuraiIds.length'));
     const effort = read('js/war_effort.js');
-    assert.ok(effort.includes('WarSystem.calcRetreatScore(this.game, b) - WarSystem.calcRetreatScore(this.game, a)'));
+    assert.ok(effort.includes('GameMath.maxBy(candidates, castle => WarSystem.calcRetreatScore(this.game, castle))'));
+});
+
+// 撤退先の選定は採点の正本を使い、同点時は元の候補順を守る。
+test('撤退先の最大得点選定は名簿を候補ごとに一度だけ取得し、候補順を維持する', () => {
+    const ctx = createContext({WarParams:{War:{RetreatResourceLossFactor:0.2}},
+        BushoStatusRules:{isActive:b=>b.status==='active',isRonin:b=>b.status==='ronin'}});
+    loadScript(ctx,'js/war.js'); loadScript(ctx,'js/war_effort.js');
+    const War=vm.runInContext('WarManager',ctx), Rules=vm.runInContext('WarSystem',ctx);
+    for (const order of [[2],[2,3,4,5],[5,4,3,2],[2,3],[3,2]]) {
+        const source={id:1,ownerClan:1,soldiers:1000,gold:100,rice:100,horses:0,guns:0,samuraiIds:[]};
+        const candidates=order.map(id=>({id,ownerClan:1,soldiers:id===4?900:1000,defense:100,gold:100,rice:100,horses:0,guns:0}));
+        const roster=id=>id===5?[{clan:1,status:'active'}]:id===3?[{clan:2,status:'active'},{clan:1,belongKunishuId:1,status:'active'},{clan:1,status:'ronin'}]:[];
+        const expected=candidates.slice().sort((a,b)=>Rules.calcRetreatScore({getCastleBushos:roster},b)-Rules.calcRetreatScore({getCastleBushos:roster},a))[0];
+        assert.strictEqual(expected.id, order.includes(5)?5:order[0]);
+        const reads=[]; let chosen;
+        const game={getCastle:id=>candidates.find(c=>c.id===id),getCastleBushos:id=>{reads.push(id);return roster(id);},updateCastleLord(){},ui:{log(){}}};
+        const war=new War(game);war.state={attacker:{soldiers:1000},defender:source,isPlayerInvolved:false};
+        war.getEscapeCandidates=()=>candidates;war.getDefendingCastleBushos=()=>[];war.mergeReturningArmyReadiness=()=>{};
+        war.endWar=(won,retreat,_captured,id)=>{assert.ok(won&&retreat);chosen=id;};
+        installCastellanSetterFixture(game);
+        war.executeRetreatLogic(source);
+        assert.strictEqual(chosen,expected.id);
+        assert.deepStrictEqual(candidates.map(c=>c.id),order,'候補を並べ替えない');
+        assert.deepStrictEqual(reads.filter(id=>id!==1),order.length===1?[]:order,'採点用名簿を重複取得しない');
+    }
 });
 
 test('実機診断はUI初期化前からtitle扱いにして前回checkpointを上書きしない', () => {

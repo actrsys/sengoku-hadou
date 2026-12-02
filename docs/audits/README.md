@@ -1,3 +1,4 @@
+- [r1089 撤退先の最大得点選定・名簿集計](./r1089_retreat_destination_selection_2026-12-03.md)
 - [r1088 自動援軍の最大兵力選定共通化](./r1088_reinforcement_maximum_force_2026-12-03.md)
 - [r1087 AI援軍の候補選定・不要一覧撤去](./r1087_reinforcement_candidate_selection_2026-12-03.md)
 - [r1086 自動援軍の武勇評価再利用](./r1086_reinforcement_strength_evaluation_2026-12-03.md)
