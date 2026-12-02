@@ -19,6 +19,18 @@ const game={year:1570,month:1,phase:'game',playerClanId:3,castles,bushos:people,
 game.getLegionByClanNo=(clan,no)=>game.legions.find(l=>l.clanId===Number(clan)&&l.legionNo===Number(no));
 game.castleManager=new (vm.runInContext('CastleManager',ctx))(game);
 game.affiliationSystem=new Aff(game); game.affiliationSystem.updateUI=()=>{}; game.updateCastleLord=c=>game.affiliationSystem.updateCastleLord(c);game.factionSystem={handleMove:()=>{}};
+// 予定1名を旧城の新城主を除いて確保したら、後続候補の資格判定は不要。
+let lateCandidateChecks=0;
+const isActive=w.BushoStatusRules.isActive;
+w.BushoStatusRules.isActive=b=>{
+    if(candidate.isCommander && b===thirdEscort)lateCandidateChecks++;
+    return isActive(b);
+};
+const moveCastleGroup=game.affiliationSystem.moveCastleGroup;
+game.affiliationSystem.moveCastleGroup=function(...args){
+    assert.strictEqual(lateCandidateChecks,0,'任命後は予定人数を確保した時点で候補走査を終了');
+    return moveCastleGroup.apply(this,args);
+};
 const staff=new Staff(game);
 
 const ok=staff.createNewLegionIfNeeded(1);
@@ -29,4 +41,5 @@ assert.strictEqual(castles[1].castellanId,firstEscort.id,'旧城は新城主が�
 const staffCount=assigned.reduce((sum,c)=>sum+game.getCastleBushos(c.id).filter(p=>p.status==='active'&&p.clan===1).length,0);
 assert.ok(staffCount>=assigned.length,`新軍団の配置人数${staffCount}は担当城${assigned.length}以上`);
 assert.strictEqual(secondEscort.castleId,3,'旧城主になった家臣の代わりに別の直轄家臣が随伴');
+assert.strictEqual(thirdEscort.castleId,6,'予定人数を超えて随伴させない');
 console.log('r702 軍団新設の随伴候補繰上げ: 合格');

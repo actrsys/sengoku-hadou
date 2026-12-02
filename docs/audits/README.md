@@ -1,3 +1,8 @@
+- [r1076 通常配置換えの拠点基本点再利用・配布フォントフォルダ復元](./r1076_ai_staffing_base_score_reuse_2026-12-02.md)
+- [r1075 通常配置換えの人数採点再利用](./r1075_ai_staffing_move_count_score_reuse_2026-12-02.md)
+- [r1074 通常配置換え不成立時の採点省略](./r1074_ai_staffing_impossible_move_2026-12-02.md)
+- [r1073 AI軍団新設の随伴選定走査削減](./r1073_ai_legion_escort_selection_2026-12-02.md)
+- [r1072 AI居城移転の随伴家臣評価削減](./r1072_ai_relocation_escort_evaluation_2026-12-02.md)
 - [r1071 通常AI配置換えの能力参照・集計削減](./r1071_ai_staffing_move_stat_reuse_2026-12-02.md)
 - [r1070 AI軍団解散の人員判定](./r1070_ai_legion_disband_staffing_2026-12-02.md)
 - [r1069 AI軍団新設の兵力条件・候補拠点選定](./r1069_ai_legion_castle_selection_2026-12-02.md)

@@ -139,15 +139,15 @@ class AIStaffing {
             if (castleBushos.length === 0) return false;
             const keepCount = Math.max(3, Math.ceil(castleBushos.length * 0.4));
             
-            castleBushos.sort((a, b) => {
-                const aFactionScore = (a.factionId === castellan.factionId && a.factionId !== 0) ? -200 : 0;
-                const bFactionScore = (b.factionId === castellan.factionId && b.factionId !== 0) ? -200 : 0;
-                const aScore = a.leadership + a.strength + aFactionScore;
-                const bScore = b.leadership + b.strength + bFactionScore;
-                return bScore - aScore; 
-            });
-
-            const movers = castleBushos.slice(keepCount);
+            // 随伴者がいる場合だけ、経験・一門補正を含む能力値を一人一度評価する。
+            // 同点の留守居・随伴順は従来の安定ソートと同じ名簿順を保つ。
+            const movers = castleBushos.length > keepCount
+                ? castleBushos.map(busho => ({
+                    busho,
+                    score: busho.leadership + busho.strength
+                        + (busho.factionId === castellan.factionId && busho.factionId !== 0 ? -200 : 0)
+                })).sort((a, b) => b.score - a.score).slice(keepCount).map(entry => entry.busho)
+                : [];
             // 随伴家臣と当主・国主は一度の居城移転として扱う。
             // 各人の移動途中で仮城主を任命しない。
             this.game.affiliationSystem.moveCastleGroup([...movers, castellan], bestCastle.id);
@@ -431,8 +431,9 @@ class AIStaffing {
         
         // 1. 元々軍団の対象となる城にいる武将をカウント
         targetCastles.forEach(c => {
-            const bushosInCastle = this.game.getCastleBushos(c.id).filter(b => b.clan === clanId && window.BushoStatusRules.isActive(b));
-            bushosInCastle.forEach(b => futureLegionBushoIds.add(b.id));
+            for (const b of this.game.getCastleBushos(c.id)) {
+                if (b.clan === clanId && window.BushoStatusRules.isActive(b)) futureLegionBushoIds.add(b.id);
+            }
         });
         
         // 2. 新国主をカウント
@@ -442,20 +443,19 @@ class AIStaffing {
         // 任命後に旧城の城主が変わり得るため、候補資格は再取得しつつ、
         // 事前に確定した随伴人数は引き継いで人員見積りを維持する。
         const getDirectFactionEscorts = (plannedCount = null) => {
-            const sameFactionBushos = this.game.getClanBushos(clanId).filter(b =>
-                window.BushoStatusRules.isActive(b) &&
-                b.factionId === newCommander.factionId &&
-                !b.isDaimyo &&
-                !b.isCommander &&
-                !b.isCastellan &&
-                !b.isGunshi &&
-                b.id !== newCommander.id
-            );
-            const directBushos = sameFactionBushos.filter(b => {
+            const directBushos = [];
+            // 任命前は全候補数が必要。任命後は予定人数が上限なので、名簿順の先頭から必要数だけ取得する。
+            if (plannedCount === 0) return directBushos;
+            for (const b of this.game.getClanBushos(clanId)) {
+                if (!window.BushoStatusRules.isActive(b) || b.factionId !== newCommander.factionId
+                    || b.isDaimyo || b.isCommander || b.isCastellan || b.isGunshi || b.id === newCommander.id) continue;
                 const bCastle = this.game.getCastle(b.castleId);
-                return bCastle && Number(bCastle.legionId) === 0;
-            });
-            return directBushos.slice(0, plannedCount === null ? Math.floor(directBushos.length / 3) : plannedCount);
+                if (!bCastle || Number(bCastle.legionId) !== 0) continue;
+                directBushos.push(b);
+                if (plannedCount !== null && directBushos.length === plannedCount) break;
+            }
+            if (plannedCount === null) directBushos.length = Math.floor(directBushos.length / 3);
+            return directBushos;
         };
         let plannedEscortCount = 0;
         if (newCommander.factionId !== 0) {
@@ -859,7 +859,9 @@ class AIStaffing {
         const activeClanBushoCountByCastleId = new Map();
         let totalBushosInNetwork = 0;
         let totalScale = 0;
+        let hasOtherTarget = false;
         for (const c of sameLegionCastles) {
+            if (c.id !== castle.id) hasOtherTarget = true;
             const count = this._getActiveClanBushoCount(c, clanId);
             activeClanBushoCountByCastleId.set(Number(c.id), count);
             totalBushosInNetwork += count;
@@ -873,6 +875,10 @@ class AIStaffing {
 
         const currentRoleData = castleRoles.get(castle.id);
         if (!currentRoleData) return null;
+        // 月内の武将・拠点・軍団目的の評価寿命は維持する。
+        // 留守居を残せない場合や移動先が存在しない場合は、どの武将も転任できない。
+        let remainingCount = getActiveClanBushoCount(castle);
+        if (remainingCount <= 1 || !hasOtherTarget) return [];
         // 作戦データはこの同期計画中に変化しない。候補武将×到達拠点の内側で再検索しない。
         const clanOps = this.game.aiOperationManager.operations[clanId];
         const myOp = clanOps ? clanOps[castle.legionId] : null;
@@ -907,11 +913,23 @@ class AIStaffing {
                     const countScore = calcCountScore(getActiveClanBushoCount(target), calcCapacity(targetScale));
 
                     const devRoom = targetScale - (target.kokudaka + target.commerce);
-                    let devTier = 0;
-                    if (targetScale > 0 && devRoom > 0) {
-                        const devRatio = devRoom / targetScale;
-                        if (devRatio > 0.3 && devRoom > 300) devTier = 2;
-                        else if (devRatio > 0.1 && devRoom > 100) devTier = 1;
+                    const roleData = castleRoles.get(target.id);
+                    let baseScore = 0;
+                    let specialistBonus = 0;
+                    if (roleData) {
+                        // 武将によらない加点を従来の順序で一度だけ確定する。
+                        baseScore += roleData.totalScore / 5;
+                        baseScore += countScore;
+                        if (targetScale > 0 && devRoom > 0) {
+                            const devRatio = devRoom / targetScale;
+                            if (devRatio > 0.3 && devRoom > 300) {
+                                baseScore += 20;
+                                specialistBonus = 40;
+                            } else if (devRatio > 0.1 && devRoom > 100) {
+                                baseScore += 10;
+                                specialistBonus = 20;
+                            }
+                        }
                     }
 
                     let defenseBase = null;
@@ -924,7 +942,7 @@ class AIStaffing {
                     if (target.peoplesLoyalty < 100) {
                         loyaltyScore = target.peoplesLoyalty <= 70 ? 50 : 100 - target.peoplesLoyalty;
                     }
-                    return { target, roleData: castleRoles.get(target.id), countScore, devTier, defenseBase, loyaltyScore };
+                    return { target, roleData, baseScore, specialistBonus, defenseBase, loyaltyScore };
                 });
             }
 
@@ -939,25 +957,12 @@ class AIStaffing {
             let targetForThisBusho = null;
 
             // 自領のすべてのお城（今の城を含む）に、この武将にとっての「魅力点数」をつけていきます
-            for (const { target, roleData: tRoleData, countScore, devTier, defenseBase, loyaltyScore } of scoringTargets) {
+            for (const { target, roleData: tRoleData, baseScore, specialistBonus, defenseBase, loyaltyScore } of scoringTargets) {
                 if (!tRoleData) continue;
 
-                let score = 0;
-
-                // 1. 拠点の基本評価
-                score += tRoleData.totalScore / 5;
-
-                // 2. 拠点の収容人数に応じた点数
-                score += countScore;
-
-                // 3. 開発余地。武将の適性による加点は従来どおり別計算する。
-                if (devTier === 2) {
-                    score += 20;
-                    if (isDevelopmentSpecialist) score += 40;
-                } else if (devTier === 1) {
-                    score += 10;
-                    if (isDevelopmentSpecialist) score += 20;
-                }
+                // 1〜3. 拠点基本評価・収容人数・開発余地の基本点を再利用する。
+                let score = baseScore;
+                if (isDevelopmentSpecialist && specialistBonus > 0) score += specialistBonus;
 
                 // 3.5. 防御力・民忠の不足と担当武将の適性
                 if (canSupportDomestic) {
@@ -1033,8 +1038,6 @@ class AIStaffing {
             group.movers.push(cand.busho);
         }
 
-        // お城に残る人数のカウンターです（最初は今いる全員の数）
-        let remainingCount = getActiveClanBushoCount(castle);
         const moveActions = []; // まとめた行動を入れる箱です
 
         // 収容能力は移動人数に左右されない。人数だけを変えて採点する。
@@ -1042,17 +1045,18 @@ class AIStaffing {
             ? calcCapacity(castle.maxKokudaka + castle.maxCommerce) : null;
 
         // 目的地ごとに、まとめて移動の行動を作ります
-        targetGroups.forEach(group => {
-            if (remainingCount <= 1) return;
-            let actualMovers = [];
+        for (const group of targetGroups.values()) {
+            if (remainingCount <= 1) break;
+            const actualMovers = [];
             let targetCount = getActiveClanBushoCount(group.target);
             const targetCapacity = calcCapacity(group.target.maxKokudaka + group.target.maxCommerce);
-            
-            for (let busho of group.movers) {
+            // 移動を仮確定した直後の採点は、次の武将の移動前採点と同じ。
+            let currentTotalScore = calcCountScore(remainingCount, sourceCapacity) + calcCountScore(targetCount, targetCapacity);
+
+            for (const busho of group.movers) {
                 // 最低でも城主1人は残すため、1人になったら絶対にお引越しさせません
                 if (remainingCount <= 1) break;
 
-                const currentTotalScore = calcCountScore(remainingCount, sourceCapacity) + calcCountScore(targetCount, targetCapacity);
                 const nextTotalScore = calcCountScore(remainingCount - 1, sourceCapacity) + calcCountScore(targetCount + 1, targetCapacity);
 
                 // 移動した方が点数が高くなる（または同じ）なら、お引越し決定です！
@@ -1060,6 +1064,7 @@ class AIStaffing {
                     actualMovers.push(busho);
                     remainingCount--;
                     targetCount++;
+                    currentTotalScore = nextTotalScore;
                 } else {
                     // 点数が下がるなら、これ以上このお城には送りません
                     break;
@@ -1076,7 +1081,7 @@ class AIStaffing {
                     movers: actualMovers
                 });
             }
-        });
+        }
 
         // もし行きたい人が誰もいなくて、空き城があった時のお留守番機能です
         if (moveActions.length === 0) {
