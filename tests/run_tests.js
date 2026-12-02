@@ -5162,6 +5162,38 @@ test('ReinforcementService は中央設定の比率で資源を消費する', ()
 });
 
 
+test('自動援軍の武勇評価は候補ごとに一度で、同点時の名簿順と兵数別武将数を維持する', () => {
+    const ctx = createContext();
+    for (const file of ['config', 'constants', 'troop_allocation', 'reinforcement_service']) {
+        loadScript(ctx, `js/${file}.js`);
+    }
+    const service = new ctx.ReinforcementService({});
+    let reads = 0;
+    const bushos = [40, 90, 70, 90, 30, 70, 80].map((value, id) => ({
+        id, get strength() { reads++; return value; }
+    }));
+    const config = ctx.WarParams.Reinforcement;
+    const max = ctx.TroopAllocationService.getMaxSoldiersPerUnit();
+    const ids = list => Array.from(list, b => b.id);
+    for (const [soldiers, expected] of [
+        [config.TwoBushoThreshold - 1, [1]],
+        [config.TwoBushoThreshold, [1, 3]],
+        [config.ThreeBushoThreshold, [1, 3, 6]],
+        [max * 3 + 1, [1, 3, 6, 2]],
+        [max * 5 + 1, [1, 3, 6, 2, 5]]
+    ]) {
+        reads = 0;
+        assert.deepStrictEqual(ids(service._selectByStrength(bushos, soldiers)), expected);
+        assert.strictEqual(reads, bushos.length);
+        assert.deepStrictEqual(ids(bushos), [0, 1, 2, 3, 4, 5, 6]);
+    }
+    reads = 0;
+    assert.deepStrictEqual(ids(service._selectByStrength([], 1000)), []);
+    assert.deepStrictEqual(ids(service._selectByStrength([bushos[0]], 1000)), [0]);
+    assert.strictEqual(reads, 0);
+});
+
+
 test('AI援軍受諾は攻守共通の外交判定を使い、大雪・支配・表裏比興を同じ規則で処理する', () => {
     let canDeclineBoss = false;
     const ctx = createContext({
@@ -48323,6 +48355,82 @@ test('r1023 守備側の自家・他家援軍を断る確認は後続準備の�
         released();
         await result;
         assert.strictEqual(done, true);
+    }
+});
+
+// AI・委任の兵力順援軍選定は候補を並べ替えず、同点では元の順序を維持する。
+test('攻撃自家・攻撃他家・守備自家の兵力順援軍選定を共通化', () => {
+    const ctx = createContext({console: {...console, log() {}},
+        MapGraphService: {isSeaRoute: () => false}, TroopAllocationService: {clampArmySoldiers: n => n}});
+    for (const file of ['war_preparation_controller','war','war_effort']) loadScript(ctx, `js/${file}.js`);
+    const Controller = vm.runInContext('WarPreparationController', ctx);
+    const War = vm.runInContext('WarManager', ctx);
+    for (const soldiers of [[1500], [1000, 2400, 2400, 2000], [2500, 1500, 1000], [2000,2000,2000]]) {
+        for (const delegated of [false,true]) {
+            const castles = soldiers.map((n,i) => ({id: i+3, soldiers:n, isDelegated:delegated, name:`城${i}`}));
+            const allies = castles.map((castle,i) => ({castle,force:{id:i+3,soldiers:soldiers[i],isKunishu:i%2===1}}));
+            const expected = soldiers.indexOf(Math.max(...soldiers));
+            const attacker = {id:1, ownerClan:1, soldiers:3000, gold:500, isDelegated:delegated};
+            const defender = {id:2, ownerClan:2, soldiers:2000, isDelegated:delegated, getConnectedCastles:()=>[2]};
+            const calls=[];
+            const game = {playerClanId: delegated ? 1 : 9, getCastle:()=>defender, getProvince:()=>null,
+                mapGraph:{getOwnedConnectedIds:()=>[1]}, warManager:{state:{}},
+                diplomacyManager:{findAvailableReinforcements: self=>self?castles:allies,
+                    calcReinforcementOfferGold:(_a,b)=>{calls.push(['gold',b]);return 123;}}};
+            const controller=new Controller(game);
+            const selfData={bushos:[]};
+            controller.executeSelfReinforcementAuto=(castle,_a,_b,done)=>{calls.push(['self',castle.id]);done(selfData);};
+            controller.executeReinforcementRequest=(gold,castle,force,_a,_b,_bs,_s,_r,_h,_g,self)=>{
+                calls.push(['ally',gold,castle.id,force.id]);assert.strictEqual(self,selfData);
+            };
+            controller.checkReinforcementAndStartWar(attacker,2,[{id:10}],1000,1000,0,0);
+            const chosen=castles.find(c=>c.id===expected+3);
+            assert.deepStrictEqual(calls,[['self',expected+3],...(expected%2===1?[]:[['gold',expected+3]]),['ally',expected%2===1?0:123,expected+3,expected+3]]);
+            // 守備側の委任城も自動選定。同じ候補順を保持する。
+            game.playerClanId=delegated?2:9;
+            const war=new War(game);war.state={attacker};
+            war.executeDefSelfReinforcementAuto=(castle,_def,done)=>{assert.strictEqual(castle,chosen);done(selfData);};
+            let completed=0;
+            war.checkDefenderSelfReinforcement(defender,data=>{assert.strictEqual(data,selfData);completed++;});
+            assert.strictEqual(completed,1);
+            assert.deepStrictEqual(castles.map(c=>c.id),soldiers.map((_,i)=>i+3),'自家候補の全件ソートを行わない');
+            assert.deepStrictEqual(allies.map(c=>c.castle.id),soldiers.map((_,i)=>i+3),'他家候補の全件ソートを行わない');
+        }
+    }
+});
+
+// 守備側の他勢力援軍は全候補を元の順で評価し、最高点の最初の候補だけを採用する。
+test('守備側AI援軍の評価順・同点順位・持参金を維持し候補を書き換えない', () => {
+    const randomValues = [0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
+    let randomCalls = 0;
+    const ctx = createContext({console: {...console, log() {}}, Math: Object.create(Math)});
+    ctx.Math.random = () => randomValues[randomCalls++];
+    loadScript(ctx, 'js/war.js');
+    loadScript(ctx, 'js/war_effort.js');
+    const War = vm.runInContext('WarManager', ctx);
+    for (const probs of [[40,80,80], [100,40,50], [0,0,0]]) {
+        randomCalls = 0;
+        const castles = [{id: 21, provinceId: 1}, {id: 22, provinceId: 2}, {id: 23, provinceId: 1}];
+        const candidates = castles.map((castle,i) => ({castle, force: {id: i+3, soldiers: 2000, isKunishu: i===1}}));
+        const order = [], offers = [];
+        const defender = {id: 1, ownerClan: 2, soldiers: 1200, gold: 500, provinceId: 1, getConnectedCastles: () => [1]};
+        const game = {playerClanId: 1, getProvince: id => ({statusEffects: id===2 ? ['heavySnow'] : []}),
+            getBusho: () => ({intelligence: 75}), diplomacyManager: {
+                findAvailableReinforcements: () => candidates,
+                calcReinforcementOfferGold: (_a,b) => {offers.push(b); return b*10;},
+                getAIReinforcementAcceptanceInfo: info => {order.push([info.helperForceId,info.gold,info.isHeavySnow]);return {probability: probs[info.helperForceId-3]};}
+            }};
+        const war = new War(game); war.state = {attacker: {ownerClan: 9, soldiers: 1000}};
+        let actual;
+        war.executeDefReinforcement = (gold,castle,force) => {actual=[gold,castle.id,force.id];};
+        war.checkDefenderReinforcement(defender,9,()=>{});
+        const i = probs.indexOf(Math.max(...probs));
+        assert.deepStrictEqual(actual,[i===1?0:(i+3)*10,21+i,3+i]);
+        assert.deepStrictEqual(order,[[3,30,false],[4,0,true],[5,50,false]]);
+        assert.deepStrictEqual(offers,[3,5]);
+        assert.strictEqual(randomCalls,6);
+        assert.deepStrictEqual(candidates.map(c=>c.castle.id),[21,22,23], '候補の並べ替えは不要');
+        assert.ok(candidates.every(c=>!Object.hasOwn(c,'score')&&!Object.hasOwn(c,'expectedGold')), '不要な一時採点情報を残さない');
     }
 });
 

@@ -3465,8 +3465,7 @@ Object.assign(WarManager.prototype, {
             );
         } else {
             // AIなら自動で一番兵士が多い城から送る
-            candidateCastles.sort((a,b) => b.soldiers - a.soldiers);
-            const bestCastle = candidateCastles[0];
+            const bestCastle = GameMath.maxBy(candidateCastles, castle => castle.soldiers);
             console.log(`自勢力の援軍を呼ぶお城を選びました: ${bestCastle.name}`);
             // 差し替え後：checkDefenderSelfReinforcement 内の委任城からの守備応援要請
             
@@ -3540,9 +3539,8 @@ Object.assign(WarManager.prototype, {
             return onComplete();
         }
 
-        const allyCastles = [...new Set(allyForceCandidates.map(fc => fc.castle))];
-
         if (defClanId === pid && !defCastle.isDelegated) {
+            const allyCastles = [...new Set(allyForceCandidates.map(fc => fc.castle))];
             // 最初の会話を出す責務はUIManager側に任せ、表示前のガード解除を先取りしない。
             this.game.ui.showDialog("他勢力に援軍を要請しますか？", true, 
                 () => {
@@ -3578,8 +3576,11 @@ Object.assign(WarManager.prototype, {
                 maxError = 0.60;
             }
 
-            // 候補となるお城の点数（スコア）をひとつずつ計算していきます
-            allyForceCandidates.forEach(candidate => {
+            // 全候補を元の順に評価し、最高点の最初の候補だけ保持する。
+            let best = null;
+            let bestScore = 0;
+            let bestGold = 0;
+            for (const candidate of allyForceCandidates) {
                 let realProb = 0; // 本当の成功確率
                 let reinfGold = 0;
                 
@@ -3627,22 +3628,17 @@ Object.assign(WarManager.prototype, {
                 const forceError = 1.0 + (Math.random() * 2 - 1.0) * maxError;
                 const perceivedSoldiers = candidate.force.soldiers * forceError;
                 
-                // ★期待値（スコア） = 見誤った兵数 × (見誤った確率 / 100)
-                candidate.score = perceivedSoldiers * (perceivedProb / 100);
-                candidate.expectedGold = reinfGold; // 実行時に使用する金額を保持
-            });
-
-            // ★追加：スコアが高い順に並べ替えて、一番高いところを選びます
-            allyForceCandidates.sort((a,b) => b.score - a.score);
-            const best = allyForceCandidates[0];
-            console.log(`他勢力の援軍を呼ぶ勢力（お城）を選びました: ${best.castle.name} の ${best.force.name} (スコア: ${Math.floor(best.score)})`);
-
-            let finalGold = 0;
-            if (!best.force.isKunishu) {
-                finalGold = best.expectedGold || 0;
+                // 期待値 = 見誤った兵数 × (見誤った確率 / 100)
+                const score = perceivedSoldiers * (perceivedProb / 100);
+                if (best === null || score > bestScore) {
+                    best = candidate;
+                    bestScore = score;
+                    bestGold = reinfGold;
+                }
             }
+            console.log(`他勢力の援軍を呼ぶ勢力（お城）を選びました: ${best.castle.name} の ${best.force.name} (スコア: ${Math.floor(bestScore)})`);
 
-            this.executeDefReinforcement(finalGold, best.castle, best.force, defCastle, onComplete);
+            this.executeDefReinforcement(best.force.isKunishu ? 0 : (bestGold || 0), best.castle, best.force, defCastle, onComplete);
         }
     },
     

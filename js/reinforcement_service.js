@@ -16,15 +16,20 @@ class ReinforcementService {
 
     _selectByStrength(availableBushos, soldierCount) {
         const config = this._getConfig();
-        const sortedBushos = [...availableBushos].sort((a, b) => b.strength - a.strength);
 
         let bushoCount = 1;
         if (soldierCount >= config.TwoBushoThreshold) bushoCount = 2;
         if (soldierCount >= config.ThreeBushoThreshold) bushoCount = 3;
         // 大兵力援軍では、1部隊上限に必要な人数まで自動で武将を増やす。
         bushoCount = Math.max(bushoCount, TroopAllocationService.getRequiredUnitCount(soldierCount));
-        bushoCount = Math.min(bushoCount, 5, sortedBushos.length);
-        return sortedBushos.slice(0, bushoCount);
+        bushoCount = Math.min(bushoCount, 5, availableBushos.length);
+        if (availableBushos.length <= 1) return availableBushos.slice(0, bushoCount);
+        // 編成中に変化しない武勇（経験値・一門補正込み）は候補ごとに一度だけ取得。
+        // 安定ソートで同点時の名簿順を維持する。
+        return availableBushos.map(busho => ({ busho, strength: busho.strength }))
+            .sort((a, b) => b.strength - a.strength)
+            .slice(0, bushoCount)
+            .map(entry => entry.busho);
     }
 
     _selectBushos(helperCastle, soldierCount) {

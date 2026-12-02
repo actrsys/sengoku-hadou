@@ -12,6 +12,21 @@ class GameMath {
         return Math.floor((existingValue * existingCount + incomingValue * incomingCount) / (existingCount + incomingCount));
     }
 
+    // 数値が最大の要素を一度の走査で選ぶ。同点では元の順序を優先する。
+    static maxBy(items, score) {
+        if (items.length === 0) return undefined;
+        let best = items[0];
+        let bestScore = score(best);
+        for (let i = 1; i < items.length; i++) {
+            const value = score(items[i]);
+            if (value > bestScore) {
+                best = items[i];
+                bestScore = value;
+            }
+        }
+        return best;
+    }
+
     static applyVariance(val, fluctuation) {
         if (!fluctuation || fluctuation === 0) return Math.floor(val);
         const min = 1.0 - fluctuation; const max = 1.0 + fluctuation;

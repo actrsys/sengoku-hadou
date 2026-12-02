@@ -1,3 +1,6 @@
+- [r1088 自動援軍の最大兵力選定共通化](./r1088_reinforcement_maximum_force_2026-12-03.md)
+- [r1087 AI援軍の候補選定・不要一覧撤去](./r1087_reinforcement_candidate_selection_2026-12-03.md)
+- [r1086 自動援軍の武勇評価再利用](./r1086_reinforcement_strength_evaluation_2026-12-03.md)
 - [r1085 援軍候補の資源・武将資格共通化](./r1085_reinforcement_castle_force_2026-12-03.md)
 - [r1084 援軍候補の大名家別外交評価再利用](./r1084_reinforcement_clan_eligibility_2026-12-03.md)
 - [r1083 諸勢力戦の仮勢力IDによる保存失敗是正](./r1083_diplomacy_invalid_target_save_2026-12-03.md)

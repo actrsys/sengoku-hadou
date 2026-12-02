@@ -76,9 +76,8 @@ class WarPreparationController {
                 return this.game.warManager.startWar(atkCastle, targetCastle, currentAtkBushos, currentSVal, rVal, hVal, gVal, null, selfReinfData);
             }
 
-            const allyCastles = [...new Set(allyForceCandidates.map(fc => fc.castle))];
-            
             if (myClanId === pid && !atkCastle.isDelegated) {
+                const allyCastles = [...new Set(allyForceCandidates.map(fc => fc.castle))];
                 this.game.ui.showDialog("他勢力に援軍を要請しますか？", true, 
                     () => {
                         this.game.ui.showReinforcementSelector(allyCastles, atkCastle, targetCastle, currentAtkBushos, currentSVal, rVal, hVal, gVal, selfReinfData);
@@ -87,8 +86,7 @@ class WarPreparationController {
                     { okText: '要請する', cancelText: '要請しない', closeBeforeOk: true, closeBeforeCancel: true }
                 );
             } else {
-                allyForceCandidates.sort((a,b) => b.force.soldiers - a.force.soldiers);
-                const best = allyForceCandidates[0];
+                const best = GameMath.maxBy(allyForceCandidates, candidate => candidate.force.soldiers);
 
                 // 大名家への持参金は攻守共通でDiplomacyManagerを正本とします。
                 const reinfGold = best.force.isKunishu
@@ -134,8 +132,8 @@ class WarPreparationController {
                     { okText: '援軍を出す', cancelText: '出さない', closeBeforeOk: true, closeBeforeCancel: true }
                 );
             } else {
-                selfCandidates.sort((a,b) => b.soldiers - a.soldiers);
-                this.executeSelfReinforcementAuto(selfCandidates[0], atkCastle, targetCastle, askConfirmAndProceedToAlly);
+                const best = GameMath.maxBy(selfCandidates, castle => castle.soldiers);
+                this.executeSelfReinforcementAuto(best, atkCastle, targetCastle, askConfirmAndProceedToAlly);
             }
         }
     }
