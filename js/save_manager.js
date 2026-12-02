@@ -1373,7 +1373,7 @@ class SaveManager {
         const prefixes = ["sengoku_save_slot", "sengoku_autosave_slot"];
 
         for (const prefix of prefixes) {
-            const slots = await this.readSaveSlots(prefix);
+            const slots = await this.readSaveSlots(prefix, 5, { isCurrent: requestFlow.isLatest });
             if (!requestFlow.isLatest()) return;
             for (const slot of slots) {
                 // 読込失敗・非対応レコードは空スロットではない。

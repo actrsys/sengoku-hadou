@@ -498,8 +498,8 @@ class FactionSystem {
             const invalidLeaders = [];
 
             factionLeaders.forEach(leader => {
-                const followerCount = members.filter(b => b.factionId === leader.factionId && b !== leader).length;
-                if (followerCount === 0) {
+                const hasFollower = members.some(b => b.factionId === leader.factionId && b !== leader);
+                if (!hasFollower) {
                     // 誰もいないのでリーダー失格！
                     leader.isFactionLeader = false;
                     leader.factionId = 0; // 無所属に戻す
@@ -562,7 +562,7 @@ class FactionSystem {
                 else hoshin = "保守的";
 
                 // 3. 派閥名の生成
-                const sameFamilyLeaders = validLeaders.filter(l => l.familyName && l.familyName === leader.familyName && l.id !== leader.id);
+                const hasSameFamilyLeader = validLeaders.some(l => l.familyName && l.familyName === leader.familyName && l.id !== leader.id);
                 const isSameFamilyAsDaimyo = daimyo && daimyo.familyName && leader.familyName === daimyo.familyName;
                 
                 let fName = "";
@@ -570,7 +570,7 @@ class FactionSystem {
                 if (!leader.givenName) {
                     fName = leader.familyName + "派";
                     fYomi = (leader.familyYomi || leader.yomi || "") + "は";
-                } else if (sameFamilyLeaders.length > 0 || isSameFamilyAsDaimyo) {
+                } else if (hasSameFamilyLeader || isSameFamilyAsDaimyo) {
                     fName = leader.givenName + "派";
                     fYomi = (leader.givenYomi || leader.yomi || "") + "は";
                 } else {
@@ -579,13 +579,13 @@ class FactionSystem {
                 }
 
                 // 4. このリーダーと同じ派閥IDを持つメンバー全員（自分も含む）に、方針と思想、派閥名を配ります
-                const factionMembers = members.filter(b => b.factionId === leader.factionId);
-                factionMembers.forEach(b => {
+                for (const b of members) {
+                    if (b.factionId !== leader.factionId) continue;
                     b.factionSeikaku = seikaku;
                     b.factionHoshin = hoshin;
                     b.factionName = fName;
                     b.factionYomi = fYomi;
-                });
+                }
             });
             
         });

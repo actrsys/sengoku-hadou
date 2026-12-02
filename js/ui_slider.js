@@ -67,6 +67,11 @@ class UISliderManager {
     openQuantitySelector(type, data, targetId, extraData = null) {
         if (!this.ui.quantityModal) return;
         this.releaseQuantityModalState();
+        // 確定後も背景復帰のcoverとして残る間は、内容だけを操作不可にする。
+        // 外側の暗幕は入力遮断を維持し、再公開時に新しい選択セッションを開始する。
+        const quantityContent = this.ui.quantityModal.querySelector('.quantity-content');
+        if (quantityContent) quantityContent.inert = false;
+        let confirming = false;
 
         // 武将選択の子として開く数量画面では、親一覧を状態ごと一時退避します。
         // 子から戻る時は再生成せずそのまま復帰し、確定時だけ親の選択セッションを終了します。
@@ -155,7 +160,7 @@ class UISliderManager {
         });
 
         const checkValidQuantity = () => {
-            if (!this.ui.quantityConfirmBtn) return;
+            if (confirming || !this.ui.quantityConfirmBtn) return;
             let isValid = true;
 
             if (type === 'transport') {
@@ -257,7 +262,7 @@ class UISliderManager {
         // ★Round12：連続inputによる料金・残数・確認ボタン更新を1フレーム1回にまとめます。
         let quantityUiRaf = 0;
         const scheduleQuantityUIUpdate = () => {
-            if (quantityUiRaf) return;
+            if (confirming || quantityUiRaf) return;
             const raf = window.requestAnimationFrame || ((cb) => setTimeout(cb, 16));
             quantityUiRaf = raf(() => {
                 quantityUiRaf = 0;
@@ -642,9 +647,13 @@ class UISliderManager {
         };
 
         this.ui.quantityConfirmBtn.onclick = async () => {
+            if (confirming) return;
             // 無効入力が画面に残った状態で、古いボタン活性状態を使って確定しない。
             checkValidQuantity();
             if (this.ui.quantityConfirmBtn.disabled) return;
+            // 共通閉鎖Promiseは描画だけの一元管理。業務確定はこの選択につき一度だけ。
+            confirming = true;
+            if (quantityContent) quantityContent.inert = true;
             // 親selectorを一時退避して開いた数量画面では、数量画面自身を最後のcoverとして使う。
             // 親を閉じると背景復帰（巨大地図Canvasの再合成）が始まるため、そのpaintが完了する前に
             // quantity-modalを消すと一瞬だけ白/黒の地図が露出する。背景を1paint復帰させてから閉じ、
@@ -698,6 +707,7 @@ class UISliderManager {
         const cancelBtn = this.ui.quantityModal.querySelector('.btn-secondary');
         if (cancelBtn) {
             cancelBtn.onclick = () => {
+                if (confirming) return;
                 // 戻り先の親selectorを先に再表示し、その後で子modalを外す。同期処理内でも
                 // 「子を消してから親を出す」という逆順を作らず、destination-firstを徹底する。
                 cancelQuantityUIUpdate();

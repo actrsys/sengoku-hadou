@@ -29149,7 +29149,7 @@ test('r603 親善の金額確定後は次の会話・助言が描画されるま
             finishQuantityModalClose() { quantityModal.hidden = true; },
             closeQuantityModal() { quantityModal.hidden = true; }
         };
-        const buildHandler = new Function('deps', `const {type,extraData,selectionExtraData,parentSelectorSuspended,quantityOwnsAIGuardHide,inputs,targetId,data,checkValidQuantity,cancelQuantityUIUpdate,finishQuantityModalClose,closeQuantityModal}=deps; ${handlerSource}\nreturn this.ui.quantityConfirmBtn.onclick;`);
+        const buildHandler = new Function('deps', `const {type,extraData,selectionExtraData,parentSelectorSuspended,quantityOwnsAIGuardHide,inputs,targetId,data,checkValidQuantity,cancelQuantityUIUpdate,finishQuantityModalClose,closeQuantityModal}=deps; let confirming = false; const quantityContent = null; ${handlerSource}\nreturn this.ui.quantityConfirmBtn.onclick;`);
         const onConfirm = buildHandler.call(self, deps);
         await onConfirm();
         return { ui, quantityModal, events };
@@ -33115,7 +33115,7 @@ test('r670 売却利益が金0になる半分数量では数量画面の確定�
     const createChecker = new Function(
         'type', 'sliderRefs', 'getSliderValue', 'hasInvalidEditableQuantity',
         'isMultiMode', 'EconomyRules', 'c', 'daimyo', 'castellan', 'game', 'document',
-        `${source.slice(start, end)}\nreturn checkValidQuantity;`
+        `let confirming = false; ${source.slice(start, end)}\nreturn checkValidQuantity;`
     );
     const castle = {ownerClan: 1, gold: 259, rice: 8783, tradeLimit: 1, provinceId: 1};
     const game = {provinces: [{id: 1, marketRate: 1.65}]};
@@ -48815,6 +48815,88 @@ test('AI予備拠点と月次主敵は同点先着・軍団制限・推定戦力
     assert.strictEqual(main,3);assert.strictEqual(rolls,2);
     protectedIds=new Set([2,3,4,5]);rolls=0;manager.thinkMonthlyDiplomacy(clans[0],frontier);
     assert.strictEqual(main,0);assert.strictEqual(rolls,0);
+});
+
+test('派閥再編の支持者確認と名称配布は同姓・前回派閥主・所属変更を維持する', () => {
+    const ctx = createContext();
+    for (const f of ['js/config.js','js/constants.js','js/personnel_rules.js','js/faction_system.js']) loadScript(ctx,f);
+    const Fac = vm.runInContext('FactionSystem',ctx);
+    const make = (id, affinity, more = {}) => ({id,clan:1,status:'active',isDaimyo:false,isRetired:false,
+        factionId:0,isFactionLeader:false,achievementTotal:2000,innovation:30,affinity,personality:'balanced',
+        leadership:70,strength:70,politics:70,diplomacy:70,intelligence:70,charm:70,
+        familyName:'同姓',familyYomi:'どうせい',givenName:'名'+id,givenYomi:'な'+id,
+        familyIds:[],battleHistory:[],stayHistory:[],...more});
+    const daimyo=make(1,0,{isDaimyo:true,familyName:'当主'});
+    const a=make(2,0,{achievementTotal:10000}), b=make(3,50,{achievementTotal:10000});
+    const aa=make(4,0,{achievementTotal:0}), bb=make(5,50,{achievementTotal:0});
+    const excluded=make(6,0,{status:'unborn',factionId:999});
+    const refresh=[];const game={clans:[{id:1}],bushos:[daimyo,a,b,aa,bb,excluded],ui:{info:{refreshOpenFactionList:id=>refresh.push(id)}}};
+    const fac=new Fac(game);fac.updateFactions();
+    assert.ok(a.isFactionLeader && b.isFactionLeader);
+    assert.strictEqual(aa.factionId,a.factionId);assert.strictEqual(bb.factionId,b.factionId);
+    for(const [leader,member] of [[a,aa],[b,bb]]) {
+        assert.strictEqual(leader.factionName,leader.givenName+'派');
+        assert.strictEqual(member.factionName,leader.factionName);
+        assert.strictEqual(member.factionYomi,leader.givenYomi+'は');
+        assert.strictEqual(member.factionSeikaku,leader.factionSeikaku);
+        assert.strictEqual(member.factionHoshin,leader.factionHoshin);
+    }
+    fac.updateFactions(1);assert.strictEqual(aa.previousLeaderId,a.id);assert.strictEqual(bb.previousLeaderId,b.id);
+    bb.status='dead';fac.updateFactions(1);
+    assert.ok([daimyo,a,b,aa].every(x=>x.factionId===0&&!x.isFactionLeader&&x.factionName===''));
+    assert.strictEqual(excluded.factionId,999);assert.deepStrictEqual(refresh,[null,1,1]);
+});
+
+// 数量の確定は一つの選択につき一回。共通closeのPromiseを待つ複数の業務処理を作らない。
+test('数量確定の復帰paint中は再確定・取消を拒否し、再公開では新規操作を許可する', async () => {
+    const node = () => ({classList: new FakeClassList(),style:{},innerHTML:'',onclick:null,disabled:false,inert:false});
+    const modal=node(), content=node(), cancel=node(), confirm=node(), container=node(), title=node();
+    modal.querySelector=selector=>selector==='.quantity-content'?content:selector==='.btn-secondary'?cancel:null;
+    const ctx=createContext({document:{getElementById:id=>id==='quantity-title'?title:null}});
+    loadScript(ctx,'js/ui.js');loadScript(ctx,'js/ui_slider.js');
+    const UI=vm.runInContext('UIManager',ctx), Slider=vm.runInContext('UISliderManager',ctx);
+    const ui=Object.create(UI.prototype), paints=[], calls=[];
+    Object.assign(ui,{quantityModal:modal,quantityConfirmBtn:confirm,quantityContainer:container,
+        charityTypeSelector:node(),tradeTypeInfo:node(),currentCastle:{ownerClan:1,gold:1000},
+        info:{suspendCommonModalForChild:()=>true,closeCommonModal:()=>calls.push('parentClose'),
+            resumeCommonModalFromChild:()=>calls.push('parentResume')},completeDialogToViewHandoff(){},
+        waitForCoveredMapPaint:()=>new Promise(resolve=>paints.push(resolve))});
+    const game={getClanDaimyo:()=>({}),getBusho:()=>({})};
+    const slider=new Slider(ui,game);
+    const open=()=>slider.openQuantitySelector('charity',[1],null,{returnToParentSelector:true,
+        onConfirm:()=>calls.push('confirm'),onCancel:()=>calls.push('cancel')});
+    open();const first=confirm.onclick();assert.ok(content.inert);assert.ok(confirm.disabled);
+    const second=confirm.onclick();cancel.onclick();assert.strictEqual(paints.length,1);
+    assert.deepStrictEqual(calls,['parentClose']);assert.ok(!modal.classList.contains('hidden'));
+    paints.shift()();await Promise.all([first,second]);assert.deepStrictEqual(calls,['parentClose','confirm']);
+    assert.ok(modal.classList.contains('hidden'));assert.strictEqual(confirm.onclick,null);
+    calls.length=0;open();assert.ok(!content.inert);cancel.onclick();assert.deepStrictEqual(calls,['parentResume','cancel']);
+    calls.length=0;open();const stale=confirm.onclick();ui.cancelCoveredClose(modal);slider.releaseQuantityModalState();
+    modal.classList.add('hidden');open();paints.shift()();await stale;
+    assert.deepStrictEqual(calls,['parentClose']);assert.ok(!modal.classList.contains('hidden'));assert.ok(!content.inert);
+    const fresh=confirm.onclick();paints.shift()();await fresh;assert.deepStrictEqual(calls,['parentClose','parentClose','confirm']);
+});
+
+test('続きからの探索は操作権または世代失効で残りの復号を省き、有効時は最新枠を選ぶ', async () => {
+    for (const mode of ['tab','generation','normal']) {
+        let generation=1, owner=false, reads=0, decoded=0, checks=0;
+        const loads=[], dialogs=[];
+        const ctx=createContext({setTimeout:fn=>setImmediate(fn)});
+        loadScript(ctx,'js/save_manager.js');
+        const game={tabSession:{claim(){owner=true;return true;},isOwner:()=>owner},
+            turnManager:{captureTurnFlowGeneration:()=>generation,isTurnFlowGenerationLatest:g=>g===generation},
+            ui:{showLoadingScreen(){},hideLoadingScreen(){},showDialog:m=>dialogs.push(m)}};
+        const saver=new ctx.SaveManager(game);
+        saver._readSlotAfterPendingSave=async key=>{reads++;return {saveTimestamp:key.includes('autosave')?100+Number(key.slice(-1)):Number(key.slice(-1))};};
+        saver.decodeStoredData=data=>{decoded++;return data;};
+        saver.isLoadableSaveData=()=>{checks++;if(checks===1){if(mode==='tab')owner=false;if(mode==='generation')generation++;}return true;};
+        saver.getSaveTimestamp=data=>data.saveTimestamp;
+        saver.loadGameFromLocal=async (...args)=>loads.push(args);
+        await saver.continueGame();
+        assert.strictEqual(reads,mode==='normal'?10:5);assert.strictEqual(decoded,mode==='normal'?10:1);
+        assert.strictEqual(checks,decoded);assert.deepStrictEqual(dialogs,[]);
+        assert.deepStrictEqual(loads,mode==='normal'?[[5,'sengoku_autosave_slot']]:[]);
+    }
 });
 
 Promise.all(pendingTests).then(() => {
