@@ -2759,10 +2759,6 @@ Object.assign(WarManager.prototype, {
             return;
         }
         
-        const originalClanId = prisoner.clan;
-        const friendlyCastles = this.game.castles.filter(c => c.ownerClan === originalClanId && originalClanId !== 0);
-        const isExtinct = (friendlyCastles.length === 0);
-        
         const stayStep = this._guardPrisonerPhaseCallback(() => {
              this.showDaimyoDialog(prisoner);
         });
@@ -2775,10 +2771,8 @@ Object.assign(WarManager.prototype, {
             // ★追加：登用を選んだので、チャレンジ回数を1回増やします！
             prisoner.hireChallengeCount = (prisoner.hireChallengeCount || 0) + 1;
 
-            const myBushos = this.game.getClanBushos(this.game.playerClanId).filter(b => !window.LifeStatusRules.isUnborn(b));
-            const recruiter = myBushos.find(b => b.isDaimyo) || myBushos[0];
-            
-            if (!isExtinct) {
+            const originalClanId = prisoner.clan;
+            if (originalClanId !== 0 && this.game.castles.some(c => c.ownerClan === originalClanId)) {
                 // 所領が残っている時（確定失敗）
                 prisoner.hasRefusedHire = true;
                 this.game.ui.showDialog(`「敵の軍門には降らぬ！」`, false, stayStep, null, {
@@ -2787,6 +2781,8 @@ Object.assign(WarManager.prototype, {
                 });
             } else {
                 // 滅亡時の登用判定
+                const myBushos = this.game.getClanBushos(this.game.playerClanId).filter(b => !window.LifeStatusRules.isUnborn(b));
+                const recruiter = myBushos.find(b => b.isDaimyo) || myBushos[0];
                 let hireProb = this.calcPrisonerHireProb(recruiter, prisoner, this.game.playerClanId, true, 0);
 
                 if (hireProb > Math.random()) {
@@ -2838,10 +2834,13 @@ Object.assign(WarManager.prototype, {
                 leftName: prisoner.name
             });
         } else if (action === 'release') {
-            // 解放時
+            // 解放時だけ帰還先の一覧が必要。
+            const originalClanId = prisoner.clan;
+            const friendlyCastles = originalClanId !== 0 ? this.game.castles.filter(c => c.ownerClan === originalClanId) : [];
+            const isExtinct = friendlyCastles.length === 0;
             if (isExtinct) prisoner.isDaimyo = false;
-            
-           if (!isExtinct) {
+
+            if (!isExtinct) {
                 // ★一元化された魔法を使って帰還先を決めます！
                 const returnCastle = this.getReleaseReturnCastle(prisoner, friendlyCastles, originalClanId);
 
@@ -2874,8 +2873,7 @@ Object.assign(WarManager.prototype, {
 
     openHireSelector() {
         if (!this._isPrisonerPhaseCurrent()) return;
-        const selectableCount = this.pendingPrisoners.filter(p => !p.hasRefusedHire).length;
-        if (selectableCount === 0) {
+        if (!this.pendingPrisoners.some(p => !p.hasRefusedHire)) {
             // ★変更：0人の時は終了確認をせず、メッセージを出して次の処断フェーズへ進みます
             this.game.ui.showDialog("登用できる武将がいないため、次の処遇へ進みます。", false, this._guardPrisonerPhaseCallback(() => {
                 return this.startKillPhaseIntro();
@@ -2924,8 +2922,7 @@ Object.assign(WarManager.prototype, {
             }
             
             const originalClanId = prisoner.clan;
-            const friendlyCastles = this.game.castles.filter(c => c.ownerClan === originalClanId && originalClanId !== 0);
-            const isExtinct = (friendlyCastles.length === 0);
+            const isExtinct = originalClanId === 0 || !this.game.castles.some(c => c.ownerClan === originalClanId);
 
             let hireProb = this.calcPrisonerHireProb(recruiter, prisoner, this.game.playerClanId, isExtinct, this.daimyoHiredBonus || 0);
 
@@ -3103,10 +3100,6 @@ Object.assign(WarManager.prototype, {
             let releasedNames = [];
             for (let prisoner of this.pendingPrisoners) {
                 const kunishu = prisoner.belongKunishuId > 0 ? this.game.kunishuSystem.getKunishu(prisoner.belongKunishuId) : null;
-                const originalClanId = prisoner.clan;
-                const friendlyCastles = this.game.castles.filter(c => c.ownerClan === originalClanId && originalClanId !== 0);
-                const isExtinct = (friendlyCastles.length === 0);
-
                 if (kunishu && !kunishu.isDestroyed) {
                     const returnCastle = this.game.getCastle(kunishu.castleId);
                     if (returnCastle) {
@@ -3114,8 +3107,10 @@ Object.assign(WarManager.prototype, {
                         this.game.affiliationSystem.setActivityStatusRaw(prisoner, window.GameConstants.BushoStatus.ACTIVE); 
                     }
                 } else {
-                    if (!isExtinct) {
-                        // ★一元化された魔法を使って帰還先を決めます！
+                    const originalClanId = prisoner.clan;
+                    const friendlyCastles = originalClanId !== 0 ? this.game.castles.filter(c => c.ownerClan === originalClanId) : [];
+                    if (friendlyCastles.length > 0) {
+                        // 帰還先の選定は共通処理へ委譲する。
                         const returnCastle = this.getReleaseReturnCastle(prisoner, friendlyCastles, originalClanId);
 
                         this.game.affiliationSystem.moveCastle(prisoner, returnCastle.id, { stayHistoryFromCastleId: 0 });
@@ -3180,10 +3175,6 @@ Object.assign(WarManager.prototype, {
         let daimyoHiredBonus = 0; // ★ご褒美の箱
         
         for (const p of captives) { 
-            // ★大名家が滅亡している（他に城がない）かをチェックします
-            const friendlyCastles = this.game.castles.filter(c => c.ownerClan === p.clan && p.clan !== 0);
-            const isExtinct = (friendlyCastles.length === 0);
-
             // ★討死フラグがあり、本来の寿命を過ぎている武将は必ず処断します！
             if (p.isKilledInBattle && this.game.year >= p.originalEndYear) {
                 this.registerNemesisForExecuted(p, winnerClanId);
@@ -3192,7 +3183,11 @@ Object.assign(WarManager.prototype, {
                 continue; 
             }
 
-            // ★変更：fe_system.js の魔法にお任せします！
+            // 各武将の処遇開始時に現在の所領を取得し、同じ同期処遇内の解放にも使う。
+            // 死亡処理のawaitをまたいで次の武将へ再利用しない。
+            const originalClanId = p.clan;
+            const friendlyCastles = originalClanId !== 0 ? this.game.castles.filter(c => c.ownerClan === originalClanId) : [];
+            const isExtinct = friendlyCastles.length === 0;
             if (p.isDaimyo && !isExtinct) { 
                 this.registerNemesisForExecuted(p, winnerClanId);
                 await this.game.lifeSystem.executeDeath(p, { skipDaimyoSuccession: this.isTotalTakeoverPending(),
@@ -3275,12 +3270,8 @@ Object.assign(WarManager.prototype, {
                     this.game.affiliationSystem.moveCastle(p, kunishu.castleId);
                     this.game.affiliationSystem.setActivityStatusRaw(p, window.GameConstants.BushoStatus.ACTIVE); 
                 } else {
-                    const originalClanId = p.clan; 
-                    const friendlyCastlesExt = this.game.castles.filter(c => c.ownerClan === originalClanId && originalClanId !== 0);
-                    
-                    if (friendlyCastlesExt.length > 0) {
-                        // ★一元化された魔法を使って帰還先を決めます！
-                        const returnCastle = this.getReleaseReturnCastle(p, friendlyCastlesExt, originalClanId);
+                    if (!isExtinct) {
+                        const returnCastle = this.getReleaseReturnCastle(p, friendlyCastles, originalClanId);
 
                         this.game.affiliationSystem.moveCastle(p, returnCastle.id, { stayHistoryFromCastleId: 0 });
                         this.game.affiliationSystem.setActivityStatusRaw(p, window.GameConstants.BushoStatus.ACTIVE); 

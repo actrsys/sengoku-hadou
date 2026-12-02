@@ -49013,6 +49013,39 @@ test('攻城ラウンド末の大雪損耗は本隊・応援軍・友軍で共�
     }
 });
 
+// 捕虜処遇は同一武将の同期処遇だけ所領一覧を再利用する。
+test('捕虜の登用・解放は必要な所領だけを走査し、処断後の所領変化を次の武将に反映する', async () => {
+    const rng=[];const localMath=Object.create(Math);
+    localMath.random=()=>{rng.push(1);return 0.99;};
+    const ctx=createContext({WarManager:class WarManager {},Math:localMath});
+    loadScript(ctx,'js/constants.js');loadScript(ctx,'js/personnel_rules.js');loadScript(ctx,'js/war_effort.js');
+    const war=new ctx.WarManager();const calls=[];let scans=0,reads=0;
+    const castles=Array.from({length:252},(_,i)=>({id:i+1,legionId:0,ownerClan:i===0?1:i===1?2:3}));
+    for(const c of castles){let owner=c.ownerClan;Object.defineProperty(c,'ownerClan',{get(){reads++;return owner;},set(v){owner=v;}});}
+    const filter=castles.filter;castles.filter=function(...args){scans++;return filter.apply(this,args);};
+    const recruiter={id:1,charm:50,affinity:0,isDaimyo:true};
+    const make=(id,clan,opts={})=>({id,clan,castleId:1,name:'武将'+id,charm:100,loyalty:100,affinity:0,leadership:100,strength:100,politics:100,diplomacy:100,intelligence:100,belongKunishuId:0,...opts});
+    war.game={year:1570,playerClanId:1,castles,getCastle:id=>castles[id-1],getClanDaimyo:()=>recruiter,getClanBushos:()=>[recruiter],getCurrentTurnCastle:()=>castles[0],
+        kunishuSystem:{getKunishu:()=>({leaderId:99,castleId:3,isDestroyed:false})},
+        affiliationSystem:{moveCastle(p,id){calls.push(['move',p.id,id]);},setActivityStatusRaw(){},becomeRonin(p){calls.push(['ronin',p.id]);}},
+        lifeSystem:{async executeDeath(p){calls.push(['death',p.id]);castles[1].ownerClan=3;}},
+        ui:{showDialog(msg){calls.push(['dialog',msg]);},log(){},info:{showPrisonerSelector(){calls.push(['selector']);}}}};
+    war.registerNemesisForExecuted=()=>{};war.isTotalTakeoverPending=()=>false;
+    war._isPrisonerPhaseCurrent=()=>true;war._guardPrisonerPhaseCallback=f=>f;
+    await war.autoResolvePrisoners([make(10,2),make(11,2,{isKilledInBattle:true,originalEndYear:1560}),make(12,2)],1);
+    assert.deepStrictEqual(calls,[['move',10,2],['death',11],['ronin',12]]);
+    assert.strictEqual(scans,2,'強制処断では所領走査不要、解放では同一一覧を利用');
+    assert.strictEqual(rng.length,7,'登用・処断・帰還先の乱数順を維持');
+    calls.length=0;scans=0;reads=0;castles[1].ownerClan=2;
+    war.pendingPrisoners=[make(20,2)];await war.processHireList([20]);
+    assert.strictEqual(scans,0,'登用の滅亡判定は配列不要');assert.strictEqual(reads,2,'所有城が見つかるまで');
+    assert.strictEqual(war.pendingPrisoners[0].hasRefusedHire,true);
+    war.pendingPrisoners=[make(21,2,{hasRefusedHire:false})];war.openHireSelector();assert.deepStrictEqual(calls.at(-1),['selector']);
+    calls.length=0;reads=0;scans=0;war.pendingPrisoners=[make(22,0,{belongKunishuId:99})];war.pendingKills=[];
+    war._prisonerPhaseFlow={finishing:false};war._prisonerPhaseContext={skipWarCleanup:true};await war.finishPrisonerPhase();
+    assert.deepStrictEqual(calls,[['move',22,3]]);assert.strictEqual(scans,0);assert.strictEqual(reads,0);
+});
+
 Promise.all(pendingTests).then(() => {
     console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);
     if (failed > 0) process.exit(1);
