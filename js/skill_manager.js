@@ -969,7 +969,7 @@ class SkillManager {
         if (!busho || busho.clan === 0 || busho.castleId === 0) return modifier;
 
         // 同じお城にいる味方の武将を集めます
-        const sameCastleBushos = game.getCastleBushos(busho.castleId).filter(other => window.BushoStatusRules.isActive(other) && other.clan === busho.clan);
+        const sameCastleBushos = game.getCastleBushos(busho.castleId).filter(other => window.BushoStatusRules.isActiveClanMember(other, busho.clan));
 
         // 「医術」を持っている武将がいれば確率を半分（0.5倍）にします
         const hasIjutsu = sameCastleBushos.some(other => this.hasSkill(other, SKILL_NAMES.IJUTSU, game));
@@ -988,7 +988,7 @@ class SkillManager {
         if (!castle || castle.ownerClan === 0) return modifier;
 
         // そのお城にいる味方の武将を集めます
-        const bushos = game.getCastleBushos(castle.id).filter(b => window.BushoStatusRules.isActive(b) && b.clan === castle.ownerClan);
+        const bushos = game.getCastleBushos(castle.id).filter(b => window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan));
 
         // 「医術」を持っている武将がいれば被害を半分（0.5倍）にします
         const hasIjutsu = bushos.some(b => this.hasSkill(b, SKILL_NAMES.IJUTSU, game));

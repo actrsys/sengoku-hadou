@@ -465,7 +465,7 @@ class CommandSystem {
         ];
         if (actionRequiredCommands.includes(type)) {
             // ★Round12：可否判定だけなので配列を作らず、1人見つかった時点で終了します。
-            const hasActiveBusho = this.game.getCastleBushos(castle.id).some(b => b.clan === castle.ownerClan && window.BushoStatusRules.isActive(b) && !b.isActionDone);
+            const hasActiveBusho = this.game.getCastleBushos(castle.id).some(b => window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan) && !b.isActionDone);
             if (!hasActiveBusho) return false;
         }
 
@@ -1468,7 +1468,7 @@ class CommandSystem {
             || bushoIds.some(id => {
                 const person = this.game.getBusho(id);
                 return !person || Number(person.clan) !== clanId
-                    || !window.BushoStatusRules.isActive(person) || person.isDaimyo
+                    || !CAN_EXECUTE_RULES.isActiveNonDaimyoBusho(person)
                     || (excludeCastellan && !PersonnelRules.canBanish(this.game, person));
             })) {
             this.game.ui.showDialog('選択した武将は現在この人事命令の対象にできません。', false);
@@ -1533,8 +1533,7 @@ class CommandSystem {
             // 追放される武将がいた場合、自勢力の他の武将全員にショックを与えます。
             const otherMembers = this.game.getClanBushos(busho.clan).filter(b =>
                 b.id !== busho.id &&
-                !b.isDaimyo &&
-                window.BushoStatusRules.isActive(b)
+                CAN_EXECUTE_RULES.isActiveNonDaimyoBusho(b)
             );
 
             const isLeader = busho.isFactionLeader;
@@ -1780,8 +1779,7 @@ class CommandSystem {
         
         // 褒美の対象となる武将を集める
         const targets = this.game.getClanBushos(this.game.playerClanId).filter(b => 
-            window.BushoStatusRules.isActive(b) && 
-            !b.isDaimyo
+            CAN_EXECUTE_RULES.isActiveNonDaimyoBusho(b)
         );
 
         if (targets.length === 0) {
@@ -1880,8 +1878,8 @@ class CommandSystem {
         // 候補選択から確定までに人物の死亡・寝返り・他軍団就任が生じ得る。
         // Legion.commanderIdを正本に実行直前で判定し、既存国主の上書き・二重任命を防ぐ。
         if (!Number.isInteger(legionNo) || legionNo < 1 || legionNo > 8
-            || Number(busho.clan) !== clanId || busho.isDaimyo || busho.isCommander
-            || !window.BushoStatusRules.isActive(busho)
+            || Number(busho.clan) !== clanId
+            || !CAN_EXECUTE_RULES.isLegionCommanderAppointmentCandidate(busho)
             || (this.game.legions || []).some(l => Number(l.commanderId) === Number(busho.id))) return;
         const existingSeat = this.game.getLegionByClanNo(clanId, legionNo);
         if (existingSeat && Number(existingSeat.commanderId) > 0) return;

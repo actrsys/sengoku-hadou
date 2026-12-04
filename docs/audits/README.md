@@ -1,3 +1,8 @@
+- [r1135 コマンド選択と確定の人物資格共通化](./r1135_command_personnel_eligibility_2026-12-05.md)
+- [r1134 残存史実イベントの現役所属資格共通化](./r1134_historical_succession_active_clan_member_2026-12-05.md)
+- [r1133 史実イベント配役・独立時忠誠・元服通知の現役所属資格共通化](./r1133_historical_life_active_clan_member_2026-12-05.md)
+- [r1132 武将資格横断監査](./r1132_active_clan_member_cross_audit_2026-12-05.md)
+- [r1131 戦況報告・守備資格・処断時宿敵登録の現役所属資格共通化](./r1131_war_active_clan_member_2026-12-05.md)
 - [r1130 独立・派閥の厳密現役所属資格共通化](./r1130_independence_faction_active_clan_member_2026-12-05.md)
 - [r1129 内政・外交・調略の厳密現役所属資格共通化](./r1129_domestic_diplomacy_strategy_active_clan_member_2026-12-04.md)
 

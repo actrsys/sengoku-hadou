@@ -734,7 +734,7 @@ class LifeSystem {
                     targetCastle.samuraiIds.push(b.id);
                     
                     // プレイヤーの大名家にやってきた場合は、お知らせのメッセージを作ります
-                    if (window.BushoStatusRules.isActive(b) && b.clan === this.game.playerClanId) {
+                    if (window.BushoStatusRules.isActiveClanMember(b, this.game.playerClanId)) {
                         const nameStr = b.fullName;
                         let msg = "";
                         if (hasRelative) {

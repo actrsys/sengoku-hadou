@@ -909,7 +909,7 @@ class TurnManager {
     _hasCompletedCastleActions(castle) {
         let hasActiveBusho = false;
         for (const busho of this.game.getCastleBushos(castle.id)) {
-            if (busho.clan !== castle.ownerClan || !window.BushoStatusRules.isActive(busho)) continue;
+            if (!window.BushoStatusRules.isActiveClanMember(busho, castle.ownerClan)) continue;
             if (!busho.isActionDone) return false;
             hasActiveBusho = true;
         }

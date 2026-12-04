@@ -301,10 +301,9 @@ class WarManager {
     getDefendingCastleBushos(castle) {
         if (!castle || !this.game || typeof this.game.getCastleBushos !== 'function') return [];
         return this.game.getCastleBushos(castle.id).filter(b =>
-            window.BushoStatusRules.isActive(b)
-            && (castle.isKunishu
-                ? b.belongKunishuId === castle.kunishuId
-                : (b.clan === castle.ownerClan && b.belongKunishuId === 0))
+            castle.isKunishu
+                ? window.BushoStatusRules.isActive(b) && b.belongKunishuId === castle.kunishuId
+                : window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan) && b.belongKunishuId === 0
         );
     }
 

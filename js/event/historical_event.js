@@ -70,15 +70,13 @@ window.EventCheck = {
             .filter(l => Number(l.clanId) === Number(clanId))
             .map(l => Number(l.commanderId)));
         return game.bushos.filter(b => {
-            if (b.clan !== clanId || Number(b.belongKunishuId || 0) !== 0 ||
-                !window.BushoStatusRules.isActive(b) || b.isDaimyo || b.isCastellan ||
+            if (!window.BushoStatusRules.isActiveClanMember(b, clanId) || Number(b.belongKunishuId || 0) !== 0 || b.isDaimyo || b.isCastellan ||
                 b.isCommander || b.isGunshi || occupiedCommanderIds.has(Number(b.id))) return false;
             const source = game.getCastle(b.castleId);
             const lord = source && game.getBusho(source.castellanId);
             return !!source && Number(source.ownerClan) === Number(clanId) &&
                 Number(source.castellanId || 0) !== Number(b.id) &&
-                lord && lord.clan === clanId && lord.castleId === source.id &&
-                window.BushoStatusRules.isActive(lord) &&
+                lord && window.BushoStatusRules.isActiveClanMember(lord, clanId) && lord.castleId === source.id &&
                 game.getCastleBushos(source.id).some(resident => resident.id === b.id);
         });
     },
@@ -88,8 +86,7 @@ window.EventCheck = {
     getEirokuOccupationPlan: function(game, oldClanId, newClanId) {
         const castles = game.getClanCastles(oldClanId);
         const needsStaff = castles.filter(c => !game.getCastleBushos(c.id).some(b =>
-            b.clan === newClanId && Number(b.belongKunishuId || 0) === 0 &&
-            window.BushoStatusRules.isActive(b) && !b.isGunshi));
+            window.BushoStatusRules.isActiveClanMember(b, newClanId) && Number(b.belongKunishuId || 0) === 0 && !b.isGunshi));
         const available = this.getEventCastellanRelocationCandidates(game, newClanId);
         return available.slice(0, needsStaff.length)
             .map((busho, i) => ({ castleId: needsStaff[i].id, bushoId: busho.id }));
@@ -102,8 +99,8 @@ window.EventCheck = {
         const source = game.getCastle(yoshitsugu.castleId);
         if (!source || Number(source.ownerClan) !== Number(yoshitsugu.clan)) return [];
         const hasRemaining = game.getCastleBushos(source.id).some(b =>
-            b.id !== yoshitsugu.id && b.clan === yoshitsugu.clan &&
-            Number(b.belongKunishuId || 0) === 0 && window.BushoStatusRules.isActive(b));
+            b.id !== yoshitsugu.id && window.BushoStatusRules.isActiveClanMember(b, yoshitsugu.clan) &&
+            Number(b.belongKunishuId || 0) === 0);
         if (hasRemaining) return [];
         const candidate = this.getEventCastellanRelocationCandidates(game, yoshitsugu.clan)
             .find(b => Number(b.castleId) !== Number(source.id));
@@ -633,11 +630,11 @@ window.GameEvents.push({
 
         // ⑥ ★追加：イベントの配役に必要な人数の武将が揃っているか確認します
         // 織田家には信長以外に「5人」の武将が必要です
-        const odaBushosCount = game.bushos.filter(b => b.clan === odaClanId && window.BushoStatusRules.isActive(b) && b.id !== nobunaga.id).length;
+        const odaBushosCount = game.bushos.filter(b => window.BushoStatusRules.isActiveClanMember(b, odaClanId) && b.id !== nobunaga.id).length;
         if (odaBushosCount < 5) return false;
 
         // 今川家には義元と家康以外に「1人」の武将が必要です
-        const imagawaBushosCount = game.bushos.filter(b => b.clan === imagawaClanId && window.BushoStatusRules.isActive(b) && b.id !== yoshimoto.id && b.id !== 1301006).length;
+        const imagawaBushosCount = game.bushos.filter(b => window.BushoStatusRules.isActiveClanMember(b, imagawaClanId) && b.id !== yoshimoto.id && b.id !== 1301006).length;
         if (imagawaBushosCount < 1) return false;
         
         // すべての条件をクリアしたら、イベントを発生させます！
@@ -655,7 +652,7 @@ window.GameEvents.push({
 
         // --- 1. 武将の配役決定（オーディション） ---
         // 織田家にいる武将（信長以外）を全員集めます
-        let odaBushos = game.bushos.filter(b => b.clan === nobunaga.clan && window.BushoStatusRules.isActive(b) && b.id !== nobunaga.id);
+        let odaBushos = game.bushos.filter(b => window.BushoStatusRules.isActiveClanMember(b, nobunaga.clan) && b.id !== nobunaga.id);
 
         // 重臣A（林秀貞）: 貢献度600以上で外交最高。いなければ貢献度最高の中で外交最高。
         let juushinA = odaBushos.filter(b => b.achievementTotal >= 600).sort((a, b) => (b.diplomacy || 0) - (a.diplomacy || 0))[0];
@@ -687,7 +684,7 @@ window.GameEvents.push({
 
         // 今川家重臣Fの選出
         let juushinF = null;
-        let imagawaBushosForF = game.bushos.filter(b => b.clan === imagawaClanId && window.BushoStatusRules.isActive(b) && b.id !== yoshimoto.id && b.id !== 1301006);
+        let imagawaBushosForF = game.bushos.filter(b => window.BushoStatusRules.isActiveClanMember(b, imagawaClanId) && b.id !== yoshimoto.id && b.id !== 1301006);
 
         // 1. 今川家所属の軍師
         juushinF = imagawaBushosForF.find(b => b.isGunshi);
@@ -886,8 +883,7 @@ window.GameEvents.push({
             const deathsByClan = targetClans.map(target => ({
                 target,
                 deadBushos: game.bushos.filter(b =>
-                    b.clan === target.clanId &&
-                    window.BushoStatusRules.isActive(b) &&
+                    window.BushoStatusRules.isActiveClanMember(b, target.clanId) &&
                     b.originalEndYear <= 1560 &&
                     b.isKilledInBattle &&
                     b.id !== target.excludeId
@@ -966,7 +962,7 @@ window.GameEvents.push({
 
             // 織田家に勝利のボーナス（忠誠と民忠アップ、そして今川から減った分の半分の兵士・人口）を与えます
             if (nobunaga && nobunaga.clan > 0) {
-                const odaBushos = game.bushos.filter(b => b.clan === nobunaga.clan && window.BushoStatusRules.isActive(b));
+                const odaBushos = game.bushos.filter(b => window.BushoStatusRules.isActiveClanMember(b, nobunaga.clan));
                 odaBushos.forEach(b => {
                     b.loyalty = Math.min(100, (b.loyalty || 0) + 5);
                 });
@@ -1065,7 +1061,7 @@ window.GameEvents.push({
         if (!castle) return;
 
         // ★独立させる直前に、松平系（ID: 1301000～1301999）の武将の忠誠度を20下げます
-        const matsudairaBushosBefore = game.bushos.filter(b => b.clan === ujizane.clan && window.BushoStatusRules.isActive(b) && b.id >= 1301000 && b.id <= 1301999);
+        const matsudairaBushosBefore = game.bushos.filter(b => window.BushoStatusRules.isActiveClanMember(b, ujizane.clan) && b.id >= 1301000 && b.id <= 1301999);
         matsudairaBushosBefore.forEach(b => {
             b.loyalty = Math.max(0, (b.loyalty || 0) - 20);
         });
@@ -1078,7 +1074,7 @@ window.GameEvents.push({
             // ★追加：独立した徳川家康の大名家に所属する武将と城のボーナス処理
             if (motoyasu.clan > 0) {
                 // 武将の忠誠度を+10（最大100まで）
-                const matsudairaBushos = game.bushos.filter(b => b.clan === motoyasu.clan && window.BushoStatusRules.isActive(b));
+                const matsudairaBushos = game.bushos.filter(b => window.BushoStatusRules.isActiveClanMember(b, motoyasu.clan));
                 matsudairaBushos.forEach(b => {
                     b.loyalty = Math.min(100, (b.loyalty || 0) + 10);
                 });
@@ -1172,11 +1168,11 @@ window.GameEvents.push({
 
         // ★追加：イベントの配役に必要な人数の武将が揃っているか確認します
         // 徳川家には家康以外に「2人」の武将が必要です
-        const matsuBushosCount = game.bushos.filter(b => b.clan === motoyasu.clan && b.id !== motoyasu.id && window.BushoStatusRules.isActive(b)).length;
+        const matsuBushosCount = game.bushos.filter(b => b.id !== motoyasu.id && window.BushoStatusRules.isActiveClanMember(b, motoyasu.clan)).length;
         if (matsuBushosCount < 2) return false;
 
         // 織田家には信長以外に「1人」の武将が必要です
-        const odaBushosCount = game.bushos.filter(b => b.clan === nobunaga.clan && b.id !== nobunaga.id && window.BushoStatusRules.isActive(b)).length;
+        const odaBushosCount = game.bushos.filter(b => b.id !== nobunaga.id && window.BushoStatusRules.isActiveClanMember(b, nobunaga.clan)).length;
         if (odaBushosCount < 1) return false;
 
         // すべての条件を満たしたらイベント発生です！
@@ -1213,7 +1209,7 @@ window.GameEvents.push({
 
         // --- ここから徳川家の配役を選出します ---
         // まず、徳川家に所属していて、家康以外の活動中の武将を全員集めます
-        let matsuBushos = game.bushos.filter(b => b.clan === motoyasu.clan && b.id !== motoyasu.id && window.BushoStatusRules.isActive(b));
+        let matsuBushos = game.bushos.filter(b => b.id !== motoyasu.id && window.BushoStatusRules.isActiveClanMember(b, motoyasu.clan));
         
         // 徳川家臣A：統率がもっとも高い武将
         let kashinA = matsuBushos.sort((a, b) => (b.leadership || 0) - (a.leadership || 0))[0];
@@ -1225,7 +1221,7 @@ window.GameEvents.push({
 
         // --- ここから織田家の配役を選出します ---
         // 織田家に所属していて、信長以外の活動中の武将を全員集めます
-        let odaBushos = game.bushos.filter(b => b.clan === nobunaga.clan && b.id !== nobunaga.id && window.BushoStatusRules.isActive(b));
+        let odaBushos = game.bushos.filter(b => b.id !== nobunaga.id && window.BushoStatusRules.isActiveClanMember(b, nobunaga.clan));
         
         // 織田家新参C：功績が300以下で、智謀がもっとも高い武将
         let shinzanC = odaBushos.filter(b => (b.achievementTotal || 0) <= 300).sort((a, b) => (b.intelligence || 0) - (a.intelligence || 0))[0];
@@ -1485,7 +1481,7 @@ window.GameEvents.push({
 
         // 3. 浅井長政（ID: 1015005）が存在し、久政と同じ勢力に所属しているか確認します
         const nagamasa = game.getBusho(1015005);
-        if (!nagamasa || !window.BushoStatusRules.isActive(nagamasa) || nagamasa.clan !== hisamasa.clan) return false;
+        if (!nagamasa || !window.BushoStatusRules.isActiveClanMember(nagamasa, hisamasa.clan)) return false;
 
         // 4. 1561年以降であるか確認します
         if (game.year < 1561) return false;
@@ -2277,7 +2273,7 @@ window.GameEvents.push({
         await game.lifeSystem.executeDeath(yoshiteru, { deferFactionUpdate: true });
 
         // ③ 旧家臣を浪人にする（生存スキルによる残党化も従来の正規処理に任せる）。
-        const ashikagaBushos = game.bushos.filter(b => b.clan === ashikagaClanId && window.BushoStatusRules.isActive(b));
+        const ashikagaBushos = game.bushos.filter(b => window.BushoStatusRules.isActiveClanMember(b, ashikagaClanId));
         ashikagaBushos.forEach(b => {
             if (Number(b.castleId) > 0) affectedCastleIds.add(Number(b.castleId));
             game.affiliationSystem.becomeRonin(b, 'desertion', deferredUpdate);
@@ -2445,7 +2441,7 @@ window.GameEvents.push({
         targetBushos.forEach(b => b.loyalty = 100);
 
         // 朝倉勢力の武将すべての忠誠度が５アップする。（上限１００）
-        const asakuraBushos = game.bushos.filter(b => b.clan === asakuraClanId && window.BushoStatusRules.isActive(b));
+        const asakuraBushos = game.bushos.filter(b => window.BushoStatusRules.isActiveClanMember(b, asakuraClanId));
         asakuraBushos.forEach(b => {
             b.loyalty = Math.min(100, (b.loyalty || 0) + 5);
         });
@@ -2804,7 +2800,7 @@ window.GameEvents.push({
         });
 
         // 織田勢力の武将すべての忠誠度が５アップする。（上限１００）
-        const odaBushos = game.bushos.filter(b => b.clan === nobunagaClanId && window.BushoStatusRules.isActive(b) && !targetBushos.includes(b));
+        const odaBushos = game.bushos.filter(b => window.BushoStatusRules.isActiveClanMember(b, nobunagaClanId) && !targetBushos.includes(b));
         odaBushos.forEach(b => {
             b.loyalty = Math.min(100, (b.loyalty || 0) + 5);
         });
@@ -3063,8 +3059,7 @@ window.GameEvents.push({
         // 移動元ごとに処理を分けると、同じ到着先の城主を途中で再選出してしまう。
         // 両拠点の順序と退避対象は従来どおり維持し、城主は全員の移動後に確定する。
         const departingResidents = [26, 90].flatMap(castleId => game.bushos.filter(b =>
-            b.castleId === castleId && b.clan === sponsorClanId && b.id !== candidate.id
-                && window.BushoStatusRules.isActive(b)
+            b.castleId === castleId && window.BushoStatusRules.isActiveClanMember(b, sponsorClanId) && b.id !== candidate.id
         ));
         if (departingResidents.length > 0) {
             departingResidents.forEach(b => { b.isCastellan = false; });
@@ -3170,7 +3165,7 @@ window.GameEvents.push({
         });
 
         // 将軍擁立勢力に所属するすべての武将の忠誠度を上げます
-        const sponsorBushos = game.bushos.filter(b => b.clan === sponsorClanId && window.BushoStatusRules.isActive(b));
+        const sponsorBushos = game.bushos.filter(b => window.BushoStatusRules.isActiveClanMember(b, sponsorClanId));
         sponsorBushos.forEach(b => {
             b.loyalty = Math.min(100, (b.loyalty || 0) + 5);
         });
@@ -3276,7 +3271,7 @@ window.GameEvents.push({
         if (!castle) return;
 
         // ★独立させる直前に、三好家に所属する松永系（1202000～1202999）の武将の忠誠度を15下げます
-        const matsunagaBushosBefore = game.bushos.filter(b => b.clan === yoshitsugu.clan && window.BushoStatusRules.isActive(b) && b.id >= 1202000 && b.id <= 1202999);
+        const matsunagaBushosBefore = game.bushos.filter(b => window.BushoStatusRules.isActiveClanMember(b, yoshitsugu.clan) && b.id >= 1202000 && b.id <= 1202999);
         matsunagaBushosBefore.forEach(b => {
             b.loyalty = Math.max(0, (b.loyalty || 0) - 15);
         });
@@ -3315,7 +3310,7 @@ window.GameEvents.push({
         const miyoshiClanId = yoshitsugu.clan;
         for (let id of trioIds) {
             const member = game.getBusho(id);
-            if (!member || !window.BushoStatusRules.isActive(member) || member.clan !== miyoshiClanId) {
+            if (!member || !window.BushoStatusRules.isActiveClanMember(member, miyoshiClanId)) {
                 return false;
             }
         }
@@ -3411,7 +3406,7 @@ window.GameEvents.push({
 
         // 対象以外の武将の忠誠度を減らします
         const trioList = [1020021, 1020024, 1020029]; // 三好三人衆の出席番号リスト
-        const miyoshiBushos = game.bushos.filter(b => b.clan === miyoshiClanId && window.BushoStatusRules.isActive(b));
+        const miyoshiBushos = game.bushos.filter(b => window.BushoStatusRules.isActiveClanMember(b, miyoshiClanId));
         miyoshiBushos.forEach(b => {
             // 三好三人衆ではなく、かつ、池田・荒木関連（1203000～1203999）でもない場合
             if (!trioList.includes(b.id) && !(b.id >= 1203000 && b.id <= 1203999)) {
@@ -3517,7 +3512,7 @@ window.GameEvents.push({
         
         // 元々松永家が持っていたお城のリストを覚えておきます（後の信貴山城の判定用）
         const matsunagaCastles = game.getClanCastles(matsunagaClanId);
-        const matsunagaBushos = game.bushos.filter(b => b.clan === matsunagaClanId && window.BushoStatusRules.isActive(b));
+        const matsunagaBushos = game.bushos.filter(b => window.BushoStatusRules.isActiveClanMember(b, matsunagaClanId));
 
         // ①・②・④ 勢力の吸収と武将の合流処理（内部処理）
         // （第5引数に100を渡すことで、全員の忠誠度が100で合流します）
@@ -3690,7 +3685,7 @@ window.GameEvents.push({
 
         // ４．最上義光（ID: 1089012）が存在し、義守と同じ勢力に所属しているか確認します
         const yoshiaki = game.getBusho(1089012);
-        if (!yoshiaki || !window.BushoStatusRules.isActive(yoshiaki) || yoshiaki.clan !== yoshimori.clan) return false;
+        if (!yoshiaki || !window.BushoStatusRules.isActiveClanMember(yoshiaki, yoshimori.clan)) return false;
 
         // すべての条件をクリアしたらイベント発生の合図を出します！
         return true;
@@ -3773,7 +3768,7 @@ window.GameEvents.push({
         if (!castle) return;
 
         // ★謀反を起こす直前に、浦上家に所属する宇喜多系（1210000～1210999）の武将の忠誠度を15下げます
-        const ukitaBushos = game.bushos.filter(b => b.clan === munekage.clan && window.BushoStatusRules.isActive(b) && b.id >= 1210000 && b.id <= 1210999);
+        const ukitaBushos = game.bushos.filter(b => window.BushoStatusRules.isActiveClanMember(b, munekage.clan) && b.id >= 1210000 && b.id <= 1210999);
         ukitaBushos.forEach(b => {
             b.loyalty = Math.max(0, (b.loyalty || 0) - 15);
         });
@@ -3809,7 +3804,7 @@ window.GameEvents.push({
 
         // 4. 北畠具房（ID: 1024005）が存在し、具教と同じ勢力に所属しているか確認します
         const tomofusa = game.getBusho(1024005);
-        if (!tomofusa || !window.BushoStatusRules.isActive(tomofusa) || tomofusa.clan !== tomonori.clan) return false;
+        if (!tomofusa || !window.BushoStatusRules.isActiveClanMember(tomofusa, tomonori.clan)) return false;
 
         // すべての条件をクリアしたらイベント発生です！
         return true;
@@ -3864,7 +3859,7 @@ window.GameEvents.push({
 
         // 4. 伊達輝宗（ID: 1074008）が存在し、晴宗と同じ勢力に所属しているか確認します
         const terumune = game.getBusho(1074008);
-        if (!terumune || !window.BushoStatusRules.isActive(terumune) || terumune.clan !== harumune.clan) return false;
+        if (!terumune || !window.BushoStatusRules.isActiveClanMember(terumune, harumune.clan)) return false;
 
         // すべての条件をクリアしたらイベント発生です！
         return true;
@@ -3958,14 +3953,14 @@ window.GameEvents.push({
         const takedaReqIds = [1002077, 1002013, 1002041, 1002059];
         for (let id of takedaReqIds) {
             const b = game.getBusho(id);
-            if (!b || !window.BushoStatusRules.isActive(b) || b.clan !== takedaClanId) return false;
+            if (!b || !window.BushoStatusRules.isActiveClanMember(b, takedaClanId)) return false;
         }
 
         // 8. 柿崎景家、甘粕景持 が上杉に所属し生存していること
         const uesugiReqIds = [1001026, 1001016];
         for (let id of uesugiReqIds) {
             const b = game.getBusho(id);
-            if (!b || !window.BushoStatusRules.isActive(b) || b.clan !== uesugiClanId) return false;
+            if (!b || !window.BushoStatusRules.isActiveClanMember(b, uesugiClanId)) return false;
         }
 
         // すべての条件を満たしたらイベント発生の合図を出します

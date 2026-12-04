@@ -619,7 +619,7 @@ Object.assign(WarManager.prototype, {
         const allyVal = getPerceivedSoldiers(allySoldiers);
         const enemyVal = getPerceivedSoldiers(enemySoldiers);
 
-        const helperBushos = this.game.getCastleBushos(helperCastle.id).filter(b => window.BushoStatusRules.isActive(b) && b.clan === pid);
+        const helperBushos = this.game.getCastleBushos(helperCastle.id).filter(b => window.BushoStatusRules.isActiveClanMember(b, pid));
         let helperMsg = "誰も在城しておりません。";
         if (helperBushos.length > 0) {
             const bestBusho = helperBushos.length === 1 ? helperBushos[0]
@@ -3875,7 +3875,7 @@ Object.assign(WarManager.prototype, {
         
         // 斬られた武将の元の同僚（同じ大名家に所属する武将）全員をチェック
         this.game.bushos.forEach(b => {
-            if (b.clan === victimClanId && window.BushoStatusRules.isActive(b) && b.id !== executedBusho.id) {
+            if (window.BushoStatusRules.isActiveClanMember(b, victimClanId) && b.id !== executedBusho.id) {
                 if (!b.nemesisList) b.nemesisList = [];
                 
                 // 既に宿敵リストにいるか確認

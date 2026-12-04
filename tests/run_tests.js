@@ -128,7 +128,7 @@ function loadScript(context, relativePath) {
         if (suppliedSettings) context.UserSettings = suppliedSettings;
     }
     // 単体fixtureで現役状態を固定しても、所属との共通判定は製品コードを使う。
-    if (['js/command_system.js', 'js/diplomacy.js', 'js/reinforcement_service.js', 'js/ai.js', 'js/ai_staffing.js', 'js/affiliation_system.js', 'js/strategy_system.js', 'js/ai_domestic_priority_rules.js', 'js/independence_system.js', 'js/faction_system.js'].includes(relativePath) &&
+    if (['js/command_system.js', 'js/diplomacy.js', 'js/reinforcement_service.js', 'js/ai.js', 'js/ai_staffing.js', 'js/affiliation_system.js', 'js/strategy_system.js', 'js/ai_domestic_priority_rules.js', 'js/independence_system.js', 'js/faction_system.js', 'js/war.js', 'js/war_effort.js', 'js/turn_manager.js', 'js/skill_manager.js', 'js/event/historical_event.js', 'js/life_system.js'].includes(relativePath) &&
         context.BushoStatusRules && typeof context.BushoStatusRules.isActiveClanMember !== 'function') {
         context.BushoStatusRules = {...context.BushoStatusRules,
             isActiveClanMember: productionBushoStatusRules.isActiveClanMember};
@@ -19257,7 +19257,7 @@ test('r446 所領分配は実行側で本拠地を保護し、他の拠点は従
 test('r446 国主任命は出陣中の本拠地を拒否し、通常拠点は任命できる', () => {
     const ctx = createContext({ Legion: class Legion { constructor(data) { Object.assign(this, data); } },
         BushoStatusRules: { isActive: () => true } });
-    loadScript(ctx, 'js/command_system.js');
+    loadScript(ctx, 'js/command_catalog.js'); loadScript(ctx, 'js/command_system.js');
     const Command = vm.runInContext('CommandSystem', ctx);
     const home = { id: 1, ownerClan: 4, legionId: 0, castellanId: 40 };
     const normal = { id: 2, ownerClan: 4, legionId: 0, castellanId: 0 };
@@ -23448,7 +23448,7 @@ test('r507 IndexedDBトランザクション開始・要求生成の同期例外
 test('r510 国主任命済み席次への遅延確定は既存国主を残し、武将も移動させない', () => {
     const ctx = createContext({ Legion: class Legion { constructor(data) { Object.assign(this, data); } },
         BushoStatusRules: { isActive: () => true } });
-    loadScript(ctx, 'js/command_system.js');
+    loadScript(ctx, 'js/command_catalog.js'); loadScript(ctx, 'js/command_system.js');
     const Command = vm.runInContext('CommandSystem', ctx);
     const home = { id: 1, ownerClan: 4, legionId: 0, castellanId: 40 };
     const target = { id: 2, ownerClan: 4, legionId: 1, castellanId: 41 };
@@ -23482,7 +23482,7 @@ test('r510 国主任命済み席次への遅延確定は既存国主を残し、
 test('r510 他軍団の現役国主・他家武将・失効候補の国主任命を拒否する', () => {
     const ctx = createContext({ Legion: class Legion { constructor(data) { Object.assign(this, data); } },
         BushoStatusRules: { isActive: b => b.status !== 'dead' } });
-    loadScript(ctx, 'js/command_system.js');
+    loadScript(ctx, 'js/command_catalog.js'); loadScript(ctx, 'js/command_system.js');
     const Command = vm.runInContext('CommandSystem', ctx);
     const home = { id: 1, ownerClan: 4, legionId: 0, castellanId: 40 };
     const target = { id: 2, ownerClan: 4, legionId: 0, castellanId: 42 };
@@ -23518,7 +23518,7 @@ test('r510 他軍団の現役国主・他家武将・失効候補の国主任命
 test('r510 解任後の空席は同一Legionを再利用して正常任命できる', () => {
     const ctx = createContext({ Legion: class Legion { constructor(data) { Object.assign(this, data); } },
         BushoStatusRules: { isActive: () => true } });
-    loadScript(ctx, 'js/command_system.js');
+    loadScript(ctx, 'js/command_catalog.js'); loadScript(ctx, 'js/command_system.js');
     const Command = vm.runInContext('CommandSystem', ctx);
     const home = { id: 1, ownerClan: 4, legionId: 0, castellanId: 40 };
     const target = { id: 2, ownerClan: 4, legionId: 0, castellanId: 42 };
@@ -27863,7 +27863,7 @@ test('r562 国主の在城地はisCommander欠落でも軍団正本から取得�
 test('r562 国主任命は別軍団国主の在城地を直接確定されても上書きしない', () => {
     const ctx = createContext({ Legion: class Legion { constructor(data) { Object.assign(this, data); } },
         BushoStatusRules: { isActive: () => true } });
-    loadScript(ctx, 'js/castle_manager.js'); loadScript(ctx, 'js/command_system.js');
+    loadScript(ctx, 'js/castle_manager.js'); loadScript(ctx, 'js/command_catalog.js'); loadScript(ctx, 'js/command_system.js');
     const CastleManager = vm.runInContext('CastleManager', ctx);
     const CommandSystem = vm.runInContext('CommandSystem', ctx);
     const castles = [{ id: 1, ownerClan: 4, legionId: 0, castellanId: 40 },
@@ -29105,6 +29105,9 @@ function createR577PersonnelCase() {
     const rulesCtx = createContext();
     loadScript(rulesCtx, 'js/personnel_rules.js');
     ctx.PersonnelRules.applyEmploymentSuccess = rulesCtx.PersonnelRules.applyEmploymentSuccess;
+    // 資格は実際のカタログを使用し、費用のfixtureのみ既存条件を維持する。
+    loadScript(ctx, 'js/command_catalog.js');
+    vm.runInContext('Object.assign(COMMAND_SPECS, window.COMMAND_SPECS)', ctx);
     loadScript(ctx, 'js/command_system.js');
     const Command = vm.runInContext('CommandSystem', ctx);
     const castle = {id:1,name:'本城',ownerClan:1,gold:100};
@@ -30791,7 +30794,7 @@ test('r621 プレイヤー国主任命は実際の異動だけ在城履歴を記
         BushoStatusRules: { isActive: b => b.status === 'active' }
     });
     loadScript(ctx, 'js/affiliation_system.js');
-    loadScript(ctx, 'js/command_system.js');
+    loadScript(ctx, 'js/command_catalog.js'); loadScript(ctx, 'js/command_system.js');
     loadScript(ctx, 'js/faction_system.js');
     const Affiliation = vm.runInContext('AffiliationSystem', ctx);
     const Command = vm.runInContext('CommandSystem', ctx);
@@ -41538,7 +41541,7 @@ test('r808 プレイヤー国主任命は転任先の仮城主任命を記録し
         LifeStatusRules: { isPresent: b => b.status === 'active' }
     });
     loadScript(ctx, 'js/affiliation_system.js');
-    loadScript(ctx, 'js/command_system.js');
+    loadScript(ctx, 'js/command_catalog.js'); loadScript(ctx, 'js/command_system.js');
     const Affiliation = vm.runInContext('AffiliationSystem', ctx);
     const Command = vm.runInContext('CommandSystem', ctx);
     const people = [
@@ -41590,7 +41593,7 @@ test('r808 プレイヤー国主任命は転任先の仮城主任命を記録し
 test('r808 同城国主任命は名簿の順序と着任履歴を維持する', () => {
     const ctx=createContext({Legion:class Legion{constructor(d){Object.assign(this,d);}},
         BushoStatusRules:{isActive:b=>b.status==='active'},LifeStatusRules:{isPresent:b=>b.status==='active'}});
-    loadScript(ctx,'js/affiliation_system.js');loadScript(ctx,'js/command_system.js');
+    loadScript(ctx,'js/affiliation_system.js');loadScript(ctx, 'js/command_catalog.js'); loadScript(ctx, 'js/command_system.js');
     const Aff=vm.runInContext('AffiliationSystem',ctx), Cmd=vm.runInContext('CommandSystem',ctx);
     const bushos=[{id:1,clan:4,castleId:1,status:'active',isDaimyo:true,isCastellan:true,name:'大名'},
       {id:2,clan:4,castleId:2,status:'active',isCastellan:false,isCommander:false,name:'後任'},
@@ -51394,6 +51397,286 @@ test('独立の在城処遇・遠方城主呼応・四半期城主選考の厳�
         assert.deepStrictEqual(v.elections,eligible && role!=='daimyo'?[[32,31]]:[]);
         assert.strictEqual(draws,start+1);
     }
+});
+
+test('戦況報告・守備資格・処断時宿敵登録は厳密所属と個別資格を維持する', () => {
+    const math=Object.create(Math);let draws=0;math.random=()=>{draws++;return 0.5;};
+    const ctx=createContext({Math:math,addEventListener(){}});
+    for(const f of ['js/constants.js','js/game.js','js/war.js','js/war_effort.js']) loadScript(ctx,f);
+    const [Manager,War]=vm.runInContext('[GameManager,WarManager]',ctx);
+    for(const owner of [2,'2']) for(const clan of [2,'2',3])
+    for(const status of ['active','ronin','prisoner','dead','unborn'])
+    for(const belongKunishuId of [0,'0',5,'5']) for(const inRoster of [false,true])
+    for(const isDaimyo of [false,true]) for(const existing of [false,true]) {
+        const b={id:31,clan,status,belongKunishuId,isDaimyo,leadership:70,strength:60,name:'候補',
+            nemesisList:existing?[{id:90,count:7},{id:91,count:3}]:undefined,nemesisIds:existing?[90,91]:[]};
+        const fixed={id:32,clan:owner,status:'active',belongKunishuId:0,leadership:70,strength:60,name:'先任'};
+        const executed={id:33,clan:owner,status:'active',nemesisList:[]};
+        const helper={id:12,ownerClan:owner,name:'援軍元',soldiers:1500,samuraiIds:inRoster?[31,32]:[32]};
+        const atk={id:10,ownerClan:9,name:'攻城元',soldiers:1200};
+        const def={id:11,ownerClan:owner,name:'守備城',soldiers:1000};
+        const bushos=[b,fixed,executed], messages=[];let next,completed=0;
+        const game={bushos,playerClanId:owner,getClanGunshi:()=>null,getClan:()=>({name:'敵軍'}),getProvince:()=>null,
+            getClanDaimyo:id=>id===9?{id:90}:null,getCastle:id=>id===12?helper:null,
+            getBusho:id=>bushos.find(x=>x.id===id),getCastleBushos:Manager.prototype.getCastleBushos,
+            ui:{showDialog(text,_choice,callback,_cancel,options){messages.push([text,options.leftFace,options.leftName]);next=callback;}}};
+        const war=new War(game), eligible=clan===owner && status==='active';
+        const start=draws;
+        war.showSituationReport(false,atk,[],def,helper,()=>completed++);
+        for(let i=0;i<3;i++) next();
+        const selected=inRoster && eligible;
+        const phrase=selected?(isDaimyo?'殿自ら出陣なされるとあらば、お味方の戦意も高まることでしょう。':'候補殿が在城しております。'):'先任殿が在城しております。';
+        assert.deepStrictEqual(messages,[['「敵軍の総大将が、当家の守備城を攻撃するべく迫っております」','koshou.webp','小姓'],
+            ['「守備城の兵力はおよそ1000。敵方はおよそ1200。」','koshou.webp','小姓'],
+            [`「援軍元の兵力は1500。${phrase}」`,'koshou.webp','小姓']]);
+        assert.strictEqual(completed,1);assert.strictEqual(draws,start+2);
+        assert.deepStrictEqual(Array.from(war.getDefendingCastleBushos(helper),x=>x.id),selected && belongKunishuId===0?[31,32]:[32]);
+        for(const kid of [5,'5']) {
+            helper.isKunishu=true;helper.kunishuId=kid;
+            assert.deepStrictEqual(Array.from(war.getDefendingCastleBushos(helper),x=>x.id),inRoster && status==='active' && belongKunishuId===kid?[31]:[]);
+        }
+        war.registerNemesisForExecuted(executed,9);
+        const actual=JSON.parse(JSON.stringify(b.nemesisList??null));
+        assert.deepStrictEqual(actual,eligible?(existing?[{id:90,count:60},{id:91,count:3}]:[{id:90,count:60}]):(existing?[{id:90,count:7},{id:91,count:3}]:null));
+        assert.deepStrictEqual(Array.from(b.nemesisIds),eligible?(existing?[90,91]:[90]):(existing?[90,91]:[]));
+        assert.deepStrictEqual(Array.from(fixed.nemesisIds),[90]);
+        assert.deepStrictEqual(executed.nemesisList,[]);assert.strictEqual(draws,start+2);
+    }
+});
+
+test('命令可否・全員行動済み・医術補正は在城名簿と厳密な現役所属資格を共用する', () => {
+    const ctx = createContext({addEventListener() {}});
+    for (const f of ['config','constants','game','command_catalog','command_system','turn_manager','skill_manager']) loadScript(ctx, `js/${f}.js`);
+    const Game = vm.runInContext('GameManager',ctx);
+    const Commands = vm.runInContext('CommandSystem',ctx);
+    const Turn = vm.runInContext('TurnManager',ctx);
+    const Skills = vm.runInContext('SkillManager',ctx);
+    const game = Object.create(Game.prototype);
+    const castle = {id:10,ownerClan:1,samuraiIds:[],gold:0,kokudaka:0,maxKokudaka:100};
+    game.castles = [castle]; game.turnQueue=[castle]; game.currentIndex=0;
+    const commands=new Commands(game), turn=new Turn(game);
+    const subject={id:99,castleId:10,clan:1};
+    const candidate={id:1,castleId:10,clan:1,status:'active',skill:'医術'};
+    const backup={id:2,castleId:10,clan:1,status:'active',skill:''};
+    game.bushos=[candidate,backup];
+    let count=0;
+    for (const owner of [1,'1']) for (const clan of [owner,typeof owner==='number'?'1':1,2])
+    for (const status of ['active','ronin','prisoner','dead','unborn'])
+    for (const done of [false,true]) for (const medic of [false,true])
+    for (const present of [false,true]) for (const other of ['none','done','undone'])
+    for (const enough of [false,true]) for (const atCap of [false,true]) {
+        castle.ownerClan=owner; subject.clan=owner; backup.clan=owner;
+        Object.assign(candidate,{clan,status,isActionDone:done,skill:medic?'医術':'',isDaimyo:done,belongKunishuId:medic?4:0});
+        backup.isActionDone=other==='done';
+        castle.samuraiIds=[...(present?[1]:[]),...(other==='none'?[]:[2]),999];
+        castle.gold=enough?ctx.MainParams.CommandCost.Farm:ctx.MainParams.CommandCost.Farm-1;
+        castle.kokudaka=atCap?100:99;
+        const eligible=present&&clan===owner&&status==='active';
+        const hasUndone=(eligible&&!done)||other==='undone';
+        const hasDone=eligible||other!=='none';
+        const modifier=eligible&&medic?0.5:1;
+        const label=JSON.stringify([owner,clan,status,done,medic,present,other,enough,atCap]);
+        assert.strictEqual(commands.canExecuteCommand('farm'),hasUndone&&enough&&!atCap,`命令 ${label}`);
+        assert.strictEqual(turn._hasCompletedCastleActions(castle),hasDone&&!hasUndone,`全員行動済み ${label}`);
+        assert.strictEqual(Skills.calcDeathProbModifier(subject,game),modifier,`死亡補正 ${label}`);
+        assert.strictEqual(Skills.calcDisasterDamageModifier(castle,game),modifier,`災害補正 ${label}`);
+        count++;
+    }
+    assert.strictEqual(count,2880);
+    assert.strictEqual(Skills.calcDeathProbModifier(null,game),1);
+    assert.strictEqual(Skills.calcDeathProbModifier({clan:0,castleId:10},game),1);
+    assert.strictEqual(Skills.calcDeathProbModifier({clan:1,castleId:0},game),1);
+    assert.strictEqual(Skills.calcDisasterDamageModifier(null,game),1);
+    assert.strictEqual(Skills.calcDisasterDamageModifier({id:10,ownerClan:0},game),1);
+});
+
+// r1133 史実配役の人数境界と独立前後・年初通知は、所属IDの型を勝手に揃えない。
+test('r1133 史実配役・独立時の忠誠・元服通知の現役所属資格境界', async () => {
+    const ctx = createContext({setTimeout, MapGraphService:{isAdjacent:()=>true}});
+    for (const f of ['js/config.js','js/constants.js','js/event/historical_event.js','js/event/event_text.js','js/models.js','js/affiliation_system.js','js/life_system.js']) loadScript(ctx,f);
+    const event = id => ctx.GameEvents.find(e=>e.id===id);
+    const make=(id,clan,extra={})=>({id,clan,status:'active',fullName:'人物'+id,faceIcon:`${id}.webp`,leadership:50,intelligence:50,achievementTotal:0,...extra});
+    const states=['active','ronin','dead','unborn'];
+    let count=0;
+    for (const typed of [false,true]) for (const odaStatus of states) for (const matsuStatus of states)
+        for (const odaMatch of [true,false]) for (const matsuMatch of [true,false]) {
+        const oda=typed?'1':1, matsu=typed?'2':2;
+        const other=x=>typeof x==='string'?Number(x):String(x);
+        const o=make(60001,odaMatch?oda:other(oda),{status:odaStatus});
+        const m=make(60002,matsuMatch?matsu:other(matsu),{status:matsuStatus,leadership:99});
+        const regular=make(60003,matsu,{intelligence:99});
+        const bushos=[make(1004009,3,{status:'dead'}),make(1006006,oda,{isDaimyo:true,castleId:7}),make(1301006,matsu,{isDaimyo:true,castleId:48}),make(1004010,3,{isDaimyo:true}),make(1005003,4,{isDaimyo:true}),o,m,regular];
+        const castles=[{id:7,provinceId:23,ownerClan:oda,name:'清洲',shortName:'清洲'},{id:48,provinceId:22,ownerClan:matsu,name:'岡崎',shortName:'岡崎'}];
+        const traces=[],logs=[],relations=[];
+        ctx.EventTextManager.playSequence=async (_g,seq)=>traces.push(...seq);
+        const game={year:1562,month:1,playerClanId:oda,bushos,castles,
+            getBusho:id=>bushos.find(b=>b.id===id),getCastle:id=>castles.find(c=>c.id===id),getClan:id=>({id,name:'家'+id}),getClanCastles:id=>castles.filter(c=>c.ownerClan===id),
+            diplomacyManager:{getRelation:(a,b)=>({status:a===oda&&b===matsu?'普通':'敵対'}),changeStatus:(...a)=>relations.push(a),setSentimentAbsolute:(...a)=>relations.push(a),setEventRelationFlag:(...a)=>relations.push(a)},
+            ui:{log:(...a)=>logs.push(a),showDialog(_m,_s,ok){ok();},async showDialogAsync(){}}};
+        const ev=event('historical_kiyosu_alliance');
+        const expected=odaMatch&&matsuMatch&&odaStatus==='active'&&matsuStatus==='active';
+        assert.strictEqual(ev.checkCondition(game),expected);
+        if(expected){await ev.execute(game); assert.ok(traces.some(x=>x.leftName===m.fullName&&x.leftFace===m.faceIcon));assert.ok(traces.some(x=>x.leftName===regular.fullName&&x.leftFace===regular.faceIcon));assert.ok(traces.some(x=>x.leftName===o.fullName&&x.leftFace===o.faceIcon));assert.deepStrictEqual(relations[0],[matsu,oda,'同盟',0]);assert.ok(logs.some(x=>x[0].includes('同盟が成立')));}
+        count++;
+    }
+    // 桶狭間の必要人数：信長・義元・家康本人を水増しに使わない。
+    for (const typed of [false,true]) for (const oStatus of states) for (const iStatus of states) for (const oMatch of [true,false]) for (const iMatch of [true,false]) {
+        const oda=typed?'1':1, ima=typed?'5':5, other=x=>typeof x==='string'?Number(x):String(x);
+        const bushos=[make(1004056,ima,{status:'dead'}),make(1004009,ima,{isDaimyo:true,castleId:13}),make(1006006,oda,{isDaimyo:true,castleId:7}),make(1301006,ima,{isCastellan:true}),make(1002002,2,{isDaimyo:true}),make(1003003,3,{isDaimyo:true}),...Array.from({length:4},(_,i)=>make(60001+i,oda)),make(60005,oMatch?oda:other(oda),{status:oStatus}),make(60006,iMatch?ima:other(ima),{status:iStatus})];
+        const castles=[7,11,12,13,45,48,54,71,100,101].map(id=>({id,ownerClan:[7,11].includes(id)?oda:ima}));
+        const game={month:5,bushos,castles,getBusho:id=>bushos.find(b=>b.id===id),getCastle:id=>castles.find(c=>c.id===id),getClanCastles:id=>castles.filter(c=>c.ownerClan===id),diplomacyManager:{getRelation:(a,b)=>({status:a===oda&&b===ima?'敵対':'同盟'})}};
+        assert.strictEqual(event('historical_okehazama').checkCondition(game),oMatch&&iMatch&&oStatus==='active'&&iStatus==='active');count++;
+    }
+    // 独立処理の境界は専門Systemの呼出前と呼出後に別々に確認。独立成否自体は既存試験の担当。
+    for (const status of states) for (const match of [true,false]) for (const inRange of [true,false]) for (const follow of [true,false]) {
+        const m=make(1301006,5,{castleId:48,isCastellan:true,isFactionLeader:true,loyalty:60}), u=make(1004010,5,{isDaimyo:true,loyalty:60});
+        const b=make(inRange?1301007:1302000,match?5:'5',{status,loyalty:60});
+        const bushos=[m,u,b,make(1004009,5,{status:'dead'})], castle={id:48,ownerClan:5,soldiers:1000,population:1000};
+        const before=match&&inRange&&status==='active'?40:60;
+        let calls=0;
+        const game={bushos,getBusho:id=>bushos.find(x=>x.id===id),getCastle:id=>id===48?castle:null,getClanCastles:id=>castle.ownerClan===id?[castle]:[],independenceSystem:{async executeRebellion(c,who,from,kind){calls++;assert.strictEqual(c,castle);assert.strictEqual(who,m);assert.strictEqual(from,u);assert.strictEqual(kind,'indep');assert.strictEqual(b.loyalty,before);m.clan=6;castle.ownerClan=6;if(follow)b.clan=6;}}};
+        const ev=event('historical_ieyasu_independence');assert.strictEqual(ev.checkCondition(game),true);await ev.execute(game);assert.strictEqual(calls,1);assert.strictEqual(b.loyalty,before+(follow&&status==='active'?10:0));assert.strictEqual(m.loyalty,50);assert.strictEqual(u.loyalty,60);assert.strictEqual(castle.soldiers,5000);count++;
+    }
+    // 実モデル・所属Systemによる登場通知。所属未一致・空城・未登場を含む。
+    const runtime=getRuntimeData('1560_okehazama'), id=2000001;
+    const master=runtime.common.warriorsMaster.find(b=>Number(b.id)===id),state=runtime.scenario.warriorsState.find(b=>Number(b.id)===id);
+    for(const owner of [1,'1',2,0]) for(const player of [1,'1',2]) for(const due of [true,false]) {
+        ctx.bushoData={...master,...state};const b=vm.runInContext('new Busho(bushoData)',ctx);
+        b.status='unborn';b.clan=1;b.belongKunishuId=0;b.familyIds=[];b.startYear=due?1561:1562;
+        const castle={id:b.castleId,ownerClan:owner,samuraiIds:[]},notices=[],logs=[];
+        const game={year:1561,month:1,bushos:[b],princesses:[],playerClanId:player,getCastle:id=>id===castle.id?castle:null,getClan:()=>null,ui:{log:(...a)=>logs.push(a),async showDialogAsync(){throw Error('年初の個別通知禁止');}},historySystem:{record(){}},turnManager:{captureTurnFlowGeneration:()=>1,isTurnFlowGenerationCurrent:g=>g===1}};
+        ctx.game=game;game.affiliationSystem=vm.runInContext('new AffiliationSystem(game)',ctx);const life=vm.runInContext('new LifeSystem(game)',ctx);await life.checkBirth(notices);
+        const expected=due&&b.status==='active'&&b.clan===player;
+        assert.deepStrictEqual(notices,expected?[`${b.fullName}が当家に仕官しました！`]:[]);assert.strictEqual(logs.length,expected?1:0);assert.strictEqual(castle.samuraiIds.length,due?1:0);count++;
+    }
+    assert.strictEqual(count,312);
+});
+
+
+// r1134 史実の家督・必須人物・後任配置・独立時忠誠は共通資格以外の条件を維持する。
+test('r1134 史実イベントの所属・現役資格境界', async () => {
+    const ctx=createContext();
+    for(const f of ['js/config.js','js/constants.js','js/event/historical_event.js']) loadScript(ctx,f);
+    const event=id=>ctx.GameEvents.find(e=>e.id===id);
+    const make=(id,clan,extra={})=>({id,clan,status:'active',loyalty:60,belongKunishuId:0,...extra});
+    const states=['active','ronin','dead','unborn','captured'];
+    let count=0;
+    for(const [key,oldId,nextId,year] of [['nagamasa',1015004,1015005,1561],['mogami',1089011,1089012,1571],['kitabatake',1024004,1024005,1563],['idate',1074004,1074008,1565]])
+        for(const clan of [1,'1']) for(const status of states) for(const match of [true,false]) for(const due of [true,false]) for(const own of [true,false]) for(const present of [true,false]) {
+        const heir=make(nextId,match?clan:(typeof clan==='string'?1:'1'),{status});
+        const people=[make(oldId,clan,{isDaimyo:true}),make(1018003,2,{isDaimyo:true}),...(present?[heir]:[])];
+        const game={year:due?year:year-1,playerClanId:own?clan:9,getBusho:id=>people.find(b=>b.id===id),diplomacyManager:{getRelation:()=>({status:'敵対'})}};
+        assert.strictEqual(event(`historical_${key}_succession`).checkCondition(game),present&&match&&status==='active'&&due&&!own,`${key}/${clan}/${status}/${match}/${due}/${own}/${present}`);count++;
+    }
+    // 川中島の必須人物６人のいずれを欠いても発生しない。型違いも独立検査する。
+    const req=[[1002077,2],[1002013,2],[1002041,2],[1002059,2],[1001026,1],[1001016,1]];
+    for(const [badId] of req) for(const status of states) for(const match of [true,false]) for(const present of [true,false]) {
+        const people=[make(1001015,1,{isDaimyo:true}),make(1002002,2,{isDaimyo:true}),make(1003003,3,{isDaimyo:true}),...req.filter(([id])=>present||id!==badId).map(([id,c])=>make(id,id===badId&&!match?String(c):c,{status:id===badId?status:'active'}))];
+        const castles=[{id:5,ownerClan:2,adjacentCastleIds:[6]},{id:6,ownerClan:1}];
+        const game={year:1561,month:9,playerClanId:9,getBusho:id=>people.find(b=>b.id===id),getCastle:id=>castles.find(c=>c.id===id),diplomacyManager:{getRelation:()=>({status:'敵対'})}};
+        assert.strictEqual(event('historical_kawanakajima').checkCondition(game),present&&match&&status==='active');count++;
+    }
+    // 後任候補・在城の現職城主を別々に検証。軍団正本の国主と諸勢力の除外も維持。
+    for(const status of states) for(const match of [true,false]) for(const lordStatus of states) for(const lordMatch of [true,false]) for(const role of ['none','daimyo','castellan','commander','gunshi','legion','kunishu','absent']) {
+        const b=make(11,match?1:'1',{status,castleId:10,isDaimyo:role==='daimyo',isCastellan:role==='castellan',isCommander:role==='commander',isGunshi:role==='gunshi',belongKunishuId:role==='kunishu'?1:0});
+        const lord=make(12,lordMatch?1:'1',{status:lordStatus,castleId:10,isCastellan:true});
+        const old=make(13,1,{castleId:20,isDaimyo:true,isCastellan:true});
+        const castles=[{id:10,ownerClan:1,castellanId:12},{id:20,ownerClan:1,castellanId:13},{id:30,ownerClan:2,castellanId:0}];
+        const people=[b,lord,old];const game={bushos:people,legions:role==='legion'?[{clanId:'1',commanderId:'11'}]:[],getCastle:id=>castles.find(c=>c.id===id),getBusho:id=>people.find(p=>p.id===id),getCastleBushos:id=>people.filter(p=>p.castleId===id&&(role!=='absent'||p!==b)),getClanCastles:id=>castles.filter(c=>c.ownerClan===id)};
+        const expected=status==='active'&&match&&lordStatus==='active'&&lordMatch&&role==='none';
+        assert.deepStrictEqual(Array.from(ctx.EventCheck.getEventCastellanRelocationCandidates(game,1),p=>p.id),expected?[11]:[]);
+        assert.deepStrictEqual(Array.from(ctx.EventCheck.getEirokuOccupationPlan(game,2,1),p=>[p.castleId,p.bushoId]),expected?[[30,11]]:[]);
+        assert.deepStrictEqual(Array.from(ctx.EventCheck.getYoshitsuguExileCastellanPlan(game,old),p=>[p.castleId,p.bushoId]),expected?[[20,11]]:[]);count++;
+    }
+    for(const [key,oldId,leaderId,base,method] of [['hisahide_independence',1020014,1202004,1202000,'executeRebellion'],['ukita_coup',1044005,1210003,1210000,'forceAction']])
+        for(const status of states) for(const match of [true,false]) for(const inRange of [true,false]) for(const loyalty of [5,60]) {
+        const old=make(oldId,1,{isDaimyo:true}),leader=make(leaderId,1,{castleId:10}),b=make(inRange?base+99:base+1000,match?1:'1',{status,loyalty});
+        const people=[old,leader,b],castle={id:10};let calls=0;
+        const expected=status==='active'&&match&&inRange?Math.max(0,loyalty-15):loyalty;
+        const game={bushos:people,getBusho:id=>people.find(p=>p.id===id),getCastle:id=>id===10?castle:null,independenceSystem:{async [method](c,l,o,kind){calls++;assert.strictEqual(c,castle);assert.strictEqual(l,leader);assert.strictEqual(o,old);assert.strictEqual(kind,'indep');assert.strictEqual(b.loyalty,expected);}}};
+        await event(`historical_${key}`).execute(game);assert.strictEqual(calls,1);assert.strictEqual(b.loyalty,expected);assert.strictEqual(leader.loyalty,45);count++;
+    }
+    assert.strictEqual(count,1640);
+});
+
+
+// r1135: 候補選択と確定時の人物資格を同じ正本に接続しても、
+// 全領の数値所属ID契約・役職条件・資源・履歴・乱数は変更しない。
+test('r1135 褒美・一括褒美・追放波及・国主任命の人物資格と確定結果を維持', () => {
+    let randomCalls = 0;
+    const ctx = createContext({addEventListener(){}, Math:Object.assign(Object.create(Math), {random(){randomCalls++;return 0.5;}}),
+        Legion:class Legion{constructor(d){Object.assign(this,d);}},
+        StatPresenter:{getPerceivedStatValue:b=>b.strength}});
+    for(const f of ['config','constants','game','domestic_rules','personnel_rules','command_catalog','command_system','affiliation_system','castle_manager']) loadScript(ctx,`js/${f}.js`);
+    const {GameManager,CommandSystem,AffiliationSystem,CastleManager}=vm.runInContext('({GameManager,CommandSystem,AffiliationSystem,CastleManager})',ctx);
+    const make=(id,clan,extra={})=>({id,clan,status:'active',castleId:2,name:`武将${id}`,fullName:`武将${id}`,
+        isDaimyo:false,isCommander:false,isCastellan:false,isGunshi:false,isActionDone:false,
+        loyalty:60,affinity:20,duty:50,ambition:50,strength:60,factionId:0,...extra});
+    const fixture=(candidate,banishTarget=false)=>{
+        const lord=make(1,4,{isDaimyo:true,castleId:1,isCastellan:true});
+        const target=make(3,4,{factionId:7,isFactionLeader:candidate.isActionDone});
+        const people=[lord,candidate,...(banishTarget?[target]:[])];
+        const home={id:1,name:'居城',ownerClan:4,legionId:0,castellanId:1};
+        const castle={id:2,name:'支城',ownerClan:4,legionId:0,castellanId:candidate.isCastellan?2:0,gold:10000};
+        const changes=[],results=[],dialogs=[],banished=[];
+        const game=Object.assign(Object.create(GameManager.prototype),{bushos:people,castles:[home,castle],playerClanId:'4',legions:[],
+            getBusho:id=>people.find(b=>b.id===Number(id)),getCastle:id=>[home,castle].find(c=>c.id===Number(id)),
+            getCurrentTurnCastle:()=>castle,getClanDaimyo:()=>lord,getClanGunshi:()=>null,getDaimyoHomeCastle:()=>home,
+            getLegionByClanNo:(id,no)=>game.legions.find(l=>Number(l.clanId)===Number(id)&&l.legionNo===no),
+            getCurrentTurnId:()=>10,getClan:()=>({name:'試験家'}),
+            factionSystem:{updateRecognition:(b,n)=>changes.push([b.id,n])},ui:{showDialog:(...args)=>dialogs.push(args)}});
+        game.affiliationSystem=new AffiliationSystem(game); game.castleManager=new CastleManager(game);
+        game.affiliationSystem.becomeRonin=(b,reason)=>{banished.push([b.id,reason]);}; // 所属変更後の再編は既存連続試験で検証済み
+        const cmd=new CommandSystem(game);cmd.finishCommand=(...args)=>results.push(args);
+        return {cmd,game,castle,lord,target,changes,results,dialogs,banished};
+    };
+    let count=0;
+    for(const status of ['active','ronin','unborn','dead','prisoner']) for(const clan of [4,'4',5])
+      for(const isDaimyo of [false,true]) for(const isCommander of [false,true])
+      for(const isCastellan of [false,true]) for(const isActionDone of [false,true]) {
+        const candidate=()=>make(2,clan,{status,isDaimyo,isCommander,isCastellan,isActionDone,factionId:isCommander?7:0});
+        const eligible=Number(clan)===4&&status==='active'&&!isDaimyo;
+        // 個別褒美は候補一覧と確定で同じ人物条件。UIの順序と表示は別契約。
+        {
+            const b=candidate(),s=fixture(b),before=randomCalls;
+            const data=s.cmd.getBushoSelectorData('reward',2,{},s.castle);
+            assert.deepStrictEqual(Array.from(data.bushos,x=>x.id),eligible?[2]:[]);
+            s.cmd.executeReward([2]);
+            assert.strictEqual(s.castle.gold,10000-(eligible?ctx.MainParams.CommandCost.Reward:0));
+            assert.strictEqual(b.loyalty,eligible?62:60);assert.strictEqual(randomCalls-before,eligible?1:0);
+            assert.strictEqual(s.changes.length,eligible?1:0);assert.strictEqual(s.results.length,eligible?1:0);
+            assert.strictEqual(s.dialogs.length,eligible?0:1);assert.strictEqual(b.isActionDone,isActionDone);count++;
+        }
+        {
+            const b=candidate(),s=fixture(b),before=randomCalls;
+            s.cmd.executeRewardAll();
+            assert.strictEqual(s.castle.gold,10000-(eligible?ctx.MainParams.CommandCost.RewardAll:0));
+            assert.strictEqual(b.loyalty,eligible?64:60);assert.strictEqual(s.lord.loyalty,60);
+            assert.strictEqual(randomCalls-before,eligible?2:0);assert.strictEqual(s.changes.length,eligible?2:0);
+            assert.deepStrictEqual(s.results,eligible?[[`1名の家臣に褒美を与えました`,false,`1名の家臣に一括して褒美を与えました。`]]:[]);
+            assert.strictEqual(s.dialogs.length,eligible?0:1);count++;
+        }
+        {
+            const b=candidate(),s=fixture(b,true),before=randomCalls;
+            s.cmd.executeCommand('banish',[3]);
+            assert.deepStrictEqual(s.banished,[[3,'banish']]);assert.strictEqual(s.results.length,1);
+            const score=isCommander?(isActionDone?50:25):5, loss=isCommander?(isActionDone?10:3):1;
+            assert.deepStrictEqual(s.changes,eligible?[[2,score]]:[]);assert.strictEqual(b.loyalty,eligible?60-loss:60);
+            assert.strictEqual(s.lord.loyalty,60);assert.strictEqual(randomCalls,before);count++;
+        }
+        {
+            const b=candidate(),s=fixture(b),before=randomCalls,canAppoint=eligible&&!isCommander;
+            const data=s.cmd.getBushoSelectorData('appoint_legion_leader',2,{},s.castle);
+            assert.deepStrictEqual(Array.from(data.bushos,x=>x.id),canAppoint?[2]:[]);
+            s.cmd.executeAppointLegionLeader(2,1,2);
+            assert.strictEqual(s.game.legions.length,canAppoint?1:0);
+            if(canAppoint){assert.strictEqual(s.game.legions[0].commanderId,2);assert.strictEqual(s.castle.castellanId,2);}
+            assert.strictEqual(s.results.length,canAppoint?1:0);assert.strictEqual(s.castle.legionId,canAppoint?1:0);
+            assert.strictEqual(b.isCommander,canAppoint||isCommander);assert.strictEqual(b.isActionDone,isActionDone);
+            assert.strictEqual(randomCalls,before);count++;
+        }
+    }
+    assert.strictEqual(count,960);
 });
 
 Promise.all(pendingTests).then(() => {
