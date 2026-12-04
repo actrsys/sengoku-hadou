@@ -1,3 +1,4 @@
+- [r1101 所有変更の残存拠点判定軽量化・浪人在城履歴回帰強化](./r1101_castle_owner_survival_scan_2026-12-04.md)
 - [r1100 直轄拠点の不要な国主席検索撤去](./r1100_direct_castle_commander_lookup_2026-12-04.md)
 - [r1099 城主選考の忠誠段階走査統合](./r1099_castellan_loyalty_tier_scan_2026-12-04.md)
 - [r1098 四半期城主再選考の所属集計削減](./r1098_quarterly_castellan_clan_scan_2026-12-04.md)

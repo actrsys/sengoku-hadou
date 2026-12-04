@@ -14079,7 +14079,7 @@ test('読み取り専用の勢力城探索だけをgetClanCastlesへ寄せ、所
     assert.ok(command.includes('numSelectedIds.has(Number(realCastle.id))'));
 
     // CastleManagerは所有者を変更しながら残存城を判定する責務なので、機械的に全件索引へ置換しない。
-    assert.ok(castleManager.includes('this.game.castles.filter(c => Number(c.ownerClan) === oldOwnerId'));
+    assert.ok(castleManager.includes('this.game.castles.some(c => Number(c.ownerClan) === oldOwnerId'));
 });
 
 
@@ -16533,13 +16533,14 @@ test('月初浪人移動は隣接索引を使い旧候補順と乱数契約を�
             return rolls[draws++];
         };
         const ctx = vm.createContext({ window: {}, Math: math });
-        for (const file of ['js/constants.js', 'js/map_graph.js', 'js/affiliation_system.js']) {
+        for (const file of ['js/constants.js', 'js/map_graph.js', 'js/faction_system.js', 'js/affiliation_system.js']) {
             vm.runInContext(read(file), ctx);
         }
         vm.runInContext(`globalThis.sortCalls = 0;
             const originalSort = Array.prototype.sort;
             Array.prototype.sort = function(...args) { sortCalls++; return originalSort.apply(this, args); };`, ctx);
         const Affiliation = vm.runInContext('AffiliationSystem', ctx);
+        const Faction = vm.runInContext('FactionSystem', ctx);
         const castles = [
             { id: 1, adjacentCastleIds: [3, 2], samuraiIds: [1, 2, 3, 6, 7] },
             { id: 2, adjacentCastleIds: [], samuraiIds: [4] },
@@ -16550,16 +16551,32 @@ test('月初浪人移動は隣接索引を使い旧候補順と乱数契約を�
         const bushos = [1, 2, 3, 4, 5, 6, 7, 8].map(id => ({ id, clan: 0,
             status: id === 7 ? 'active' : 'ronin', belongKunishuId: id === 6 ? 20 : 0,
             castleId: id <= 3 || id === 6 || id === 7 ? 1 : id === 4 ? 2 : id === 5 ? 4 : 0 }));
-        const moves = [];
-        const game = { castles, bushos, getCastle: id => castles.find(c => c.id === id),
-            factionSystem: { handleMove: (b, from, to) => moves.push([b.id, from, to]) } };
+        const currentTurn = 1570 * 12 + 4;
+        const durations = { 2: 2, 3: 3, 4: 4 };
+        for (const b of bushos) {
+            b.arrivalTurn = currentTurn - (durations[b.id] || 4);
+            b.stayHistory = Array.from({ length: 10 }, (_, i) => ({ castleId: 4, start: i * 3, end: i * 3 + 3 }));
+        }
+        const beforeHistories = bushos.map(b => JSON.parse(JSON.stringify(b.stayHistory)));
+        const game = { castles, bushos, year: 1570, month: 4, getCastle: id => castles.find(c => c.id === id) };
+        game.factionSystem = new Faction(game);
         game.mapGraph = new ctx.window.MapGraphService(game);
         const system = new Affiliation(game);
         system.updateCastleLord = () => {};
         system.updateUI = () => {};
         system.processRoninMovements();
         assert.strictEqual(draws, rolls.length);
-        assert.deepStrictEqual(moves, successful ? [[2, 1, 2], [3, 1, 3], [4, 2, 1]] : []);
+        for (const b of bushos) {
+            const moved = successful && [2, 3, 4].includes(b.id);
+            const duration = durations[b.id] || 4;
+            const expectedHistory = beforeHistories[b.id - 1];
+            if (moved && duration >= 3) {
+                expectedHistory.shift();
+                expectedHistory.push({ castleId: b.id === 4 ? 2 : 1, start: currentTurn - duration, end: currentTurn });
+            }
+            assert.deepStrictEqual(JSON.parse(JSON.stringify(b.stayHistory)), expectedHistory, '滞在3ヶ月境界・10件上限');
+            assert.strictEqual(b.arrivalTurn, moved ? currentTurn : currentTurn - duration);
+        }
         assert.deepStrictEqual(bushos.map(b => b.castleId), successful ? [1, 2, 3, 1, 4, 1, 1, 0] : [1, 1, 1, 2, 4, 1, 1, 0]);
         assert.deepStrictEqual(Array.from(castles, c => c.samuraiIds), successful ? [[1, 6, 7, 4], [2], [3], [5]] : [[1, 2, 3, 6, 7], [4], [], [5]]);
         assert.strictEqual(orderBuilds, successful ? 1 : 0, '移動先が複数の当選時だけ全国拠点順を一度作成する');
@@ -20560,6 +20577,44 @@ test('r465 国主の居城陥落では捕縛後も旧国主の軍団を解散し
     assert.strictEqual(lord.isCommander, false);
     assert.strictEqual(unrelated.legionId, 3, '別軍団は触らない');
     assert.strictEqual(otherLegion.commanderId, 20);
+});
+
+test('所有変更の旧軍団・旧勢力存続判定は全件抽出せず正規処遇を維持する', () => {
+    const ctx = createContext();
+    loadScript(ctx, 'js/castle_manager.js');
+    const Manager = vm.runInContext('CastleManager', ctx);
+    for (const isEvent of [false, true]) {
+        for (const [oldLegionNo, oldLord, remainingLegionNo, expectedDisband] of [
+            [0, 0, 0, false], [2, 10, 2, true], [2, 11, 2, false], [2, 11, 0, true], [2, 11, null, true], [0, 0, null, false]
+        ]) {
+            const captured = { id: 1, ownerClan: 1, legionId: oldLegionNo, castellanId: oldLord };
+            const remaining = remainingLegionNo === null ? [] : [{ id: 2, ownerClan: 1, legionId: remainingLegionNo, isDelegated: remainingLegionNo > 0 }];
+            const castles = [captured, ...remaining, { id: 3, ownerClan: 9, legionId: 2 }];
+            const clans = [{ id: 1, homeCastleId: 1 }, { id: 9 }];
+            const legion = { id: 102, clanId: 1, legionNo: 2, commanderId: 10, route: [1, 2] };
+            const commander = { id: 10, isCommander: true };
+            let scans = 0, lost = 0, gained = 0, relations = 0;
+            castles.filter = function(...args) { scans++; return Array.prototype.filter.apply(this, args); };
+            const game = { castles, clans, legions: [legion], getClan: id => clans.find(c => c.id === id),
+                getBusho: id => id === 10 ? commander : null,
+                kunishuSystem: { applyRelationDropOnCastleCapture() { relations++; } } };
+            const manager = new Manager(game);
+            manager.decreaseLoyaltyOnCastleLost = id => { assert.strictEqual(id, 1); lost++; };
+            manager.increaseLoyaltyOnCastleGained = id => { assert.strictEqual(id, 9); gained++; };
+            manager.changeOwner(captured, 9, isEvent);
+            assert.strictEqual(captured.ownerClan, 9);
+            assert.strictEqual(clans[0].homeCastleId, 0);
+            assert.strictEqual(!!clans[0].isDestroyed, !remaining.length);
+            assert.strictEqual(legion.commanderId, expectedDisband ? 0 : 10);
+            assert.strictEqual(commander.isCommander, !expectedDisband);
+            if (remaining.length) assert.strictEqual(remaining[0].legionId, expectedDisband ? 0 : remainingLegionNo);
+            assert.strictEqual(castles[castles.length - 1].legionId, 2, '別家の軍団を維持');
+            assert.strictEqual(lost, !isEvent && remaining.length ? 1 : 0);
+            assert.strictEqual(gained, isEvent ? 0 : 1);
+            assert.strictEqual(relations, isEvent ? 0 : 1);
+            assert.strictEqual(scans, expectedDisband ? 1 : 0, '存続判定の全件抽出は不要。実際の解散処理だけは別途走査する');
+        }
+    }
 });
 
 test('r465 通常落城・撤退落城は戦闘開始時の旧城主情報を所有変更に引き渡す', () => {

@@ -104,40 +104,29 @@ class CastleManager {
             castle.allowMove = true;
         }
 
-        // ★追加：旧軍団の城がゼロになったかチェックして、ゼロなら壊滅させる
+        // 旧国主の居城を失った場合、または旧軍団に城が残らない場合は軍団を解散する。
         if (oldOwnerId !== 0 && oldLegionId !== 0) {
-            const remaining = this.game.castles.filter(c => Number(c.ownerClan) === oldOwnerId && Number(c.legionId) === oldLegionId);
             const targetLegion = this.game.legions.find(l => Number(l.clanId) === oldOwnerId && Number(l.legionNo) === oldLegionId);
-            
-            if (targetLegion) {
-                if (remaining.length === 0) {
-                    // ★修正：oldLegionIdは軍団No(1~8)なので、正確な軍団データを探し出して固有IDを渡すように直します！
-                    this.disbandLegion(targetLegion.id);
-                } else if (oldCastellanId > 0 && oldCastellanId === Number(targetLegion.commanderId)) {
-                    // 城が残っていても、旧国主の居城が奪われた場合は軍団を解散する
-                    this.disbandLegion(targetLegion.id);
-                }
+            if (targetLegion && ((oldCastellanId > 0 && oldCastellanId === Number(targetLegion.commanderId))
+                || !this.game.castles.some(c => Number(c.ownerClan) === oldOwnerId && Number(c.legionId) === oldLegionId))) {
+                this.disbandLegion(targetLegion.id);
             }
         }
 
-        // ★追加：城を奪われた勢力のお城がすべて無くなったかチェックして、ゼロなら滅亡の印をつける
+        // 残存拠点の有無だけを確認し、滅亡の印をつける。
         if (oldOwnerId !== 0 && oldOwnerId !== newOwnerId) {
-            const allRemainingCastles = this.game.castles.filter(c => Number(c.ownerClan) === oldOwnerId);
-            if (allRemainingCastles.length === 0) {
+            if (!this.game.castles.some(c => Number(c.ownerClan) === oldOwnerId)) {
                 const destroyedClan = this.game.getClan(oldOwnerId);
-                if (destroyedClan) {
-                    destroyedClan.isDestroyed = true;
-                }
+                if (destroyedClan) destroyedClan.isDestroyed = true;
             }
         }
-        
+
         // ★修正：イベントでの変更ではない（合戦などでの奪い合いの）場合のみ、忠誠度や諸勢力への影響を発生させます
         if (!isEvent) {
             // ★追加：城を失った旧勢力の武将たちの忠誠度を下げます！
             if (oldOwnerId !== 0 && oldOwnerId !== newOwnerId) {
                 // ★変更：失った後、まだお城が残っているか（滅亡していないか）を調べます！
-                const remainingCastles = this.game.castles.filter(c => c.ownerClan === oldOwnerId);
-                if (remainingCastles.length > 0) {
+                if (this.game.castles.some(c => c.ownerClan === oldOwnerId)) {
                     this.decreaseLoyaltyOnCastleLost(oldOwnerId);
                 }
             }
