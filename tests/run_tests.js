@@ -3803,6 +3803,46 @@ test('軍師不在の戦況報告も人物の共通呼称と当主本人の自�
     assert.ok(!warEffort.includes(': `${target.fullName || target.name}殿`;'), '小姓専用の氏名+殿フォールバックを通常経路として残さない');
 });
 
+test('援軍戦況報告の代表武将は所属・活動資格と同点順を維持し、能力評価を一度にする', () => {
+    const ctx = createContext({ WarManager: class WarManager {} });
+    loadScript(ctx, 'js/constants.js');
+    loadScript(ctx, 'js/war_effort.js');
+    const wm = new ctx.WarManager();
+    let reads = 0;
+    const busho = (id, name, leadership, strength, extra = {}) => ({
+        id, name, clan: 1, status: 'active', ...extra,
+        get leadership() { reads++; return leadership; },
+        get strength() { reads++; return strength; }
+    });
+    const first = busho(1, '先任', 70, 60);
+    const tie = busho(2, '同点', 60, 70, { isDaimyo: true });
+    const lower = busho(3, '次点', 40, 50);
+    const other = busho(4, '他家', 100, 100, { clan: 2 });
+    const inactive = busho(5, '浪人', 100, 100, { status: 'ronin' });
+    const atk = { id: 1, ownerClan: 2, soldiers: 1000, name: '攻城元' };
+    const def = { id: 2, ownerClan: 1, soldiers: 1000, name: '守備城' };
+    const helper = { id: 3, ownerClan: 1, soldiers: 1500, name: '援軍元' };
+    const messages = [];
+    let next, roster, completed;
+    wm.game = {
+        playerClanId: 1, getClanGunshi: () => null, getClan: () => ({ name: '他家' }),
+        getProvince: () => null, getCastleBushos: () => roster,
+        ui: { showDialog(text, _choice, callback) { messages.push(text); next = callback; } }
+    };
+    const report = (input, expected, expectedReads) => {
+        roster = input; reads = 0; messages.length = 0; completed = false;
+        wm.showSituationReport(false, atk, [], def, helper, () => { completed = true; });
+        for (let i = 0; i < 3; i++) next();
+        assert.ok(completed);
+        assert.ok(messages[2].includes(expected), messages[2]);
+        assert.strictEqual(reads, expectedReads);
+    };
+    report([lower, first, tie, other, inactive], '先任殿が在城', 6);
+    report([tie, first, lower, other, inactive], '殿自ら出陣', 6);
+    report([other, inactive, first], '先任殿が在城', 0);
+    report([other, inactive], '誰も在城しておりません', 0);
+});
+
 test('援軍・独立結果と持参金表示も通常の日本語表記へ揃える', () => {
     const warEffort = read('js/war_effort.js');
     const independence = read('js/independence_system.js');
@@ -10392,6 +10432,18 @@ test('総取りは守備側が撤退成功した場合は発生せず、撤退�
     assert.strictEqual(wm.isTotalTakeoverPending(), false, '撤退成功時は総取りしない');
     wm.state.defenderCastleOutcome = 'collapse';
     assert.strictEqual(wm.isTotalTakeoverPending(), true, '撤退できず崩壊した場合は総取り候補になる');
+    let ownerReads = 0;
+    wm.game.castles = [2, 1, 3, 2].map(owner => ({
+        get ownerClan() { ownerReads++; return owner; }
+    }));
+    assert.strictEqual(wm.isTotalTakeoverPending(), true);
+    assert.strictEqual(ownerReads, 1, '残存拠点の存在確認は発見後に走査を続けない');
+    wm.game.castles = [{ ownerClan: 1 }, { ownerClan: 3 }];
+    assert.strictEqual(wm.isTotalTakeoverPending(), false, '残存拠点がなければ総取りしない');
+    wm.game.castles = [{ ownerClan: 2 }];
+    wm.game.clans[0].daimyoPrestige = 299;
+    assert.strictEqual(wm.isTotalTakeoverPending(), false, '威信条件未達なら総取りしない');
+    wm.game.clans[0].daimyoPrestige = 300;
     wm.state.defenderCastleOutcome = 'held';
     assert.strictEqual(wm.isTotalTakeoverPending(), false, '防衛成功時は総取りしない');
 });
@@ -49764,6 +49816,164 @@ test('AI内政の産地・軍団石高一走査集計は両シナリオの旧集
     const owned = [{id:1,legionId:0,kokudaka:10,isGunProd:false,isHorseProd:false},
         {id:2,legionId:1,kokudaka:20,isGunProd:true,isHorseProd:true}];
     assert.deepStrictEqual(evaluate.call({game:{getClanCastles:()=>owned}},rules,owned[0]), [true,true,[owned[0]],10]);
+});
+
+// 登用拒否後の処断確率は同じ能力値から総合補正・個別補正を算出する。
+test('AI捕虜の処断確率は能力取得を一度にし、閾値・乱数順・解放先を維持する', async () => {
+    const ctx = createContext({WarManager: class WarManager {}});
+    loadScript(ctx, 'js/constants.js'); loadScript(ctx, 'js/war_effort.js');
+    const localMath = Object.create(Math);
+    ctx.Math = localMath;
+    for (const [stats, charm, isDaimyo, extinct, draw, expected] of [
+        [[50,50,50,50,50],40,false,false,0.249,'death'],
+        [[50,50,50,50,50],40,false,false,0.25,'move'],
+        [[60,60,60,60,60],40,false,false,0.199,'death'],
+        [[60,60,60,60,60],40,false,false,0.2,'move'],
+        [[61,61,61,61,61],40,false,false,0.184,'death'],
+        [[61,61,61,61,61],40,false,false,0.185,'move'],
+        [[50,50,50,50,50],40,true,true,0.449,'death'],
+        [[50,50,50,50,50],40,true,true,0.45,'ronin'],
+        [[120,120,120,120,120],70,false,false,0,'move'],
+        [[10,10,10,10,10],10,false,false,0.599,'death']
+    ]) {
+        const calls = [], reads = [];
+        const prisoner = {id: 11, clan: 2, castleId: 2, charm, isDaimyo, belongKunishuId: 0};
+        ['leadership','strength','politics','diplomacy','intelligence'].forEach((key,i) => {
+            Object.defineProperty(prisoner,key,{get(){reads.push(key);return stats[i];}});
+        });
+        const castles = [{id:1,ownerClan:1,legionId:0},{id:2,ownerClan:extinct?1:2,legionId:0}];
+        const game = {year:1570, castles, getCastle:id=>castles.find(c=>c.id===id), getClanDaimyo:()=>({id:1}),
+            lifeSystem:{async executeDeath(){calls.push('death');}},
+            affiliationSystem:{moveCastle(p,id){assert.strictEqual(id,2);calls.push('move');},setActivityStatusRaw(){},becomeRonin(){calls.push('ronin');}}};
+        const war = new ctx.WarManager(); war.game = game;
+        war.calcPrisonerHireProb=()=>0; war.registerNemesisForExecuted=()=>{}; war.isTotalTakeoverPending=()=>false;
+        let draws=0; localMath.random=()=>[0.99,draw,0][draws++];
+        await war.autoResolvePrisoners([prisoner],1);
+        assert.deepStrictEqual(calls,[expected]);
+        assert.strictEqual(draws,expected==='move'?3:2);
+        assert.deepStrictEqual(reads,['leadership','strength','politics','diplomacy','intelligence']);
+        if (expected==='ronin') assert.strictEqual(prisoner.isDaimyo,false);
+    }
+});
+
+// 通常大名家への帰還と滅亡時の浪人化は3経路で同じ所属確定契約を使う。
+test('捕虜解放3経路は軍団優先・帰還順・在城履歴・再編保留を維持する', async () => {
+    const math = Object.create(Math);
+    const ctx = createContext({WarManager: class WarManager {}, Math: math});
+    loadScript(ctx,'js/constants.js'); loadScript(ctx,'js/war_effort.js');
+    for (const route of ['daimyo','player','ai']) for (const extinct of [false,true]) for (const defer of [false,true]) for (const roll of [0,0.999]) {
+        const calls = []; let draws=0;
+        const p={id:10,name:'捕虜',clan:2,castleId:1,belongKunishuId:0,isDaimyo:route==='daimyo',isCastellan:true,charm:100,leadership:100,strength:100,politics:100,diplomacy:100,intelligence:100};
+        const castles=[{id:1,ownerClan:1,legionId:0},...(!extinct?[{id:2,ownerClan:2,legionId:1},{id:3,ownerClan:2,legionId:0},{id:4,ownerClan:2,legionId:0}]:[])];
+        const war=new ctx.WarManager();
+        war.state={oldDefLegionId:0,defender:castles[0]};
+        war.game={playerClanId:1,year:1570,castles,getCastle:id=>castles.find(c=>c.id===id),getClanDaimyo:()=>({id:1}),
+            affiliationSystem:{moveCastle(b,id,opts){calls.push(['move',b.id,id,opts.stayHistoryFromCastleId]);},setActivityStatusRaw(b,status){calls.push(['status',b.id,status]);},becomeRonin(b,reason,opts){calls.push(['ronin',b.id,reason,opts.deferFactionUpdate]);}},
+            ui:{showDialog(){},log(){}}};
+        war._prisonerPhaseFlow={finishing:false};war._prisonerPhaseContext={skipWarCleanup:true,deferFactionUpdate:defer};
+        war._isPrisonerPhaseCurrent=()=>true;war._guardPrisonerPhaseCallback=f=>f;
+        war.pendingPrisoners=[p];war.pendingKills=[];war.calcPrisonerHireProb=()=>0;
+        math.random=()=>{draws++;return route==='ai'&&draws<=2?0.99:roll;};
+        if(route==='daimyo') await war.handleDaimyoPrisonerAction(p,'release');
+        else if(route==='player') await war.finishPrisonerPhase();
+        else await war.autoResolvePrisoners([p],1,{deferFactionUpdate:defer});
+        assert.deepStrictEqual(calls,extinct?[['ronin',10,'desertion',defer]]:[['move',10,roll===0?3:4,0],['status',10,'active']],`${route}/${extinct}/${defer}/${roll}`);
+        assert.strictEqual(draws,(route==='ai'?2:0)+(extinct?0:1));
+        if(route==='daimyo') assert.strictEqual(p.isDaimyo,!extinct);
+    }
+});
+
+// 捕虜解放の呼出記録だけでは城主IDとフラグの不一致を検出できない。
+test('捕虜解放3経路は所属Systemの城主確定を維持し月初の誤下野を防ぐ', async () => {
+    const math = Object.create(Math);
+    const ctx = createContext({WarManager: class WarManager {}, Math: math});
+    for (const file of ['config','constants','affiliation_system','faction_system','war_effort']) loadScript(ctx, `js/${file}.js`);
+    const Affiliation = vm.runInContext('AffiliationSystem', ctx);
+    const Faction = vm.runInContext('FactionSystem', ctx);
+    for (const route of ['daimyo','player','ai']) for (const occupied of [false,true]) for (const commander of (route==='daimyo'?[false]:[false,true])) {
+        const label = `${route}/${occupied}/${commander}`;
+        const current = 1570 * 12 + 6;
+        const p = {id:10,name:'捕虜',clan:2,castleId:1,status:'active',isDaimyo:route==='daimyo',isCommander:commander,
+            isCastellan:false,belongKunishuId:0,loyalty:20,charm:100,leadership:100,strength:100,politics:100,diplomacy:100,intelligence:100,
+            familyIds:[],arrivalTurn:current-12,stayHistory:[]};
+        const incumbent = {id:11,name:'現城主',clan:2,castleId:2,status:'active',isCastellan:true,loyalty:100};
+        const old = {id:1,ownerClan:1,legionId:0,castellanId:0,samuraiIds:[]};
+        const dest = {id:2,ownerClan:2,legionId:commander?1:0,castellanId:occupied?11:0,samuraiIds:occupied?[11]:[]};
+        const bushos = occupied?[p,incumbent]:[p];
+        const war = new ctx.WarManager();
+        let draws=0;
+        math.random=()=>{draws++;return 0.99;};
+        const game = {year:1570,month:6,playerClanId:1,bushos,castles:[old,dest],
+            legions:commander?[{id:200,clanId:2,legionNo:1,commanderId:10}]:[],
+            getCastle:id=>[old,dest].find(c=>c.id===Number(id)),getBusho:id=>bushos.find(b=>b.id===Number(id)),
+            getCastleBushos:id=>{const c=game.getCastle(id);return c?Array.from(c.samuraiIds, i=>game.getBusho(i)).filter(Boolean):[];},
+            getClanDaimyo:id=>id===1?{id:99,familyIds:[]}:p.isDaimyo?p:null,
+            ui:{showDialog(){},log(){},renderMap(){}}};
+        game.affiliationSystem=new Affiliation(game);
+        game.factionSystem=new Faction(game);
+        war.game=game;war.state={oldDefLegionId:dest.legionId,defender:old};
+        war._prisonerPhaseFlow={finishing:false};war._prisonerPhaseContext={skipWarCleanup:true,deferFactionUpdate:true};
+        war._isPrisonerPhaseCurrent=()=>true;war._guardPrisonerPhaseCallback=f=>f;
+        war.pendingPrisoners=[p];war.pendingKills=[];war.calcPrisonerHireProb=()=>0;
+        if(route==='daimyo') await war.handleDaimyoPrisonerAction(p,'release');
+        else if(route==='player') await war.finishPrisonerPhase();
+        else await war.autoResolvePrisoners([p],1,{deferFactionUpdate:true});
+        const shouldAppoint = p.isDaimyo || commander || !occupied;
+        assert.strictEqual(dest.castellanId,shouldAppoint?10:11,label+' 城主ID');
+        assert.strictEqual(p.isCastellan,shouldAppoint,label+' 城主フラグ');
+        if(occupied) assert.strictEqual(incumbent.isCastellan,!shouldAppoint,label+' 旧城主フラグ');
+        assert.strictEqual(p.castleId,2,label);
+        assert.strictEqual(p.status,'active',label);
+        assert.strictEqual(p.arrivalTurn,current,label);
+        assert.strictEqual(p.stayHistory.length,0,label);
+        assert.deepStrictEqual(Array.from(dest.samuraiIds),occupied?[11,10]:[10],label);
+        assert.strictEqual(draws,(route==='ai'?2:0)+1,label+' 乱数消費');
+        // 実月初判定を使用し、下野実行と派閥選挙のみを隔離する。
+        const ronin=[];game.factionSystem.executeRonin=async b=>ronin.push(b.id);
+        game.factionSystem.updateFactions=()=>{};
+        math.random=()=>0;
+        await game.factionSystem.processStartMonth();
+        assert.deepStrictEqual(ronin,shouldAppoint?[]:[10],label+' 下野資格');
+    }
+});
+
+// 実所属Systemで候補資格・採点・同点順序・乱数と城主確定を検査する。
+test('城主再選考は候補能力を一度だけ取得して最高点を選び乱数と任命履歴を維持する', () => {
+    const math = Object.create(Math);
+    const ctx = createContext({Math: math});
+    loadScript(ctx, 'js/affiliation_system.js');
+    const Affiliation = vm.runInContext('AffiliationSystem', ctx);
+    const keys = ['leadership','strength','politics','diplomacy','intelligence','charm'];
+    for (const scenario of [
+        {loyalties:[90,89,90], abilities:[60,120,60], incumbent:-1, expected:1, draws:0},
+        {loyalties:[79,80,80], abilities:[120,60,60], incumbent:-1, expected:2, draws:0},
+        {loyalties:[69,70,70], abilities:[120,60,60], incumbent:-1, expected:2, draws:0},
+        {loyalties:[30,60,69], abilities:[50,60,80], incumbent:-1, expected:3, draws:0},
+        {loyalties:[90,20,90], abilities:[60,60,60], incumbent:1, expected:2, draws:1},
+        {loyalties:[90,90,90], abilities:[120,60,60], incumbent:-1, faction:2, expected:3, draws:0},
+        {loyalties:[90,90,90], abilities:[120,120,60], incumbent:-1, retired:0, gunshi:1, expected:3, draws:0},
+        {loyalties:[90,90,90], abilities:[60,60,60], incumbent:0, secondIncumbent:2, expected:3, draws:2},
+    ]) {
+        const reads = [0,0,0]; let draws=0; const history=[];
+        math.random=()=>[0,0.99][draws++];
+        const bushos=scenario.loyalties.map((loyalty,i)=>{
+            const b={id:i+1,name:`武将${i+1}`,clan:2,loyalty,achievementTotal:0,
+                isCastellan:i===scenario.incumbent||i===scenario.secondIncumbent,
+                isFactionLeader:i===scenario.faction,isRetired:i===scenario.retired,isGunshi:i===scenario.gunshi};
+            for(const k of keys) Object.defineProperty(b,k,{get(){reads[i]++;return scenario.abilities[i];}});
+            return b;
+        });
+        const castle={id:1,name:'試験城',ownerClan:2,legionId:0,castellanId:scenario.incumbent+1};
+        const game={playerClanId:1,phase:'game',legions:[],getClanDaimyo:()=>({innovation:50}),
+            getBusho:id=>bushos.find(b=>b.id===Number(id)),getClan:()=>({name:'試験家'}),historySystem:{record:(...args)=>history.push(args)}};
+        new Affiliation(game).electCastellan(castle,bushos);
+        assert.strictEqual(castle.castellanId,scenario.expected);
+        assert.deepStrictEqual(bushos.map(b=>b.isCastellan),bushos.map(b=>b.id===scenario.expected));
+        assert.strictEqual(draws,scenario.draws);
+        assert.strictEqual(history.length,scenario.expected===scenario.incumbent+1?0:1);
+        const eligibleTier=Math.max(...scenario.loyalties.map((loyalty,i)=>i===scenario.incumbent||i===scenario.secondIncumbent||loyalty>=90?3:loyalty>=80?2:loyalty>=70?1:0));
+        assert.deepStrictEqual(reads,scenario.loyalties.map((loyalty,i)=>(i===scenario.incumbent||i===scenario.secondIncumbent||loyalty>=90?3:loyalty>=80?2:loyalty>=70?1:0)===eligibleTier?6:0));
+    }
 });
 
 Promise.all(pendingTests).then(() => {

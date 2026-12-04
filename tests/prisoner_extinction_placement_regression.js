@@ -6,7 +6,7 @@ const root=path.resolve(__dirname,'..');
 async function run(hire) {
     const math=Object.create(Math);math.random=()=>0.99;
     const ctx=vm.createContext({console,Math:math,window:{},WarManager:class WarManager{},MapGraphService:{isReachable:()=>true}});
-    for (const file of ['js/constants.js','js/personnel_rules.js','js/affiliation_system.js','js/life_system.js','js/war_effort.js'])
+    for (const file of ['js/game_math.js','js/constants.js','js/personnel_rules.js','js/affiliation_system.js','js/life_system.js','js/war_effort.js'])
         vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),ctx,{filename:file});
     const get=expr=>vm.runInContext(expr,ctx);
     const W=get('WarManager'),A=get('AffiliationSystem'),L=get('LifeSystem');

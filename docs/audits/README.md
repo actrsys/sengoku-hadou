@@ -1,3 +1,11 @@
+- [r1094 城主選考の能力重複取得・全件ソート撤去](./r1094_castellan_election_evaluation_2026-12-04.md)
+- [r1093 捕虜解放後の城主整合性修正](./r1093_prisoner_release_castellan_consistency_2026-12-04.md)
+- [r1092 通常捕虜解放の確定処理一元化](./r1092_prisoner_release_commonization_2026-12-03.md)
+
+- [r1091 AI捕虜処断確率の能力評価統合](./r1091_ai_prisoner_stat_evaluation_2026-12-03.md)
+
+- [r1090 戦争時の残存拠点確認・戦況報告の代表武将選定](./r1090_war_existence_and_situation_report_2026-12-03.md)
+
 - [r1089 撤退先の最大得点選定・名簿集計](./r1089_retreat_destination_selection_2026-12-03.md)
 - [r1088 自動援軍の最大兵力選定共通化](./r1088_reinforcement_maximum_force_2026-12-03.md)
 - [r1087 AI援軍の候補選定・不要一覧撤去](./r1087_reinforcement_candidate_selection_2026-12-03.md)

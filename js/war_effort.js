@@ -508,6 +508,17 @@ Object.assign(WarManager.prototype, {
         return returnCandidates[Math.floor(Math.random() * returnCandidates.length)];
     },
 
+    // 通常大名家の捕虜解放を確定する。諸勢力帰還・大名旗の解除は呼出元の個別条件に従う。
+    _releasePrisonerToClan(prisoner, friendlyCastles, originalClanId, deferFactionUpdate) {
+        if (friendlyCastles.length > 0) {
+            const returnCastle = this.getReleaseReturnCastle(prisoner, friendlyCastles, originalClanId);
+            this.game.affiliationSystem.moveCastle(prisoner, returnCastle.id, { stayHistoryFromCastleId: 0 });
+            this.game.affiliationSystem.setActivityStatusRaw(prisoner, window.GameConstants.BushoStatus.ACTIVE);
+        } else {
+            this.game.affiliationSystem.becomeRonin(prisoner, 'desertion', { deferFactionUpdate });
+        }
+    },
+
     // ★追加：援軍のメッセージを一元管理する専門の窓口（係）です！
     // ★追加：軍師による戦況報告の魔法
     showSituationReport(isAttack, atkCastle, atkBushos, defCastle, helperCastle, onComplete) {
@@ -611,8 +622,8 @@ Object.assign(WarManager.prototype, {
         const helperBushos = this.game.getCastleBushos(helperCastle.id).filter(b => window.BushoStatusRules.isActive(b) && b.clan === pid);
         let helperMsg = "誰も在城しておりません。";
         if (helperBushos.length > 0) {
-            helperBushos.sort((a,b) => (b.leadership + b.strength) - (a.leadership + a.strength));
-            const bestBusho = helperBushos[0];
+            const bestBusho = helperBushos.length === 1 ? helperBushos[0]
+                : GameMath.maxBy(helperBushos, b => b.leadership + b.strength);
             // ★変更：一番強い武将が大名なら特別なメッセージに変えます
             if (bestBusho.isDaimyo) {
                 helperMsg = gunshiDialogue
@@ -2245,7 +2256,7 @@ Object.assign(WarManager.prototype, {
                     this.recordWarHistory(`【諸勢力蜂起】${uprisingName}の蜂起により、${oldOwnerName}の${targetC.name}が陥落し空白地となりました。`, [oldOwner]);
                     
                     // ★城をすべて失ったら、life_system.js の滅亡チェック魔法にお任せします！
-                    if (this.game.castles.filter(c => c.ownerClan === oldOwner).length === 0) {
+                    if (!this.game.castles.some(c => c.ownerClan === oldOwner)) {
                         await this.game.lifeSystem.checkClanExtinction(oldOwner, 'no_castle', 0);
                         if (!isCurrentWar()) return;
                     }
@@ -2841,17 +2852,8 @@ Object.assign(WarManager.prototype, {
             const isExtinct = friendlyCastles.length === 0;
             if (isExtinct) prisoner.isDaimyo = false;
 
-            if (!isExtinct) {
-                // ★一元化された魔法を使って帰還先を決めます！
-                const returnCastle = this.getReleaseReturnCastle(prisoner, friendlyCastles, originalClanId);
-
-                this.game.affiliationSystem.moveCastle(prisoner, returnCastle.id, { stayHistoryFromCastleId: 0 });
-                this.game.affiliationSystem.setActivityStatusRaw(prisoner, window.GameConstants.BushoStatus.ACTIVE); 
-                prisoner.isCastellan = false;
-            } else {
-                this.game.affiliationSystem.becomeRonin(prisoner, 'desertion',
-                    { deferFactionUpdate: this._prisonerPhaseContext?.deferFactionUpdate === true });
-            }
+            this._releasePrisonerToClan(prisoner, friendlyCastles, originalClanId,
+                this._prisonerPhaseContext?.deferFactionUpdate === true);
             this.game.ui.showDialog(`「生きて恥を晒せと申すか……」`, false, this._guardPrisonerPhaseCallback(() => {
                 this.game.ui.showDialog(`${prisoner.name}を解放しました。`, false, nextStep);
             }), null, {
@@ -3110,17 +3112,8 @@ Object.assign(WarManager.prototype, {
                 } else {
                     const originalClanId = prisoner.clan;
                     const friendlyCastles = originalClanId !== 0 ? this.game.castles.filter(c => c.ownerClan === originalClanId) : [];
-                    if (friendlyCastles.length > 0) {
-                        // 帰還先の選定は共通処理へ委譲する。
-                        const returnCastle = this.getReleaseReturnCastle(prisoner, friendlyCastles, originalClanId);
-
-                        this.game.affiliationSystem.moveCastle(prisoner, returnCastle.id, { stayHistoryFromCastleId: 0 });
-                        this.game.affiliationSystem.setActivityStatusRaw(prisoner, window.GameConstants.BushoStatus.ACTIVE); 
-                        prisoner.isCastellan = false;
-                    } else { 
-                        this.game.affiliationSystem.becomeRonin(prisoner, 'desertion',
-                            { deferFactionUpdate: prisonerPhaseContext?.deferFactionUpdate === true });
-                    }
+                    this._releasePrisonerToClan(prisoner, friendlyCastles, originalClanId,
+                        prisonerPhaseContext?.deferFactionUpdate === true);
                 }
                 releasedNames.push(prisoner.name);
             }
@@ -3229,20 +3222,19 @@ Object.assign(WarManager.prototype, {
                 killProb = Math.max(0, killProb);
             }
 
-            const totalStats = p.leadership + p.strength + (p.politics || 0) + (p.diplomacy || 0) + p.intelligence;
-            
-            let totalBonus = (250 - totalStats) / 10; 
-            totalBonus = Math.max(-10, Math.min(10, totalBonus)); 
-            killProb += totalBonus;
-
-            const statsList = [p.leadership, p.strength, p.politics || 0, p.diplomacy || 0, p.intelligence];
+            // 同一処遇内の能力値から総合補正と個別補正を一度に集計する。
+            let totalStats = 0;
             let individualBonus = 0;
-            statsList.forEach(stat => {
+            for (const stat of [p.leadership, p.strength, p.politics || 0, p.diplomacy || 0, p.intelligence]) {
+                totalStats += stat;
                 if (stat >= 61) {
                     individualBonus += (stat - 60) * 0.2;
                 }
-            });
-            killProb -= individualBonus; 
+            }
+            let totalBonus = (250 - totalStats) / 10;
+            totalBonus = Math.max(-10, Math.min(10, totalBonus));
+            killProb += totalBonus;
+            killProb -= individualBonus;
 
             // ★追加：大名が滅亡して登用拒否した場合、処断確率を20%アップ（容赦なく斬る）
             if (p.isDaimyo && isExtinct) {
@@ -3271,16 +3263,7 @@ Object.assign(WarManager.prototype, {
                     this.game.affiliationSystem.moveCastle(p, kunishu.castleId);
                     this.game.affiliationSystem.setActivityStatusRaw(p, window.GameConstants.BushoStatus.ACTIVE); 
                 } else {
-                    if (!isExtinct) {
-                        const returnCastle = this.getReleaseReturnCastle(p, friendlyCastles, originalClanId);
-
-                        this.game.affiliationSystem.moveCastle(p, returnCastle.id, { stayHistoryFromCastleId: 0 });
-                        this.game.affiliationSystem.setActivityStatusRaw(p, window.GameConstants.BushoStatus.ACTIVE); 
-                        p.isCastellan = false;
-                    } else {
-                        // ★新しいお引越しセンターの魔法を使います！
-                        this.game.affiliationSystem.becomeRonin(p, 'desertion', { deferFactionUpdate });
-                    }
+                    this._releasePrisonerToClan(p, friendlyCastles, originalClanId, deferFactionUpdate);
                 }
             }
         }
@@ -3960,8 +3943,7 @@ Object.assign(WarManager.prototype, {
         
         if (atkClanId === 0 || defClanId === 0) return false;
 
-        const defCastles = this.game.castles.filter(c => c.ownerClan === defClanId);
-        if (defCastles.length === 0) return false; 
+        if (!this.game.castles.some(c => c.ownerClan === defClanId)) return false; 
 
         const atkClan = this.game.getClan(atkClanId);
         const defClan = this.game.getClan(defClanId);

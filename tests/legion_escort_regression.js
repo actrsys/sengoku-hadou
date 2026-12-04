@@ -2,7 +2,7 @@ const fs=require('fs'), vm=require('vm'), assert=require('assert');
 const path=require('path'); const root=path.resolve(__dirname, '..');
 const w={BushoStatusRules:{isActive:b=>b.status==='active'},LifeStatusRules:{isPresent:b=>b.status==='active'},DiplomacyRules:{isAllianceOrVassal:()=>false},GameConstants:{BushoStatus:{ACTIVE:'active'}}};
 const ctx=vm.createContext({window:w,console,Math,Set,Map,Number,Array,Object,Legion:class Legion{constructor(d){Object.assign(this,d)}}});
-for(const f of ['affiliation_system.js','ai_staffing.js','castle_manager.js'])vm.runInContext(fs.readFileSync(`${root}/js/${f}`,'utf8'),ctx);
+for(const f of ['game_math.js','affiliation_system.js','ai_staffing.js','castle_manager.js'])vm.runInContext(fs.readFileSync(`${root}/js/${f}`,'utf8'),ctx);
 const Aff=vm.runInContext('AffiliationSystem',ctx), Staff=vm.runInContext('AIStaffing',ctx);
 const castles=Array.from({length:9},(_,i)=>({id:i+1,ownerClan:i===8?2:1,legionId:0,provinceId:i===2||i===3?2:1,castellanId:0,name:`城${i+1}`,samuraiIds:[],soldiers:5000,kokudaka:i===2?900:300,defense:i===2?900:300,maxKokudaka:1000,maxDefense:1000,commerce:300}));
 const people=[];

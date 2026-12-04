@@ -1047,13 +1047,19 @@ class AffiliationSystem {
         const abilityFactor = innovation / 100;
         const meritFactor = (100 - innovation) / 100;
 
-        const scoredCandidates = candidates.map(b => {
-            const leadScore = Math.min(b.leadership, 80) * 0.8 + Math.max(b.leadership - 80, 0) * 0.8 * 0.3;
-            const strScore = Math.min(b.strength, 50) * 0.5 + Math.max(b.strength - 50, 0) * 0.5 * 0.3;
-            const polScore = Math.min(b.politics, 80) * 0.8 + Math.max(b.politics - 80, 0) * 0.8 * 0.3;
-            const dipScore = Math.min(b.diplomacy, 60) * 0.6 + Math.max(b.diplomacy - 60, 0) * 0.6 * 0.3;
-            const intScore = Math.min(b.intelligence, 60) * 0.6 + Math.max(b.intelligence - 60, 0) * 0.6 * 0.3;
-            const charmScore = Math.min(b.charm, 70) * 0.8 + Math.max(b.charm - 70, 0) * 0.8 * 0.3;
+        const best = GameMath.maxBy(candidates, b => {
+            const leadership = b.leadership;
+            const leadScore = Math.min(leadership, 80) * 0.8 + Math.max(leadership - 80, 0) * 0.8 * 0.3;
+            const strength = b.strength;
+            const strScore = Math.min(strength, 50) * 0.5 + Math.max(strength - 50, 0) * 0.5 * 0.3;
+            const politics = b.politics;
+            const polScore = Math.min(politics, 80) * 0.8 + Math.max(politics - 80, 0) * 0.8 * 0.3;
+            const diplomacy = b.diplomacy;
+            const dipScore = Math.min(diplomacy, 60) * 0.6 + Math.max(diplomacy - 60, 0) * 0.6 * 0.3;
+            const intelligence = b.intelligence;
+            const intScore = Math.min(intelligence, 60) * 0.6 + Math.max(intelligence - 60, 0) * 0.6 * 0.3;
+            const charm = b.charm;
+            const charmScore = Math.min(charm, 70) * 0.8 + Math.max(charm - 70, 0) * 0.8 * 0.3;
             const abilityScore = leadScore + strScore + polScore + dipScore + intScore + charmScore;
             const meritScore = Math.sqrt((b.achievementTotal || 0) * 64);
             let score = (abilityScore * abilityFactor) + (meritScore * meritFactor);
@@ -1062,11 +1068,8 @@ class AffiliationSystem {
             if (b.isFactionLeader) score += 10000;
             if (b.isRetired) score -= 50000;
             if (b.isGunshi) score -= 100000;
-            return { busho: b, score };
+            return score;
         });
-
-        scoredCandidates.sort((a, b) => b.score - a.score);
-        const best = scoredCandidates[0].busho;
 
         bushos.forEach(b => b.isCastellan = false);
         this.setCastellanRaw(castle, best);
