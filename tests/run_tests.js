@@ -5756,7 +5756,8 @@ test('残党諸勢力化も妻婚姻同期の共通窓口を通す', () => {
 test('r705 AI軍師の同順位3候補は並び順に偏らず選択でき、順位差は優先する', () => {
     // 実際のAffiliationSystem任命経路を使用。等順位は智謀・相性差・功績が同じ状態。
     // 1560/1570の開始配置には2名同順位の候補が存在し、訓練・経験値の変化で3名も成立し得る。
-    const run = (roll, withClearWinner = false) => {
+    const run = (roll, withClearWinner = false, secondary = false) => {
+        let intelligenceReads = 0;
         let randomCalls = 0;
         const controlledMath = Object.create(Math);
         controlledMath.random = () => { randomCalls++; return roll; };
@@ -5773,22 +5774,36 @@ test('r705 AI軍師の同順位3候補は並び順に偏らず選択でき、順
             isDaimyo: false, isCommander: false, isCastellan: false, isGunshi: false,
             factionId: 0, intelligence: 77, affinity: 50, achievementTotal: 0 };
         const winner = { ...lesser, id: 105, intelligence: 79 };
+        if (secondary) {
+            tied[0].affinity = 60; // 相性差で劣る
+            tied[1].achievementTotal = 10; // 相性が同じでも功績で劣る
+            tied[2].achievementTotal = 20;
+        }
         const members = [...tied, lesser, ...(withClearWinner ? [winner] : [])];
+        for (const b of members) {
+            const value = b.intelligence;
+            Object.defineProperty(b, 'intelligence', {get() { intelligenceReads++; return value; }});
+        }
         const game = { playerClanId: 99, bushos: members,
-            getClanGunshi: () => null, getClanCastles: () => [{ id: 10 }],
-            getCastleBushos: () => members, getClanBushos: () => members };
+            getClanGunshi: () => null, getClanCastles: () => [{ id: 10 }, { id: 20 }],
+            getCastleBushos: id => id === 10 ? members.slice(0, 2) : members.slice(2), getClanBushos: () => members };
         new AffiliationSystem(game).appointAIGunshi({ id: 10, ownerClan: 1 },
             { id: 1, clan: 1, isDaimyo: true, factionId: 0, affinity: 50 });
-        return { selected: members.find(b => b.isGunshi)?.id, randomCalls };
+        return { selected: members.find(b => b.isGunshi)?.id, randomCalls, intelligenceReads, candidates: members.length };
     };
     for (const [roll, expected] of [[0.01, 101], [0.34, 102], [0.67, 103], [0.99, 103]]) {
         const result = run(roll);
         assert.strictEqual(result.selected, expected, `同順位3名、乱数${roll}の選択先`);
         assert.strictEqual(result.randomCalls, 1, '同点3名は比較器ではなく、最後の抽選で乱数を1回だけ使う');
+        assert.strictEqual(result.intelligenceReads, result.candidates, '適格候補の智謀を一度だけ取得');
     }
     const clear = run(0.5, true);
     assert.strictEqual(clear.selected, 105, '智謀の高い候補が存在すれば同点抽選を行わない');
     assert.strictEqual(clear.randomCalls, 0, '順位差がある場合に不要な乱数消費を増やさない');
+    const secondary = run(0.5, false, true);
+    assert.strictEqual(secondary.selected, 103, '智謀同値なら相性差、次いで功績を優先');
+    assert.strictEqual(secondary.randomCalls, 0);
+    assert.strictEqual(secondary.intelligenceReads, secondary.candidates);
 });
 
 test('AI軍師候補は国主を除外し旧大名移動fallbackを残さない', () => {
@@ -8604,14 +8619,6 @@ test('セーブデータから一門派生キャッシュを除外する', () =>
     assert.ok(!Object.prototype.hasOwnProperty.call(saved, 'isCommander'));
 });
 
-
-test('セーブ復元は城主フラグをCastle.castellanIdから再構築する', () => {
-    const save = read('js/save_manager.js');
-    assert.ok(save.includes('this.game.bushos.forEach(busho => { busho.isCastellan = false; });'));
-    assert.ok(save.includes('const castellan = this.game.getBusho(castle.castellanId);'));
-    assert.ok(save.includes('Number(castellan.castleId) === Number(castle.id)'));
-    assert.ok(save.includes('Number(castellan.clan) === Number(castle.ownerClan)'));
-});
 
 test('SaveManager は現行スキーマだけを復元前に受理し、旧形式を移行しない', () => {
     const ctx = createContext({TextEncoder, TextDecoder, Uint8Array,
@@ -16517,15 +16524,47 @@ test('旧processTurnは待機中に世代が変われば新シナリオのendMon
 
 test('月初浪人移動は隣接索引を使い旧候補順と乱数契約を維持する', () => {
     const affiliation = read('js/affiliation_system.js');
-    const at = affiliation.indexOf('processRoninMovements()');
-    const block = affiliation.slice(at, at + 2400);
-    assert.ok(block.includes('const castleOrderById = new Map(this.game.castles.map('), '全国拠点順は1回だけ短命Map化する');
-    assert.ok(block.includes('.getAdjacentCastles(currentC)'), '浪人ごとの全国全件隣接filterをやめる');
-    assert.ok(block.includes('.sort((a, b) => (castleOrderById.get(Number(a.id))'), '抽選候補は従来のgame.castles順へ戻す');
-    assert.ok(!block.includes('this.game.castles.filter(c => MapGraphService.isAdjacent(currentC, c))'));
-    const chanceAt = block.indexOf('Math.random() < 0.05');
-    const targetAt = block.indexOf('Math.random() * neighbors.length');
-    assert.ok(chanceAt >= 0 && targetAt > chanceAt, '5%判定→移動先抽選の乱数順を維持する');
+    for (const successful of [false, true]) {
+        const math = Object.create(Math);
+        const rolls = successful ? [0.05, 0.01, 0, 0.01, 0.99, 0.01, 0.5] : [0.05, 0.5, 0.9, 0.6];
+        let draws = 0, orderBuilds = 0;
+        math.random = () => {
+            assert.ok(draws < rolls.length, '余分な乱数を消費しない');
+            return rolls[draws++];
+        };
+        const ctx = vm.createContext({ window: {}, Math: math });
+        for (const file of ['js/constants.js', 'js/map_graph.js', 'js/affiliation_system.js']) {
+            vm.runInContext(read(file), ctx);
+        }
+        vm.runInContext(`globalThis.sortCalls = 0;
+            const originalSort = Array.prototype.sort;
+            Array.prototype.sort = function(...args) { sortCalls++; return originalSort.apply(this, args); };`, ctx);
+        const Affiliation = vm.runInContext('AffiliationSystem', ctx);
+        const castles = [
+            { id: 1, adjacentCastleIds: [3, 2], samuraiIds: [1, 2, 3, 6, 7] },
+            { id: 2, adjacentCastleIds: [], samuraiIds: [4] },
+            { id: 3, adjacentCastleIds: [], samuraiIds: [] },
+            { id: 4, adjacentCastleIds: [], samuraiIds: [5] }
+        ];
+        castles.map = function(...args) { orderBuilds++; return Array.prototype.map.apply(this, args); };
+        const bushos = [1, 2, 3, 4, 5, 6, 7, 8].map(id => ({ id, clan: 0,
+            status: id === 7 ? 'active' : 'ronin', belongKunishuId: id === 6 ? 20 : 0,
+            castleId: id <= 3 || id === 6 || id === 7 ? 1 : id === 4 ? 2 : id === 5 ? 4 : 0 }));
+        const moves = [];
+        const game = { castles, bushos, getCastle: id => castles.find(c => c.id === id),
+            factionSystem: { handleMove: (b, from, to) => moves.push([b.id, from, to]) } };
+        game.mapGraph = new ctx.window.MapGraphService(game);
+        const system = new Affiliation(game);
+        system.updateCastleLord = () => {};
+        system.updateUI = () => {};
+        system.processRoninMovements();
+        assert.strictEqual(draws, rolls.length);
+        assert.deepStrictEqual(moves, successful ? [[2, 1, 2], [3, 1, 3], [4, 2, 1]] : []);
+        assert.deepStrictEqual(bushos.map(b => b.castleId), successful ? [1, 2, 3, 1, 4, 1, 1, 0] : [1, 1, 1, 2, 4, 1, 1, 0]);
+        assert.deepStrictEqual(Array.from(castles, c => c.samuraiIds), successful ? [[1, 6, 7, 4], [2], [3], [5]] : [[1, 2, 3, 6, 7], [4], [], [5]]);
+        assert.strictEqual(orderBuilds, successful ? 1 : 0, '移動先が複数の当選時だけ全国拠点順を一度作成する');
+        assert.strictEqual(ctx.sortCalls, successful ? 2 : 0, '当選して複数候補がある場合だけ並べ替える');
+    }
 
     const roninAt = affiliation.indexOf('becomeRonin(busho');
     const roninBlock = affiliation.slice(roninAt, roninAt + 9000);
@@ -49884,33 +49923,58 @@ test('捕虜解放3経路は軍団優先・帰還順・在城履歴・再編保�
 });
 
 // 捕虜解放の呼出記録だけでは城主IDとフラグの不一致を検出できない。
-test('捕虜解放3経路は所属Systemの城主確定を維持し月初の誤下野を防ぐ', async () => {
+test('捕虜解放3経路から保存・復元・月初まで城主の整合性を維持する', async () => {
     const math = Object.create(Math);
-    const ctx = createContext({WarManager: class WarManager {}, Math: math});
-    for (const file of ['config','constants','affiliation_system','faction_system','war_effort']) loadScript(ctx, `js/${file}.js`);
-    const Affiliation = vm.runInContext('AffiliationSystem', ctx);
-    const Faction = vm.runInContext('FactionSystem', ctx);
+    const timers = new Set();
+    const ctx = createContext({WarManager: class WarManager {}, Math: math, TextEncoder, TextDecoder, Uint8Array,
+        addEventListener(){}, setTimeout: callback => {timers.add(callback); return callback;}, clearTimeout: callback => timers.delete(callback)});
+    for (const file of ['config','constants','models','family_system','data_manager','game','affiliation_system','faction_system',
+        'life_system','turn_manager','history_system','ai_operation','kunishu_system','courtRank_system','event_manager','save_manager','war_effort']) loadScript(ctx, `js/${file}.js`);
+    const {common,index} = getRuntimeData('1570_anegawa');
+    ctx.ScenarioDefinitions.push(...index.scenarios);
+    // ブラウザの画像・地図I/Oだけを隔離。保存照合・モデル展開・全城主更新・年齢更新・ターン寿命は実処理。
+    ctx.DataManager.loadScenarioDefinitions = async () => ctx.ScenarioDefinitions;
+    ctx.DataManager.getBaseMapDimensions = async () => ({width:1200,height:800});
+    ctx.DataManager.loadCastleSeedPoints = async () => {};
+    ctx.DataManager.loadProvinceMap = async () => {};
+    ctx.DataManager.buildCastleTerritoryMap = async () => {};
+    ctx.DataManager.loadCommonData = async () => common;
+    const [Manager,Busho,Castle,Clan,Legion,Affiliation,Faction,Life,Turn,History,Operation,Kunishu,CourtRank] = vm.runInContext(
+        '[GameManager,Busho,Castle,Clan,Legion,AffiliationSystem,FactionSystem,LifeSystem,TurnManager,HistorySystem,AIOperationManager,KunishuSystem,CourtRankSystem]',ctx);
     for (const route of ['daimyo','player','ai']) for (const occupied of [false,true]) for (const commander of (route==='daimyo'?[false]:[false,true])) {
         const label = `${route}/${occupied}/${commander}`;
         const current = 1570 * 12 + 6;
-        const p = {id:10,name:'捕虜',clan:2,castleId:1,status:'active',isDaimyo:route==='daimyo',isCommander:commander,
-            isCastellan:false,belongKunishuId:0,loyalty:20,charm:100,leadership:100,strength:100,politics:100,diplomacy:100,intelligence:100,
-            familyIds:[],arrivalTurn:current-12,stayHistory:[]};
-        const incumbent = {id:11,name:'現城主',clan:2,castleId:2,status:'active',isCastellan:true,loyalty:100};
-        const old = {id:1,ownerClan:1,legionId:0,castellanId:0,samuraiIds:[]};
-        const dest = {id:2,ownerClan:2,legionId:commander?1:0,castellanId:occupied?11:0,samuraiIds:occupied?[11]:[]};
-        const bushos = occupied?[p,incumbent]:[p];
+        const person = row => new Busho({birthYear:1530,startYear:1545,endYear:1600,status:'active',loyalty:100,...row});
+        const p = person({id:10,name:'捕虜',clan:2,castleId:1,isDaimyo:route==='daimyo',isCommander:commander,
+            isCastellan:false,loyalty:20,charm:100,leadership:100,strength:100,politics:100,diplomacy:100,intelligence:100,
+            arrivalTurn:current-12,stayHistory:[]});
+        const incumbent = person({id:11,name:'現城主',clan:2,castleId:2,isCastellan:true});
+        const victor = person({id:99,name:'勝者',clan:1,castleId:1,isDaimyo:true,isCastellan:true});
+        const lord = p.isDaimyo ? p : person({id:98,name:'帰還先の当主',clan:2,castleId:3,isDaimyo:true,isCastellan:true});
+        const old = new Castle({id:1,name:'戦場',ownerClan:1,legionId:0,castellanId:99,samuraiIds:[99]});
+        const dest = new Castle({id:2,name:'帰還先',ownerClan:2,legionId:commander?1:0,castellanId:occupied?11:0,samuraiIds:occupied?[11]:[]});
+        const home = new Castle({id:3,name:'本拠',ownerClan:2,legionId:0,castellanId:98,samuraiIds:[98]});
+        const castles = p.isDaimyo?[old,dest]:[old,home,dest];
+        const bushos = [p,victor,...(occupied?[incumbent]:[]),...(p.isDaimyo?[]:[lord])];
         const war = new ctx.WarManager();
-        let draws=0;
+        let draws=0, resumed=0;
         math.random=()=>{draws++;return 0.99;};
-        const game = {year:1570,month:6,playerClanId:1,bushos,castles:[old,dest],
-            legions:commander?[{id:200,clanId:2,legionNo:1,commanderId:10}]:[],
-            getCastle:id=>[old,dest].find(c=>c.id===Number(id)),getBusho:id=>bushos.find(b=>b.id===Number(id)),
-            getCastleBushos:id=>{const c=game.getCastle(id);return c?Array.from(c.samuraiIds, i=>game.getBusho(i)).filter(Boolean):[];},
-            getClanDaimyo:id=>id===1?{id:99,familyIds:[]}:p.isDaimyo?p:null,
-            ui:{showDialog(){},log(){},renderMap(){}}};
+        const game = Object.assign(Object.create(Manager.prototype), {year:1570,month:6,gameStartYear:1570,gameStartMonth:5,
+            phase:'game',scenarioFolder:'1570_anegawa',playerClanId:1,bushos,castles,princesses:[],provinces:[],
+            clans:[new Clan({id:1,leaderId:99,homeCastleId:1}),new Clan({id:2,leaderId:lord.id,homeCastleId:p.isDaimyo?2:3})],
+            legions:commander?[new Legion({id:200,clanId:2,legionNo:1,commanderId:10})]:[],
+            mapWidth:1200,mapHeight:800,turnQueue:castles.slice(),currentIndex:0,flags:{},
+            ui:{showDialog(){},log(){},renderMap(){},updateLoadingProgress(){},clearWarLog(){},showGameSurface(){},hideLoadingScreen(){},showCutin(){}},
+            prepareGameAssets:async()=>{},processTurn:()=>{resumed++;}});
+        Busho.configureRuntime({getClanDaimyo:id=>game.getClanDaimyo(id)});
         game.affiliationSystem=new Affiliation(game);
         game.factionSystem=new Faction(game);
+        game.lifeSystem=new Life(game);
+        game.turnManager=new Turn(game);
+        game.historySystem=new History(game);
+        game.aiOperationManager=new Operation(game);
+        game.kunishuSystem=new Kunishu(game);
+        game.courtRankSystem=new CourtRank(game);
         war.game=game;war.state={oldDefLegionId:dest.legionId,defender:old};
         war._prisonerPhaseFlow={finishing:false};war._prisonerPhaseContext={skipWarCleanup:true,deferFactionUpdate:true};
         war._isPrisonerPhaseCurrent=()=>true;war._guardPrisonerPhaseCallback=f=>f;
@@ -49928,7 +49992,34 @@ test('捕虜解放3経路は所属Systemの城主確定を維持し月初の誤�
         assert.strictEqual(p.stayHistory.length,0,label);
         assert.deepStrictEqual(Array.from(dest.samuraiIds),occupied?[11,10]:[10],label);
         assert.strictEqual(draws,(route==='ai'?2:0)+1,label+' 乱数消費');
+        // 実際の保存データ生成・照合・ファイル暗号化往復・復元を経由する。
+        const manager=new ctx.SaveManager(game);
+        const saved=await manager._createSaveDataObj({includeThumbnail:false});
+        assert.strictEqual(manager._validateSaveDataStructure(saved),true,label);
+        const encoded=manager._encryptData(saved);
+        for (const staleFlags of [false,true]) {
+            const decoded=manager._decryptData(encoded);
+            if(staleFlags) {
+                // 外部保存の派生値だけを反転して再署名する人工境界。通常解放の検証と区別する。
+                for(const row of decoded.bushos) row.isCastellan=!row.isCastellan;
+                manager._sealSaveData(decoded);
+            }
+            const previousBusho=game.getBusho(10), previousCastle=game.getCastle(2);
+            assert.strictEqual(await manager._restoreSaveDataObj(decoded),true,label+' 復元完了');
+            assert.notStrictEqual(game.getBusho(10),previousBusho,label+' 武将を実モデルへ再展開');
+            assert.notStrictEqual(game.getCastle(2),previousCastle,label+' 拠点を実モデルへ再展開');
+            assert.strictEqual(game.getCastle(2).castellanId,shouldAppoint?10:11,label+' 復元後城主ID');
+            assert.strictEqual(game.getBusho(10).isCastellan,shouldAppoint,label+' 復元後城主フラグ');
+            assert.strictEqual(game.getBusho(10).isCommander,commander,label+' 復元後国主フラグ');
+            if(occupied) assert.strictEqual(game.getBusho(11).isCastellan,!shouldAppoint,label+' 復元後の現城主');
+            assert.strictEqual(game.getBusho(10).arrivalTurn,current,label+' 復元後着任月');
+            assert.deepStrictEqual(Array.from(game.getCastle(2).samuraiIds),occupied?[11,10]:[10],label+' 復元後名簿');
+            assert.deepStrictEqual(JSON.parse(JSON.stringify(game.historySystem.serialize())),JSON.parse(JSON.stringify(decoded.historyEntries)),label+' 復元による余計な任命履歴なし');
+            for(const callback of timers){timers.delete(callback);callback();}
+            assert.strictEqual(resumed,staleFlags?2:1,label+' 通常進行への復帰');
+        }
         // 実月初判定を使用し、下野実行と派閥選挙のみを隔離する。
+        game.month++;
         const ronin=[];game.factionSystem.executeRonin=async b=>ronin.push(b.id);
         game.factionSystem.updateFactions=()=>{};
         math.random=()=>0;
@@ -49973,6 +50064,56 @@ test('城主再選考は候補能力を一度だけ取得して最高点を選�
         assert.strictEqual(history.length,scenario.expected===scenario.incumbent+1?0:1);
         const eligibleTier=Math.max(...scenario.loyalties.map((loyalty,i)=>i===scenario.incumbent||i===scenario.secondIncumbent||loyalty>=90?3:loyalty>=80?2:loyalty>=70?1:0));
         assert.deepStrictEqual(reads,scenario.loyalties.map((loyalty,i)=>(i===scenario.incumbent||i===scenario.secondIncumbent||loyalty>=90?3:loyalty>=80?2:loyalty>=70?1:0)===eligibleTier?6:0));
+    }
+});
+
+// 下野・追放の実所属経路で、最短距離と相性による抽選・在城確定を固定する。
+test('下野先探索は最短階層の最高相性候補だけを元の順序で抽選する', () => {
+    const math = Object.create(Math);
+    const ctx = createContext({Math: math});
+    loadScript(ctx, 'js/constants.js');
+    loadScript(ctx, 'js/affiliation_system.js');
+    const Affiliation = vm.runInContext('AffiliationSystem', ctx);
+    const make = (id, ownerClan, adjacentCastleIds, castellanId = 0) =>
+        ({id, ownerClan, adjacentCastleIds, castellanId, samuraiIds: id === 1 ? [100] : []});
+    for (const scenario of [
+        {name:'同距離・同点先頭', roll:0, expected:3, draws:1},
+        {name:'同距離・同点末尾', roll:0.99, expected:4, draws:1},
+        {name:'最短候補1件でも抽選', roll:0.99, onlyOne:true, expected:3, draws:1},
+        {name:'指定先は探索しない', roll:0, destination:7, expected:7, draws:0},
+        {name:'他家拠点なし', roll:0, noForeign:true, expected:1, draws:0},
+        {name:'滅亡時は現在地', roll:0, destroyed:true, expected:1, draws:0},
+        {name:'15歩以内の境界', roll:0, chain:15, expected:16, draws:1},
+        {name:'16歩先は対象外', roll:0, chain:16, expected:1, draws:0}
+    ]) {
+        let castles = [make(1,1,[2,3,4,5]),make(2,2,[6],102),make(3,3,[7],103),
+            make(4,4,[8]),make(5,1,[9]),make(6,5,[],106),make(7,5,[],106),make(8,5,[],106),make(9,5,[],106)];
+        if(scenario.onlyOne) castles[3].ownerClan=2;
+        if(scenario.noForeign) castles.forEach(c=>c.ownerClan=1);
+        if(scenario.destroyed) castles[0].ownerClan=0;
+        if(scenario.destroyed) castles[4].ownerClan=0;
+        if(scenario.chain) castles=Array.from({length:scenario.chain+1},(_,i)=>make(i+1,i===scenario.chain?3:1,i<scenario.chain?[i+2]:[],i===scenario.chain?103:0));
+        const busho={id:100,clan:1,castleId:1,status:'active',affinity:0,achievementTotal:80,
+            wifeIds:[],nemesisIds:[],nemesisList:[],isActionDone:true};
+        const lords=new Map([[102,{affinity:20}],[103,{affinity:97}],[106,{affinity:0}]]);
+        const daimyo={1:{id:101,affinity:0},2:{id:102,affinity:20},3:{id:103,affinity:97},4:{id:104,affinity:3}};
+        let draws=0;const lookedUp=[], moves=[];math.random=()=>{draws++;return scenario.roll;};
+        const game={playerClanId:1,getCastle:id=>{lookedUp.push(id);return castles.find(c=>c.id===id);},
+            getClanCastles:id=>castles.filter(c=>c.ownerClan===id),getBusho:id=>lords.get(id),getClanDaimyo:id=>daimyo[id],
+            factionSystem:{handleMove:(b,from,to)=>moves.push([b.id,from,to]),updateFactions(){}}};
+        const affiliation=new Affiliation(game);
+        // 城主選考と画面のみ隔離し、所属・名簿・移動記録の共通APIは実行する。
+        affiliation.updateCastleLord=()=>{};affiliation.updateUI=()=>{};
+        affiliation.becomeRonin(busho,'banish',scenario.destination?{destinationCastleId:scenario.destination}:{});
+        assert.strictEqual(busho.castleId,scenario.expected,scenario.name);
+        assert.strictEqual(draws,scenario.draws,scenario.name+' 乱数');
+        assert.strictEqual(busho.clan,0);assert.strictEqual(busho.status,'ronin');
+        assert.strictEqual(busho.achievementTotal,40);assert.strictEqual(busho.isActionDone,true);
+        assert.deepStrictEqual(castles.filter(c=>c.samuraiIds.includes(100)).map(c=>c.id),[scenario.expected]);
+        assert.deepStrictEqual(moves,scenario.expected===1?[]:[[100,0,scenario.expected]]);
+        if(!scenario.chain&&!scenario.destination&&!scenario.noForeign&&!scenario.destroyed)
+            assert.ok(!lookedUp.some(id=>id>=6),scenario.name+' 最短候補発見後に遠方を取得しない');
+        if(scenario.chain===16) assert.ok(!lookedUp.includes(17),'15歩の探索上限より先は取得しない');
     }
 });
 

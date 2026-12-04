@@ -1,3 +1,6 @@
+- [r1097 月初浪人移動の抽選後候補整列](./r1097_monthly_ronin_movement_lazy_sort_2026-12-04.md)
+- [r1096 下野・追放時の最短移住先探索](./r1096_ronin_destination_search_2026-12-04.md)
+- [r1095 AI軍師の最高順位選定と捕虜解放後の保存復元回帰](./r1095_ai_gunshi_selection_save_restore_2026-12-04.md)
 - [r1094 城主選考の能力重複取得・全件ソート撤去](./r1094_castellan_election_evaluation_2026-12-04.md)
 - [r1093 捕虜解放後の城主整合性修正](./r1093_prisoner_release_castellan_consistency_2026-12-04.md)
 - [r1092 通常捕虜解放の確定処理一元化](./r1092_prisoner_release_commonization_2026-12-03.md)

@@ -350,50 +350,46 @@ class AffiliationSystem {
             // 滅亡ではなく、自ら出奔した場合のみ、お引越し先を探します
             if (!options.destinationCastleId && oldClanId !== 0 && !isClanDestroyed && currentCastle) {
                 // --- 波紋のように道を辿って、一番近いお城を探す魔法（幅優先探索） ---
-                let queue = [{ castle: currentCastle, steps: 0 }];
+                const queue = [{ castle: currentCastle, steps: 0 }];
                 let queueHead = 0;
-                let visited = new Set([currentCastle.id]);
-                let foundCandidates = [];
-                let maxSearchSteps = 15; // 念のため、15歩以上遠くは探さないようにします
+                const visited = new Set([currentCastle.id]);
+                const bestGroup = [];
+                const maxSearchSteps = 15;
+                let nearestSteps = Infinity;
+                let bestAffDiff = Infinity;
 
                 while (queueHead < queue.length) {
-                    let { castle, steps } = queue[queueHead++];
-                    
-                    // すでに一番近い階層の候補が見つかっていて、さらに遠い階層を見ようとしているなら探索終了！
-                    if (foundCandidates.length > 0 && steps > foundCandidates[0].steps) break;
-                    if (steps > maxSearchSteps) break;
+                    const { castle, steps } = queue[queueHead++];
+                    if (steps > nearestSteps || steps > maxSearchSteps) break;
 
-                    // 候補の条件：自分以外 ＆ 空城じゃない ＆ 前いた家じゃない
+                    // 最短階層の中で相性差が最小の拠点だけを、探索順に保持する。
                     if (castle.id !== currentCastle.id && castle.ownerClan !== 0 && castle.ownerClan !== oldClanId) {
-                        let lord = this.game.getBusho(castle.castellanId);
-                        if (!lord) {
-                            lord = this.game.getClanDaimyo(castle.ownerClan); // ★高速化：索引を使って一瞬で見つけます
+                        const lord = this.game.getBusho(castle.castellanId) || this.game.getClanDaimyo(castle.ownerClan);
+                        const affDiff = lord ? PersonnelRules.calcAffinityDiff(busho.affinity, lord.affinity) : 50;
+                        nearestSteps = steps;
+                        if (affDiff < bestAffDiff) {
+                            bestAffDiff = affDiff;
+                            bestGroup.length = 0;
                         }
-                        let affDiff = 50;
-                        if (lord) {
-                            affDiff = PersonnelRules.calcAffinityDiff(busho.affinity, lord.affinity);
-                        }
-                        foundCandidates.push({ castle, steps, affDiff });
+                        if (affDiff === bestAffDiff) bestGroup.push(castle);
                     }
 
-                    // 隣接するお城（お隣さん）を次の調査リスト（キュー）に入れます
+                    // これ以上遠い階層は候補にならない。既に入った同階層は最後まで比較する。
+                    if (steps >= nearestSteps || steps >= maxSearchSteps) continue;
                     if (castle.adjacentCastleIds) {
-                        for (let adjId of castle.adjacentCastleIds) {
+                        for (const adjId of castle.adjacentCastleIds) {
                             if (!visited.has(adjId)) {
                                 visited.add(adjId);
-                                let adjC = this.game.getCastle(adjId);
+                                const adjC = this.game.getCastle(adjId);
                                 if (adjC) queue.push({ castle: adjC, steps: steps + 1 });
                             }
                         }
                     }
                 }
 
-                if (foundCandidates.length > 0) {
-                    // 「道なりに一番近いお城たち」の中で、一番相性が良い城を選びます
-                    foundCandidates.sort((a, b) => a.affDiff - b.affDiff);
-                    const bestAffDiff = foundCandidates[0].affDiff;
-                    const bestGroup = foundCandidates.filter(c => c.affDiff === bestAffDiff);
-                    targetCastle = bestGroup[Math.floor(Math.random() * bestGroup.length)].castle;
+                if (bestGroup.length > 0) {
+                    // 候補1件の場合も従来どおり乱数を1回消費する。
+                    targetCastle = bestGroup[Math.floor(Math.random() * bestGroup.length)];
                 }
             }
 
@@ -894,39 +890,33 @@ class AffiliationSystem {
             const currentGunshi = this.game.getClanGunshi(castle.ownerClan);
             if (!currentGunshi) {
                 const daimyoFactionId = castellan.factionId;
-                // ★軽量化：全国4000人を走査せず、当家の持ち城名簿だけから集めます。
-                const myClanBushos = [];
-                this.game.getClanCastles(castle.ownerClan).forEach(c => {
-                    this.game.getCastleBushos(c.id).forEach(b => {
-                        if (b.clan === castle.ownerClan && window.BushoStatusRules.isActive(b)) myClanBushos.push(b);
-                    });
-                });
-
-                let candidates = myClanBushos.filter(b => 
-                    !b.isDaimyo && 
-                    !b.isCommander &&
-                    !b.isCastellan && 
-                    b.factionId === daimyoFactionId
-                );
-
-                if (candidates.length > 0) {
-                    const compareCandidates = (a, b) => {
-                        if (b.intelligence !== a.intelligence) return b.intelligence - a.intelligence;
-                        const aDiff = PersonnelRules.calcAffinityDiff(a.affinity, castellan.affinity);
-                        const bDiff = PersonnelRules.calcAffinityDiff(b.affinity, castellan.affinity);
-                        if (aDiff !== bDiff) return aDiff - bDiff;
-                        const aAchieve = a.achievementTotal || 0;
-                        const bAchieve = b.achievementTotal || 0;
-                        if (bAchieve !== aAchieve) return bAchieve - aAchieve;
-                        return 0;
-                    };
-                    candidates.sort(compareCandidates);
-                    // 同順位者だけを等確率で抽選。sort比較器の途中で乱数を使わない。
-                    let tiedCount = 1;
-                    while (tiedCount < candidates.length && compareCandidates(candidates[0], candidates[tiedCount]) === 0) {
-                        tiedCount++;
+                // 自家の在城名簿を一巡し、最高順位の同点者だけを元の順序で保持する。
+                // 智謀降順・相性差昇順・功績降順。抽選は全候補の評価終了後だけ行う。
+                const tied = [];
+                let bestIntelligence = -Infinity;
+                let bestAffinityDiff = Infinity;
+                let bestAchievement = -Infinity;
+                for (const c of this.game.getClanCastles(castle.ownerClan)) {
+                    for (const b of this.game.getCastleBushos(c.id)) {
+                        if (b.clan !== castle.ownerClan || !window.BushoStatusRules.isActive(b)
+                            || b.isDaimyo || b.isCommander || b.isCastellan || b.factionId !== daimyoFactionId) continue;
+                        const intelligence = b.intelligence;
+                        if (intelligence < bestIntelligence) continue;
+                        const affinityDiff = PersonnelRules.calcAffinityDiff(b.affinity, castellan.affinity);
+                        const achievement = b.achievementTotal || 0;
+                        const comparison = intelligence - bestIntelligence || bestAffinityDiff - affinityDiff || achievement - bestAchievement;
+                        if (comparison < 0) continue;
+                        if (comparison > 0) {
+                            tied.length = 0;
+                            bestIntelligence = intelligence;
+                            bestAffinityDiff = affinityDiff;
+                            bestAchievement = achievement;
+                        }
+                        tied.push(b);
                     }
-                    const newGunshi = candidates[tiedCount > 1 ? Math.floor(Math.random() * tiedCount) : 0];
+                }
+                if (tied.length > 0) {
+                    const newGunshi = tied[tied.length > 1 ? Math.floor(Math.random() * tied.length) : 0];
                     this.appointClanGunshi(castle.ownerClan, newGunshi);
                 }
             }
@@ -1097,30 +1087,25 @@ class AffiliationSystem {
      processRoninMovements() {
         // 全武将から「浪人」かつ「諸勢力に所属していない（IDが0または未定義）」武将を抽出
         const ronins = this.game.bushos.filter(b => window.BushoStatusRules.isRonin(b) && !b.belongKunishuId);
-        // 旧実装は各浪人ごとに全国の全拠点をfilterしていました。隣接索引を使いつつ、
-        // 移動先抽選へ渡す候補順だけは従来のgame.castles順へ戻し、同じ乱数値なら同じ城を選ばせます。
-        const castleOrderById = new Map(this.game.castles.map((castle, index) => [Number(castle.id), index]));
-        
-        ronins.forEach(r => {
-            const currentC = this.game.getCastle(r.castleId); 
-            if(!currentC) return; 
-            
-            // 隣接関係はMapGraphServiceを正本にする。候補順は従来の全国拠点順を維持する。
-            const neighbors = this.game.mapGraph
-                .getAdjacentCastles(currentC)
-                .slice()
-                .sort((a, b) => (castleOrderById.get(Number(a.id)) ?? Number.MAX_SAFE_INTEGER)
+        // 全国拠点順は、複数候補から実際に移動先を抽選する時だけ必要になる。
+        let castleOrderById;
+        for (const ronin of ronins) {
+            const currentCastle = this.game.getCastle(ronin.castleId);
+            if (!currentCastle) continue;
+
+            // MapGraphServiceは新しい候補配列を返すため、複製は不要。
+            const neighbors = this.game.mapGraph.getAdjacentCastles(currentCastle);
+            if (neighbors.length === 0 || Math.random() >= 0.05) continue;
+
+            // 旧来のgame.castles順と5%判定→移動先抽選の乱数順を維持する。
+            if (neighbors.length > 1) {
+                castleOrderById ??= new Map(this.game.castles.map((castle, index) => [Number(castle.id), index]));
+                neighbors.sort((a, b) => (castleOrderById.get(Number(a.id)) ?? Number.MAX_SAFE_INTEGER)
                     - (castleOrderById.get(Number(b.id)) ?? Number.MAX_SAFE_INTEGER));
-            
-            // 隣に城があって、かつ5%の確率(サイコロ)に当たったらお引越しする
-            if (neighbors.length > 0 && Math.random() < 0.05) {
-                // クジ引きで移動先の城を「1つだけ」決める
-                const targetCastle = neighbors[Math.floor(Math.random() * neighbors.length)];
-                
-                // お引越しセンター自身の魔法を使います！
-                this.moveCastle(r, targetCastle.id);
             }
-        }); 
+            const targetCastle = neighbors[Math.floor(Math.random() * neighbors.length)];
+            this.moveCastle(ronin, targetCastle.id);
+        }
     }
 
 }
