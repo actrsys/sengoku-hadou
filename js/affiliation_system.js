@@ -899,7 +899,7 @@ class AffiliationSystem {
                 let bestAchievement = -Infinity;
                 for (const c of this.game.getClanCastles(castle.ownerClan)) {
                     for (const b of this.game.getCastleBushos(c.id)) {
-                        if (b.clan !== castle.ownerClan || !window.BushoStatusRules.isActive(b)
+                        if (!window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan)
                             || b.isDaimyo || b.isCommander || b.isCastellan || b.factionId !== daimyoFactionId) continue;
                         const intelligence = b.intelligence;
                         if (intelligence < bestIntelligence) continue;
@@ -960,7 +960,7 @@ class AffiliationSystem {
             return;
         }
 
-        const bushos = this.game.getCastleBushos(castle.id).filter(b => b.clan === castle.ownerClan && window.BushoStatusRules.isActive(b));
+        const bushos = this.game.getCastleBushos(castle.id).filter(b => window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan));
         if (bushos.length === 0) {
             this.setCastellanRaw(castle, null);
             return;

@@ -1,6 +1,9 @@
 const fs=require('fs'), vm=require('vm'), assert=require('assert');
 const path=require('path'); const root=path.resolve(__dirname, '..');
 const w={BushoStatusRules:{isActive:b=>b.status==='active'},LifeStatusRules:{isPresent:b=>b.status==='active'},DiplomacyRules:{isAllianceOrVassal:()=>false},GameConstants:{BushoStatus:{ACTIVE:'active'}}};
+const rulesContext={window:{}};
+vm.runInNewContext(fs.readFileSync(`${root}/js/constants.js`,'utf8'),rulesContext);
+w.BushoStatusRules.isActiveClanMember=rulesContext.window.BushoStatusRules.isActiveClanMember;
 const ctx=vm.createContext({window:w,console,Math,Set,Map,Number,Array,Object,Legion:class Legion{constructor(d){Object.assign(this,d)}}});
 for(const f of ['game_math.js','affiliation_system.js','ai_staffing.js','castle_manager.js','ai_operation.js'])vm.runInContext(fs.readFileSync(`${root}/js/${f}`,'utf8'),ctx);
 const Aff=vm.runInContext('AffiliationSystem',ctx), Staff=vm.runInContext('AIStaffing',ctx);

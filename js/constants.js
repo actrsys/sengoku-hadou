@@ -75,6 +75,12 @@ window.BushoStatusRules = Object.freeze({
         return status === window.GameConstants.BushoStatus.ACTIVE;
     },
 
+    // 在城名簿等から受け取った武将について、所属の厳密一致と現役資格だけを判定する。
+    // 所在・行動済み・諸勢力・役職などの固有条件は呼出元が管理する。
+    isActiveClanMember(busho, clanId) {
+        return busho.clan === clanId && this.isActive(busho);
+    },
+
     isRonin(bushoOrStatus) {
         const status = (bushoOrStatus && typeof bushoOrStatus === 'object') ? bushoOrStatus.status : bushoOrStatus;
         return status === window.GameConstants.BushoStatus.RONIN;

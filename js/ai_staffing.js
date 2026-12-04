@@ -128,8 +128,7 @@ class AIStaffing {
             // 仲良しのお供（武将）を連れて行きます
             // ==========================================
             const castleBushos = this.game.getCastleBushos(castle.id).filter(b => 
-                b.clan === castle.ownerClan && 
-                window.BushoStatusRules.isActive(b) && 
+                window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan) && 
                 b.id !== castellan.id &&
                 !b.isDaimyo &&         // ★追加：大名はお供にしない！
                 !b.isCommander         // ★追加：国主もお供にしない！
@@ -432,7 +431,7 @@ class AIStaffing {
         // 1. 元々軍団の対象となる城にいる武将をカウント
         targetCastles.forEach(c => {
             for (const b of this.game.getCastleBushos(c.id)) {
-                if (b.clan === clanId && window.BushoStatusRules.isActive(b)) futureLegionBushoIds.add(b.id);
+                if (window.BushoStatusRules.isActiveClanMember(b, clanId)) futureLegionBushoIds.add(b.id);
             }
         });
         
@@ -473,7 +472,7 @@ class AIStaffing {
         if (originCastle && Number(originCastle.ownerClan) === Number(clanId)
             && Number(originCastle.id) !== Number(baseCastle.id)) {
             const hasStayBehind = this.game.getCastleBushos(originCastle.id).some(b =>
-                b.clan === clanId && window.BushoStatusRules.isActive(b) && !plannedMoverIds.has(b.id));
+                window.BushoStatusRules.isActiveClanMember(b, clanId) && !plannedMoverIds.has(b.id));
             if (!hasStayBehind) return false;
         }
 
@@ -569,7 +568,7 @@ class AIStaffing {
             let legionBushoCount = 0;
             for (const c of legionCastles) {
                 for (const b of this.game.getCastleBushos(c.id)) {
-                    if (b.clan === clanId && window.BushoStatusRules.isActive(b)) legionBushoCount++;
+                    if (window.BushoStatusRules.isActiveClanMember(b, clanId)) legionBushoCount++;
                     if (legionBushoCount >= legionCastles.length) break;
                 }
                 if (legionBushoCount >= legionCastles.length) break;

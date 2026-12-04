@@ -665,7 +665,7 @@ class FactionSystem {
                     const currentCastellan = this.game.getBusho(castle.castellanId);
                     if (currentCastellan && currentCastellan.isDaimyo) return;
 
-                    const castleBushos = this.game.getCastleBushos(castle.id).filter(b => b.clan === castle.ownerClan && window.BushoStatusRules.isActive(b));
+                    const castleBushos = this.game.getCastleBushos(castle.id).filter(b => window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan));
                     if (castleBushos.length <= 1) return; 
                     
                     this.game.electCastellan(castle, castleBushos);

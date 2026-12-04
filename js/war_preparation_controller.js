@@ -212,8 +212,8 @@ class WarPreparationController {
         const reinfBushosData = selectedIds;
         const srcProv = this.game.getProvince(helperCastle.provinceId);
         const tgtProv = this.game.getProvince(defCastle.provinceId);
-        const isHeavySnow = (srcProv && srcProv.statusEffects && srcProv.statusEffects.includes('heavySnow')) ||
-                            (tgtProv && tgtProv.statusEffects && tgtProv.statusEffects.includes('heavySnow'));
+        const isHeavySnow = MapGraphService.getProvinceHeavySnowFlag(srcProv) ||
+                            MapGraphService.getProvinceHeavySnowFlag(tgtProv);
 
         // 大雪警告は数量画面を開く前に出します。
         // 親の武将一覧を保持したままなので、［戻る］ならそのまま援軍武将を選び直せます。
@@ -261,9 +261,9 @@ class WarPreparationController {
         const srcProv1 = this.game.getProvince(helperCastle.provinceId);
         const srcProv2 = this.game.getProvince(atkCastle.provinceId);
         const tgtProv = this.game.getProvince(targetCastle.provinceId);
-        const isHeavySnow = (srcProv1 && srcProv1.statusEffects && srcProv1.statusEffects.includes('heavySnow')) ||
-                            (srcProv2 && srcProv2.statusEffects && srcProv2.statusEffects.includes('heavySnow')) ||
-                            (tgtProv && tgtProv.statusEffects && tgtProv.statusEffects.includes('heavySnow'));
+        const isHeavySnow = MapGraphService.getProvinceHeavySnowFlag(srcProv1) ||
+                            MapGraphService.getProvinceHeavySnowFlag(srcProv2) ||
+                            MapGraphService.getProvinceHeavySnowFlag(tgtProv);
 
         // ★追加：戦力比較用の合計兵力算出
         let atkTotalSoldiers = sVal;

@@ -781,7 +781,7 @@ class IndependenceSystem {
     }
 
     async resolveSubordinates(castle, newDaimyo, oldDaimyo, newClanId, oldClanId, leaderOriginalFactionId = null, deferredCastleLordIds = null) {
-        const subordinates = this.game.getCastleBushos(castle.id).filter(b => b.clan === oldClanId && window.BushoStatusRules.isActive(b) && b.id !== newDaimyo.id);
+        const subordinates = this.game.getCastleBushos(castle.id).filter(b => window.BushoStatusRules.isActiveClanMember(b, oldClanId) && b.id !== newDaimyo.id);
         const captives = [], joiners = [];
         const escapeCastles = this.game.castles.filter(c => c.ownerClan === oldClanId && c.id !== castle.id);
         
@@ -856,7 +856,7 @@ class IndependenceSystem {
         for (const castle of otherCastles) {
             if (!isCurrentFlow()) return;
             const busho = this.game.getBusho(castle.castellanId);
-            if (busho && busho.clan === oldClanId && window.BushoStatusRules.isActive(busho) && busho.factionId !== 0 && busho.factionId === targetFactionId && !busho.isDaimyo && !busho.isCommander && !busho.isFactionLeader) {
+            if (busho && window.BushoStatusRules.isActiveClanMember(busho, oldClanId) && busho.factionId !== 0 && busho.factionId === targetFactionId && !busho.isDaimyo && !busho.isCommander && !busho.isFactionLeader) {
                 // ★修正：記憶しておいた元の派閥IDを渡します
                 const { joinScore, stayScore } = this.calculateLoyaltyScores(busho, leader, oldDaimyo, leaderOriginalFactionId);
                 if (joinScore > stayScore) {

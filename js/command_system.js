@@ -94,13 +94,11 @@ class CommandSystem {
 
         // 命令選択で繰り返す「拠点所有勢力の現役武将」を一つの条件で扱う。
         // 同居する浪人・別勢力の武将は含めない。行動済みの除外などは各命令固有。
-        const isActiveOwnerBusho = (b, castle) =>
-            b.clan === castle.ownerClan && window.BushoStatusRules.isActive(b);
         const getActiveOwnerBushos = castle => this.game.getCastleBushos(castle.id).filter(b =>
-            isActiveOwnerBusho(b, castle));
+            window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan));
         // 離間・引抜・暗殺の対象は、同じ現役所属判定に国衆・大名の除外を追加する。
         const getIntrigueTargets = castle => this.game.getCastleBushos(castle.id).filter(b =>
-            isActiveOwnerBusho(b, castle) && Number(b.belongKunishuId || 0) === 0 && !b.isDaimyo);
+            window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan) && Number(b.belongKunishuId || 0) === 0 && !b.isDaimyo);
 
         // --- 条件分岐（誰をリストに出すか） ---
         if (actionType === 'employ_target') { 

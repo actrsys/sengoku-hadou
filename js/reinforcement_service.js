@@ -34,7 +34,7 @@ class ReinforcementService {
 
     _selectBushos(helperCastle, soldierCount) {
         const availableBushos = this.game.getCastleBushos(helperCastle.id)
-            .filter(busho => busho.clan === helperCastle.ownerClan && busho.status === window.GameConstants.BushoStatus.ACTIVE);
+            .filter(busho => window.BushoStatusRules.isActiveClanMember(busho, helperCastle.ownerClan));
         return this._selectByStrength(availableBushos, soldierCount);
     }
 

@@ -449,7 +449,7 @@ class StrategySystem {
 
         // 暗殺対象の拠点にいる、相手と同じ勢力の武将１人につき成功率が６％ダウン。（※暗殺対象本人は含めません）
         if (targetCastle) {
-            const sameClanBushos = this.game.getCastleBushos(targetCastle.id).filter(b => b.clan === target.clan && window.BushoStatusRules.isActive(b) && b.id !== target.id);
+            const sameClanBushos = this.game.getCastleBushos(targetCastle.id).filter(b => window.BushoStatusRules.isActiveClanMember(b, target.clan) && b.id !== target.id);
             prob -= (sameClanBushos.length * 0.06);
         }
 
@@ -759,7 +759,7 @@ class StrategySystem {
                 if (isCurrentFlow && !isCurrentFlow()) return [];
 
                 this.game.getCastleBushos(oldCastle.id).forEach(b => {
-                    if (b.clan === newClanId && window.BushoStatusRules.isActive(b)) {
+                    if (window.BushoStatusRules.isActiveClanMember(b, newClanId)) {
                         this.game.affiliationSystem.updateLoyaltyForNewLord(b, newClanId);
                     }
                 });

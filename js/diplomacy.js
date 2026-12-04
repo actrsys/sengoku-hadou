@@ -1526,7 +1526,7 @@ class DiplomacyManager {
         // 忠誠低下を防ぐ効果がなければ、そのまま低下させます
         if (isBreakDomination && !mods.preventLoyaltyDrop) {
             this.game.bushos.forEach(busho => {
-                if (busho.clan === doerClanId && window.BushoStatusRules.isActive(busho) && !busho.isDaimyo) {
+                if (window.BushoStatusRules.isActiveClanMember(busho, doerClanId) && !busho.isDaimyo) {
                     busho.loyalty = Math.max(0, busho.loyalty - 5); 
                 }
             });
@@ -2692,7 +2692,7 @@ class DiplomacyManager {
         }
         if (!castleB) castleB = myCastles[0];
 
-        const bushosInA = this.game.getCastleBushos(castleId).filter(b => b.clan === subordinateClanId && window.BushoStatusRules.isActive(b));
+        const bushosInA = this.game.getCastleBushos(castleId).filter(b => window.BushoStatusRules.isActiveClanMember(b, subordinateClanId));
         const lordB = this.game.getBusho(castleB.castellanId);
 
         if (isDaimyoInA && castleB.legionId !== 0 && lordB && lordB.isCommander) {
@@ -4240,11 +4240,11 @@ class DiplomacyManager {
         // 自家・他家の通常拠点は同じ資源・現役家臣資格で判定する。
         const minRice = isDefending ? 500 : 0;
         const hasAvailableCastleForce = c => c.soldiers >= 1000 && c.rice >= minRice &&
-            this.game.getCastleBushos(c.id).some(b => b.clan === c.ownerClan && window.BushoStatusRules.isActive(b));
+            this.game.getCastleBushos(c.id).some(b => window.BushoStatusRules.isActiveClanMember(b, c.ownerClan));
         this.game.castles.forEach(c => {
             // 1. 共通の条件：大雪の国からは出陣できません
             const prov = this.game.getProvince(c.provinceId);
-            if (prov && prov.statusEffects && prov.statusEffects.includes('heavySnow')) return;
+            if (MapGraphService.getProvinceHeavySnowFlag(prov)) return;
             
             // ★修正：自分自身（出陣元の城）および対象（攻撃/防衛されている城）かどうかを判定します
             const isInitiatorOrTarget = (Number(c.id) === Number(initiatorCastleId) || Number(c.id) === Number(targetCastle.id));

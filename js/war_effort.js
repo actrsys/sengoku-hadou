@@ -3416,7 +3416,7 @@ Object.assign(WarManager.prototype, {
 
         // ★追加：守備側（目的地）のお城がある国が大雪だったら、誰も助けに来られないので諦めます！
         const defProv = this.game.getProvince(defCastle.provinceId);
-        if (defProv && defProv.statusEffects && defProv.statusEffects.includes('heavySnow')) {
+        if (MapGraphService.getProvinceHeavySnowFlag(defProv)) {
             onComplete(null);
             return;
         }
@@ -3507,7 +3507,7 @@ Object.assign(WarManager.prototype, {
         // 目的地の大雪もAI受諾確率へ渡します。ここで一律中止せず、
         // 「支配による強制参加」なども含めてDiplomacyManagerの共通判定に任せます。
         const defProv = this.game.getProvince(defCastle.provinceId);
-        const isDefHeavySnow = !!(defProv && defProv.statusEffects && defProv.statusEffects.includes('heavySnow'));
+        const isDefHeavySnow = !!MapGraphService.getProvinceHeavySnowFlag(defProv);
 
         // ★修正：共通の魔法を使って、繋がっている領土をサクッと取得します！
         const connectedCastles = defCastle.getConnectedCastles(this.game);
@@ -3564,7 +3564,7 @@ Object.assign(WarManager.prototype, {
                 let reinfGold = 0;
                 
                 const candidateProv = this.game.getProvince(candidate.castle.provinceId);
-                const candidateHeavySnow = isDefHeavySnow || !!(candidateProv && candidateProv.statusEffects && candidateProv.statusEffects.includes('heavySnow'));
+                const candidateHeavySnow = isDefHeavySnow || !!MapGraphService.getProvinceHeavySnowFlag(candidateProv);
 
                 if (candidate.force.isKunishu) {
                     const info = this.game.diplomacyManager.getAIReinforcementAcceptanceInfo({
@@ -3647,8 +3647,8 @@ Object.assign(WarManager.prototype, {
         // ★大雪判定
         const srcProv = this.game.getProvince(helperCastle.provinceId);
         const tgtProv = this.game.getProvince(defCastle.provinceId);
-        const isHeavySnow = (srcProv && srcProv.statusEffects && srcProv.statusEffects.includes('heavySnow')) || 
-                            (tgtProv && tgtProv.statusEffects && tgtProv.statusEffects.includes('heavySnow'));
+        const isHeavySnow = MapGraphService.getProvinceHeavySnowFlag(srcProv) || 
+                            MapGraphService.getProvinceHeavySnowFlag(tgtProv);
 
         // 戦力比較用の合計兵力。攻撃側・守備側のAI受諾判定で同じ値を使います。
         const { defTotalSoldiers, atkTotalSoldiers } = this._getDefReinforcementBattleTotals(

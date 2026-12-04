@@ -1,3 +1,11 @@
+- [r1130 独立・派閥の厳密現役所属資格共通化](./r1130_independence_faction_active_clan_member_2026-12-05.md)
+- [r1129 内政・外交・調略の厳密現役所属資格共通化](./r1129_domestic_diplomacy_strategy_active_clan_member_2026-12-04.md)
+
+- [r1128 AI人事・城主選考・軍師選考の現役所属資格共通化](./r1128_staffing_appointment_active_clan_member_2026-12-04.md)
+- [r1127 AI内政・褒美の現役所属資格共通化](./r1127_ai_domestic_reward_active_clan_member_2026-12-04.md)
+- [r1126 AI出陣・守備評価の現役所属資格共通化](./r1126_ai_active_clan_member_2026-12-04.md)
+- [r1125 通常拠点援軍の現役所属資格共通化](./r1125_reinforcement_active_clan_member_2026-12-04.md)
+- [r1124 援軍の国別積雪状態照会の共通化](./r1124_reinforcement_heavy_snow_2026-12-04.md)
 - [r1123 守備側援軍の戦場兵力集計一元化](./r1123_defender_reinforcement_battle_totals_2026-12-04.md)
 - [r1122 AI通常攻撃の守備側自家援軍候補抽出の再利用](./r1122_ai_enemy_reinforcement_candidates_2026-12-04.md)
 - [r1121 AI通常攻撃の自家援軍候補抽出の再利用](./r1121_ai_own_reinforcement_candidates_2026-12-04.md)

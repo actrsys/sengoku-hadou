@@ -57,12 +57,8 @@ class AIEngine {
     // 同盟・従属を破棄する前に、出撃時と同じ兵数・兵糧の正本で実行可能か調べる。
     // 出撃武将の人数上限はTroopAllocationServiceへ委譲し、別の配分式を持たない。
     // 立案時の人数集計・出撃直前の全候補取得は同じ所属と現役資格で判定する。
-    _isAttackEligibleBusho(busho, castle) {
-        return busho.clan === castle.ownerClan && window.BushoStatusRules.isActive(busho);
-    }
-
     _getAttackEligibleBushos(castle) {
-        return this.game.getCastleBushos(castle.id).filter(b => this._isAttackEligibleBusho(b, castle));
+        return this.game.getCastleBushos(castle.id).filter(b => window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan));
     }
 
     _canDispatchPlannedAttack(castle, operation) {
@@ -508,7 +504,7 @@ class AIEngine {
         const desiredSoldiers = Math.floor(myCastle.soldiers * sendRate);
         let deployableBushoCount = 0;
         for (const b of this.game.getCastleBushos(myCastle.id)) {
-            if (!this._isAttackEligibleBusho(b, myCastle)) continue;
+            if (!window.BushoStatusRules.isActiveClanMember(b, myCastle.ownerClan)) continue;
             if (++deployableBushoCount === 5) break;
         }
         const sendSoldiers = TroopAllocationService.clampArmySoldiers(desiredSoldiers, deployableBushoCount, myCastle.soldiers);
@@ -1098,7 +1094,7 @@ class AIEngine {
             // 最大値だけ必要なので、守備武将の抽出と能力集計を一走査で行う。
             let maxLdr = -Infinity, maxInt = -Infinity;
             for (const b of this.game.getCastleBushos(target.id)) {
-                if (b.clan !== target.ownerClan || !window.BushoStatusRules.isActive(b)) continue;
+                if (!window.BushoStatusRules.isActiveClanMember(b, target.ownerClan)) continue;
                 maxLdr = Math.max(maxLdr, b.leadership);
                 maxInt = Math.max(maxInt, b.intelligence);
             }
@@ -1645,7 +1641,7 @@ class AIEngine {
         // 行動回数の上限確定前と各行動直前に同じ資格を適用する。
         // 行動済み状態は途中で変わるので、候補配列は使い回さず毎回取得する。
         const getActionableBushos = () => this.game.getCastleBushos(castle.id).filter(b =>
-            !b.isActionDone && b.clan === castle.ownerClan && window.BushoStatusRules.isActive(b)
+            !b.isActionDone && window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan)
         );
         let availableBushos = getActionableBushos();
 
@@ -2329,7 +2325,7 @@ class AIEngine {
             // 褒美は家臣への人事行動。大名本人を候補に含めると居城の城主優先で自己褒美が成立する。
             const rewardTurnId = this.game.getCurrentTurnId();
             for (const b of this.game.getCastleBushos(castle.id)) {
-                if (b.clan !== castle.ownerClan || b.isDaimyo || !window.BushoStatusRules.isActive(b)) continue;
+                if (b.isDaimyo || !window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan)) continue;
                 // 今月の褒美は原則1回、忠誠70以下の場合のみ2回目を許容する。
                 if (b.lastRewardedTurnId === rewardTurnId) {
                     // すでに2回もらっているか、忠誠度が70より高ければ除外します（2回目は忠誠度70以下限定）

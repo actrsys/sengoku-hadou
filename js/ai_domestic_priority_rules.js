@@ -29,7 +29,7 @@ class AIDomesticPriorityRules {
         const monthlyGoldIncome = EconomyRules.calcBaseGoldIncome(castle);
         let monthlyGoldConsume = 0;
         const bushos = game.getCastleBushos(castle.id)
-            .filter(b => b.clan === castle.ownerClan && window.BushoStatusRules.isActive(b));
+            .filter(b => window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan));
         bushos.forEach(b => {
             monthlyGoldConsume += b.getSalary(daimyo);
         });

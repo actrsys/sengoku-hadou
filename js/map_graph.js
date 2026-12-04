@@ -13,6 +13,12 @@ class MapGraphService {
         this._adjacencyMap = null;
     }
 
+    // 国の現時点の積雪状態だけを読む。地点の選択・出陣資格・強制参加は各呼出元の責務。
+    // 欠損時の短絡評価値も維持し、要請時に渡す値を変更しない。
+    static getProvinceHeavySnowFlag(province) {
+        return province && province.statusEffects && province.statusEffects.includes('heavySnow');
+    }
+
     static isAdjacent(castleA, castleB) {
         if (!castleA || !castleB) return false;
         const aToB = Array.isArray(castleA.adjacentCastleIds) && castleA.adjacentCastleIds.includes(castleB.id);
