@@ -3537,12 +3537,7 @@ Object.assign(WarManager.prototype, {
             );
         } else {
             // ★追加：戦力比較用の合計兵力を計算しておきます（確率計算で必要になります）
-            let defTotalSoldiers = defCastle.soldiers;
-            if (this.state.defSelfReinforcement) defTotalSoldiers += this.state.defSelfReinforcement.soldiers;
-            
-            let atkTotalSoldiers = this.state.attacker.soldiers;
-            if (this.state.reinforcement) atkTotalSoldiers += this.state.reinforcement.soldiers;
-            if (this.state.selfReinforcement) atkTotalSoldiers += this.state.selfReinforcement.soldiers;
+            const { defTotalSoldiers, atkTotalSoldiers } = this._getDefReinforcementBattleTotals(defCastle, this.state.attacker.soldiers);
 
             // ★既存の「見誤り」ロジックを使用して、評価者の智謀による誤差を計算します
             let evaluatorInt = 50;
@@ -3634,6 +3629,17 @@ Object.assign(WarManager.prototype, {
         onComplete(selfReinfData);
     },
 
+    // 守備側の援軍評価と実要請で同じ現時点の戦力を使う。編成前後で再計算する。
+    // 本隊・既存援軍の加算順と呼出元ごとの攻撃本隊の欠損時契約は維持する。
+    _getDefReinforcementBattleTotals(defCastle, attackerSoldiers) {
+        let defTotalSoldiers = defCastle.soldiers;
+        if (this.state.defSelfReinforcement) defTotalSoldiers += this.state.defSelfReinforcement.soldiers;
+        let atkTotalSoldiers = attackerSoldiers;
+        if (this.state.reinforcement) atkTotalSoldiers += this.state.reinforcement.soldiers;
+        if (this.state.selfReinforcement) atkTotalSoldiers += this.state.selfReinforcement.soldiers;
+        return { defTotalSoldiers, atkTotalSoldiers };
+    },
+
     executeDefReinforcement(gold, helperCastle, force, defCastle, onComplete) {
         // 支払いは派遣成立後。拒否・武将選択の取消では負担させない。
         const myClanId = defCastle.ownerClan;
@@ -3645,11 +3651,8 @@ Object.assign(WarManager.prototype, {
                             (tgtProv && tgtProv.statusEffects && tgtProv.statusEffects.includes('heavySnow'));
 
         // 戦力比較用の合計兵力。攻撃側・守備側のAI受諾判定で同じ値を使います。
-        let defTotalSoldiers = defCastle.soldiers;
-        if (this.state.defSelfReinforcement) defTotalSoldiers += this.state.defSelfReinforcement.soldiers;
-        let atkTotalSoldiers = this.state.attacker ? this.state.attacker.soldiers : 0;
-        if (this.state.reinforcement) atkTotalSoldiers += this.state.reinforcement.soldiers;
-        if (this.state.selfReinforcement) atkTotalSoldiers += this.state.selfReinforcement.soldiers;
+        const { defTotalSoldiers, atkTotalSoldiers } = this._getDefReinforcementBattleTotals(
+            defCastle, this.state.attacker ? this.state.attacker.soldiers : 0);
 
         const atkForceForRequest = this.state.attacker;
         const atkClanIdForRequest = atkForceForRequest && atkForceForRequest.isKunishu ? 0 : (atkForceForRequest ? atkForceForRequest.ownerClan : 0);

@@ -14698,8 +14698,10 @@ test('AI援軍見積もりは全国城走査を避けつつ元の勢力内順と
     const end = ai.indexOf('\n        // ★最終的に', start);
     const block = ai.slice(start, end > start ? end : start + 15000);
     assert.ok(block.includes('myClanCastles.forEach(c => {'));
-    assert.ok(block.includes('const enemyClanCastles = this.game.getClanCastles(target.ownerClan);'));
-    assert.ok(block.includes('enemyClanCastles.forEach(c => {'));
+    assert.ok(block.includes('this.game.getClanCastles(target.ownerClan).filter(c =>'));
+    assert.ok(block.includes('c.ownerClan === target.ownerClan'), '所有者の厳密一致を維持する');
+    assert.ok(block.includes('for (const c of enemyReinforcementCastles) {'));
+    assert.ok(block.includes('if (c.id === target.id) continue;'), '目標城は候補別に除外する');
     assert.ok(block.includes('c.ownerClan === myCastle.ownerClan'), '諸勢力向け乱数対象の旧厳密条件を維持する');
     assert.ok(block.includes('const errorRate = 1.0 + (Math.random() - 0.5) * 2 * errorRange;'), '諸勢力向けの拠点別乱数は維持する');
     assert.ok(!block.includes('this.game.castles.forEach(c => {'), '攻撃候補ごとの全国拠点走査を残さない');
@@ -25820,6 +25822,234 @@ test('r543 AI出陣は実在庫を超える兵糧を戦争準備へ渡さず、0
     assert.strictEqual(finished, 2, '0兵糧の場合もAIターンを正常終了する');
 });
 
+
+// 通常出陣・鎮圧戦の共通武将評価は同点順・海戦補完・史実指名の差を維持する。
+test('AI出陣武将評価は通常戦と鎮圧戦で共通の順位・乱数順・兵力制限を維持する', () => {
+    let draws = 0, finished = 0;
+    const trace = [], orders = [];
+    const math = Object.create(Math);
+    math.random = () => { draws++; trace.push('random'); return 0.5; };
+    const ctx = createContext({Math: math});
+    for (const name of ['config','constants','map_graph','skill_manager','troop_allocation','ai']) loadScript(ctx, `js/${name}.js`);
+    const [AI, Graph] = vm.runInContext('[AIEngine, MapGraphService]', ctx);
+    const busho = (id, stat, aptMaritime = 'E', clan = 1, status = 'active') =>
+        ({id, leadership: stat, strength: stat, intelligence: stat, aptMaritime, clan, status});
+    const bushos = [busho(1,100), busho(2,90), busho(3,90), busho(4,80), busho(5,75),
+        busho(6,71), busho(7,70,'S'), busho(8,50,'S'), busho(9,100,'S',2), busho(10,100,'S',1,'ronin')];
+    const source = {id:10,ownerClan:1,adjacentCastleIds:[11],seaRouteIds:[],soldiers:99999,rice:2400};
+    const target = {id:11,ownerClan:2,adjacentCastleIds:[10],seaRouteIds:[]};
+    const cap = ctx.TroopAllocationService.getMaxSoldiersPerUnit() * 5;
+    source.horses = cap * 0.2; source.guns = source.horses - 1;
+    const game = {castles:[source,target],getCastleBushos:()=>bushos,
+        getCastle(id){trace.push('castle');return id===11?target:null;},
+        warPreparationController:{checkReinforcementAndStartWar:(s,t,people,...stock)=>orders.push([t,Array.from(people,b=>b.id),...stock])},
+        kunishuSystem:{executeKunishuSubjugate:(s,t,ids,n,r,h,g)=>orders.push([t,Array.from(ids),n,r,h,g])},finishTurn(){finished++;}};
+    game.mapGraph = new Graph(game);
+    const route = Graph.isSeaRoute;
+    Graph.isSeaRoute = function(...args){trace.push('route');return route.apply(this,args);};
+    const engine = new AI(game);
+    for (const sea of [false,true]) {
+        source.seaRouteIds = sea?[11]:[];
+        const ids = sea?[1,7,2,3,4]:[1,2,3,4,5];
+        for (const subjugate of [false,true]) {
+            draws=0; trace.length=0;
+            if(subjugate) engine.executeKunishuSubjugateAI(source,{id:20,castleId:11},bushos[0],99999,9000);
+            else engine.executeAttack(source,target,bushos[0],99999,9000);
+            assert.deepStrictEqual(orders.pop(),[11,ids,cap,2400,source.horses,0]);
+            assert.strictEqual(draws,7,'智謀100でも本人以外の乱数を省略しない');
+            assert.deepStrictEqual(trace.slice(0,7),Array(7).fill('random'));
+            assert.ok(trace.indexOf('route')>=7,'武将評価後に海路を照会する');
+        }
+    }
+    engine.executeAttack(source,target,bushos[0],99999,9000,{designatedCommanderId:6});
+    assert.deepStrictEqual(orders.pop(),[11,[6,1,7,2,3],cap,2400,source.horses,0]);
+    source.rice=0;
+    engine.executeAttack(source,target,bushos[0],99999,9000);
+    engine.executeKunishuSubjugateAI(source,{id:20,castleId:11},bushos[0],99999,9000);
+    assert.strictEqual(orders.length,0);assert.strictEqual(finished,2);
+});
+
+// 在城名簿を正本に、所属・活動資格と評価後の選出を別々に検証する。
+test('AI出撃資格は実在城名簿の順序・所属・生死・移動後の対象を保つ', () => {
+    let draws = 0, finished = 0;
+    const orders = [];
+    const math = Object.create(Math); math.random = () => { draws++; return 0.5; };
+    const ctx = createContext({Math: math, addEventListener() {}});
+    for (const f of ['config','constants','map_graph','skill_manager','troop_allocation','game','ai']) loadScript(ctx, `js/${f}.js`);
+    const [Game, AI, Graph] = vm.runInContext('[GameManager, AIEngine, MapGraphService]', ctx);
+    const game = Object.create(Game.prototype);
+    const mk = (id, clan, status, stat, aptMaritime = 'E') => ({id, clan, status, castleId:10, leadership:stat, strength:stat, intelligence:stat, aptMaritime});
+    const people = [mk(1,1,'active',100), mk(2,1,'active',90), mk(3,1,'active',70,'S'), mk(4,2,'active',100,'S'),
+        mk(5,1,'prisoner',100,'S'), mk(6,0,'ronin',100,'S'), mk(7,1,'dead',100,'S'), mk(8,1,'unborn',100,'S'),
+        mk(9,1,'active',100,'S'), mk(10,1,'active',90), mk(11,1,'active',85), mk(12,1,'active',80), mk(13,1,'active',75)];
+    const source = {id:10,ownerClan:1,legionId:2,adjacentCastleIds:[11],seaRouteIds:[],soldiers:99999,rice:99999,
+        samuraiIds:[4,5,6,7,8,2,1,3,10,11,12,13]};
+    const target = {id:11,ownerClan:2,adjacentCastleIds:[10],seaRouteIds:[],samuraiIds:[9]}; people[8].castleId=11;
+    game.castles=[source,target]; game.bushos=people; game.mapGraph=new Graph(game);
+    game.warPreparationController={checkReinforcementAndStartWar:(s,t,bs)=>orders.push(Array.from(bs,b=>b.id))};
+    game.kunishuSystem={executeKunishuSubjugate:(s,t,ids)=>orders.push(Array.from(ids))}; game.finishTurn=()=>{finished++;};
+    const ai = new AI(game), general=people[0];
+    const eligible=()=>Array.from(ai._getAttackEligibleBushos(source),b=>b.id);
+    assert.deepStrictEqual(eligible(),[2,1,3,10,11,12,13]);
+    for (const sea of [false,true]) {
+        source.seaRouteIds=sea?[11]:[];
+        const expected=sea?[1,3,2,10,11]:[1,2,10,11,12];
+        for (const designatedCommanderId of [4,5,6,7,8,9]) {
+            draws=0; ai.executeAttack(source,target,general,99999,10000,{designatedCommanderId});
+            assert.deepStrictEqual(orders.pop(),expected,'資格外の指名総大将も選出されない');
+            assert.strictEqual(draws,6);
+        }
+        ai.executeKunishuSubjugateAI(source,{id:20,castleId:11},general,99999,10000);
+        assert.deepStrictEqual(orders.pop(),expected);
+        ai.executeAttack(source,target,general,99999,10000,{designatedCommanderId:13});
+        assert.deepStrictEqual(orders.pop(),[13,...expected.slice(0,4)],'資格内の指名は維持');
+    }
+    // 現在名簿と状態を再読する。キャッシュによる旧所属・旧所在の混入を防ぐ。
+    people[1].clan=2; people[4].status='active';
+    source.samuraiIds=source.samuraiIds.filter(id=>id!==10).concat(9);
+    target.samuraiIds=[10];people[8].castleId=10;people[9].castleId=11;
+    assert.deepStrictEqual(eligible(),[5,1,3,11,12,13,9]);
+    source.seaRouteIds=[];ai.executeAttack(source,target,general,99999,10000);
+    assert.deepStrictEqual(orders.pop(),[5,1,9,11,12]);
+    for (const b of people) b.status='prisoner';
+    assert.deepStrictEqual(eligible(),[]);
+    ai.executeAttack(source,target,general,99999,10000,{designatedCommanderId:1});
+    ai.executeKunishuSubjugateAI(source,{id:20,castleId:11},general,99999,10000);
+    assert.strictEqual(orders.length,0);assert.strictEqual(finished,2);
+});
+
+test('AI攻撃候補の共通補正は性格の加算順・難易度・智謀誤差の境界を維持する', () => {
+    const ctx = createContext({AIParams: {AI: {Difficulty: 'normal'}}});
+    loadScript(ctx, 'js/ai.js');
+    const ai = new (vm.runInContext('AIEngine', ctx))({});
+    const bonus = {aggressive: 5, conservative: -5, normal: 0, hermit: 0};
+    for (const [difficulty, multiplier] of [['easy', 0.7], ['normal', 1], ['hard', 1.2]]) {
+        ctx.AIParams.AI.Difficulty = difficulty;
+        for (const [dp, db] of Object.entries(bonus)) for (const [gp, gb] of Object.entries(bonus)) {
+            for (const score of [-999, -40, -0, 0, 0.1, 10.3, 55, 60]) {
+                assert.strictEqual(ai._applyAttackDisposition(score, {personality:dp}, {personality:gp}),
+                    ((score + db) + gb) * multiplier);
+            }
+        }
+    }
+    for (const [intelligence, expected] of [[-1, 0.3], [0, 0.3], [50, 0.15], [95, 0.015], [100, 0], [101, 0]]) {
+        assert.strictEqual(ai._getAttackEstimateErrorRange(intelligence), expected);
+    }
+});
+
+test('AI周辺威信の集計は警戒対象だけを対象とし候補別の評価・乱数順を維持する', () => {
+    const evaluate = (powers, targetIds) => {
+        let seed = 9876, randomCalls = 0;
+        const math = Object.create(Math);
+        math.random = () => {
+            randomCalls++;
+            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+            return seed / 2 ** 32;
+        };
+        const ctx = createContext({Math: math});
+        for (const file of ['config', 'constants', 'troop_allocation', 'ai']) loadScript(ctx, `js/${file}.js`);
+        ctx.AIParams.AI.Difficulty = 'easy';
+        const castle = (id, ownerClan, legionId, soldiers, adjacentCastleIds) => ({
+            id, ownerClan, legionId, soldiers, rice: 30000, defense: 100,
+            provinceId: id % 3 + 1, adjacentCastleIds
+        });
+        const castles = [castle(1,1,0,4000,[3,4,5,6,7,9]), castle(2,1,1,2200,[4,8]),
+            castle(3,2,0,1600,[1,4,8]), castle(4,3,0,1100,[1,2,5]), castle(5,4,0,1800,[1,4]),
+            castle(6,5,0,700,[1]), castle(7,0,0,0,[1]), castle(8,6,0,1800,[2,3]), castle(9,2,0,900,[1])];
+        const general = {id:11, clan:1, status:'active', intelligence:95, personality:'normal',
+            castleId:1, courtRankIds:[], leadership:80};
+        const people = [general, {...general,id:12}, {...general,id:13,status:'ronin'},
+            {...general,id:14,status:'dead'}, {...general,id:15,clan:2}, {...general,id:16,status:'unborn'}, {...general,id:17}];
+        const clans = powers.map((daimyoPrestige,i) => ({id:i+1, daimyoPrestige}));
+        const provinces = [1,2,3].map(id => ({id,regionId:1,statusEffects:[]}));
+        const game = {castles, clans, provinces, playerClanId:1,
+            getClanDaimyo:id => id===1 ? general : {id:1000+id,personality:'normal'}, getClanBushos:()=>people,
+            getCastle:id=>castles.find(c=>c.id===id), getProvince:id=>provinces.find(p=>p.id===id),
+            getClan:id=>clans.find(c=>c.id===id), getClanCastles:id=>castles.filter(c=>c.ownerClan===id),
+            getCastleBushos:id=>id===1 ? people : [{clan:castles.find(c=>c.id===id)?.ownerClan,
+                status:'active',leadership:74,intelligence:74}],
+            getClanTotalSoldiers:id=>castles.filter(c=>c.ownerClan===id).reduce((sum,c)=>sum+c.soldiers,0),
+            getRelation:(x,y)=>{
+                const status = ['普通','普通','友好','敵対','普通'][(x===1?y:y===1?x:0)-2] || '普通';
+                return {status,sentiment:status==='敵対'?20:status==='友好'?85:50};
+            },
+            diplomacyManager:{isNonAggression:s=>ctx.DiplomacyRules.isProtectedFromImmediateAttack(s)},
+            kunishuSystem:{getKunishusInCastle:()=>[]}
+        };
+        const ai = new (vm.runInContext('AIEngine',ctx))(game);
+        const result = ai.decideAttackTarget(castles[0],general,targetIds.map(id=>game.getCastle(id)));
+        return [result.target.id,result.score,result.sendSoldiers,result.sendRice,randomCalls];
+    };
+    // r1119実行結果。警戒対象外の弱小勢力と別軍団だけに隣接する勢力を平均に含めない。
+    assert.deepStrictEqual(evaluate([100,90,120,250,70,600],[3]),[3,1.097426666011029,2400,6000,5]);
+    assert.deepStrictEqual(evaluate([100,20,30,50,5,600],[3]),[3,3,2400,6000,5]);
+    assert.deepStrictEqual(evaluate([100,90,120,250,70,600],[7]),[7,17.1140675973621,2400,6000,5]);
+    assert.deepStrictEqual(evaluate([100,90,120,250,70,600],[3,4,5,6,7,9]),[6,54,2400,6000,10]);
+});
+
+test('AI通常攻撃の攻守自家援軍候補再利用は軍団・積雪・兵数境界・目標除外と候補別誤差を維持する', () => {
+    const evaluate = (opt) => {
+     let seed=opt.seed, trace=[];const math=Object.create(Math);math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;const r=seed/2**32;trace.push(['random',r]);return r;};
+     const ctx=createContext({Math:math});
+     for(const f of ['config','constants','troop_allocation','ai'])loadScript(ctx,`js/${f}.js`);const AI=vm.runInContext('AIEngine',ctx);
+     ctx.AIParams.AI.Difficulty=opt.diff;
+     const c=(id,ownerClan,legionId,soldiers,adjacentCastleIds)=>({id,ownerClan,legionId,soldiers,rice:30000,defense:100,provinceId:id%3+1,adjacentCastleIds});
+     const origin=c(1,1,opt.legion,opt.soldiers,[3,4,5,6,7,9]), other=c(2,1,1-opt.legion,2200,[4,8]), a=c(3,2,0,1600,[1,4,8]),b=c(4,3,0,1100,[1,2,5]),d=c(5,4,0,1800,[1,4]),e=c(6,5,0,700,[1]),empty=c(7,0,0,0,[1]),far=c(8,6,0,1800,[2,3]),same=c(9,2,0,opt.defenderCases?1001:900,[1]);
+     const extra=[c(10,1,opt.legion,999,[3]),c(11,1,opt.legion,1000,[4]),c(12,1,1-opt.legion,1001,[3]),c(13,1,opt.legion,3299,[3]),c(14,2,1,1000,[1]),c(15,2,2,999,[1]),c(16,'1',opt.legion,9000,[3]),c(17,1,opt.legion,3500,[3])];
+     const stringOwner=c(18,'2',3,5000,[1]), stringOther=c(19,'2',4,1000,[1]), emptyOther=c(20,0,0,1000,[1]);
+     const castles=[origin,other,a,b,d,e,empty,far,same,...extra];
+     if(opt.defenderCases)castles.push(stringOwner,stringOther,emptyOther); if(opt.reverse)castles.reverse(); if(opt.reverse)origin.adjacentCastleIds.reverse();
+     const general={id:11,clan:1,status:'active',intelligence:opt.int,personality:'normal',castleId:1,courtRankIds:[],leadership:80};
+     const people=[general,{...general,id:12},{...general,id:13,status:'ronin'},{...general,id:14,status:'dead'},{...general,id:15,clan:2},{...general,id:16,status:'unborn'},{...general,id:17}];
+     const clans=[1,2,3,4,5,6].map((id,i)=>({id,daimyoPrestige:opt.powers[i]}));
+     const provs=[1,2,3].map(id=>({id,regionId:1,statusEffects:opt.snow===id?['heavySnow']:[]}));
+     const relation=(x,y)=> {let id=x===1?y:y===1?x:0;let status=opt.relations[id-2]||'普通';return {status,sentiment:status==='敵対'?20:status==='友好'?85:status==='同盟'?80:50};};
+     const tap=(key,fn)=>(...args)=>{trace.push([key,...args]);return fn(...args);};
+     const ks={id:100,castleId:1,ideology:'地縁',getRelation:()=>10};
+     const game={castles,clans,provinces:provs,playerClanId:opt.player?1:99,getClanDaimyo:tap('daimyo',id=>id===1?general:{id:1000+id,personality:'normal'}),getClanBushos:tap('clanBushos',()=>people),getCastleBushos:tap('castleBushos',id=>id===1?people:[{clan:castles.find(c=>c.id===id)?.ownerClan,status:'active',leadership:74,intelligence:74}]),getCastle:tap('castle',id=>castles.find(c=>c.id===id)),getProvince:tap('province',id=>provs.find(p=>p.id===id)),getClan:tap('clan',id=>clans.find(c=>c.id===id)),updateClanPrestige:tap('prestige',()=>{}),getRelation:tap('relation',relation),getClanCastles:tap('clanCastles',id=>castles.filter(c=>Number(c.ownerClan)===Number(id))),getClanTotalSoldiers:tap('totalSoldiers',id=>castles.filter(c=>Number(c.ownerClan)===Number(id)).reduce((s,c)=>s+c.soldiers,0)),getLegionByClanNo:tap('legion',()=>null),diplomacyManager:{isNonAggression:tap('protected',s=>ctx.DiplomacyRules.isProtectedFromImmediateAttack(s)),getAIExpansionFrontier:tap('frontier',()=>({})),getAIBreakScoreForAttack:()=>-1},kunishuSystem:{getKunishusInCastle:tap('kunishu',id=>id===1?[ks]:[]),calcMilitaryStrength:()=>3000}};
+     const ai=new AI(game);const k={id:100,provinceId:2,isKunishuTarget:true,kunishu:ks};const targets=[a,b,d,e,empty,same,k,stringOwner,stringOther,emptyOther];const selected=Array.isArray(opt.target)?opt.target.map(i=>targets[i]):opt.target===-1?(opt.reverse?[...targets].reverse():targets):[targets[opt.target]];
+     const decision=ai.decideAttackTarget(origin,general,selected);
+     const result=[decision?.target.id??null,decision?.score??null,decision?.sendSoldiers??null,decision?.sendRice??null,trace.filter(x=>x[0]==='random').length];
+     if(opt.defenderCases)result.push(trace.filter(x=>x[0]==='clanCastles').map(x=>x[1]));
+     return result;
+    };
+    const base = {powers:[100,20,30,50,5,600],relations:['敵対','普通','友好','敵対','普通'],
+        legion:0,seed:9876,player:true,reverse:false,target:[1,0],int:50,soldiers:2600,diff:'easy',snow:0};
+    // r1120実行結果：候補順・軍団・積雪で概算値が変わる。誤差率や戦力合計を使い回さない。
+    for (const [legion,snow,target,expected] of [
+        [0,0,[1,0],[3,44.79,1560,3900,6]],
+        [0,0,[0,1],[3,43.99555940339298,1560,3900,6]],
+        [0,3,[1,0],[3,42.06671404542745,1560,3900,6]],
+        [1,0,[1,0],[3,43.15277082708571,1560,3900,6]],
+        [1,3,[1,0],[3,41.13931698660392,1560,3900,6]],
+        [1,2,[1,0],[null,null,null,null,4]],
+        [1,3,[6,1,0],[100,48.18898850143739,1560,3900,11]],
+        [1,3,[6],[100,48.18898850143739,1560,3900,9]]
+    ]) assert.deepStrictEqual(evaluate({...base,legion,snow,target}),expected);
+    // r1121の評価結果を固定し、同一勢力の再照会だけを減らす。数値/文字列所有者は別集合。
+    for (const [snow,target,expected] of [
+        [0,[0,5],[9,54,1560,3900,6,[1,2]]],
+        [3,[5,0],[9,51.80970696051688,1560,3900,6,[1,2]]],
+        [0,[0,7,5,8],[18,54,1560,3900,8,[1,2,'2']]],
+        [1,[0,7,5,8],[19,54,1560,3900,5,[1,'2']]],
+        [0,[4,9],[7,18,1560,3900,6,[1,0]]],
+        [3,[0,6,5],[9,49.838312960903664,1560,3900,11,[1,2]]],
+        [1,[0,5],[null,null,null,null,4,[1]]]
+    ]) assert.deepStrictEqual(evaluate({...base,snow,target,defenderCases:true}),expected);
+});
+
+test('AI通常攻撃の同盟援軍概算は攻守とも同じ外交資格・境界を維持する', () => {
+    const ctx=createContext();for(const f of ['constants','ai'])loadScript(ctx,`js/${f}.js`);
+    const ai=new (vm.runInContext('AIEngine',ctx))({diplomacyManager:{isNonAggression:s=>ctx.DiplomacyRules.isProtectedFromImmediateAttack(s)}});
+    const statuses=['普通','友好','敵対','同盟','支配','従属','和睦'];
+    const values=[0,49,50,99,100];
+    const relations=[null,...statuses.flatMap(status=>values.map(sentiment=>({status,sentiment})))];
+    for(const side of relations)for(const opponent of relations){
+        const expected=!!side && ['同盟','支配','従属','和睦'].includes(side.status) && side.sentiment>=50
+            && (!opponent || (!['同盟','支配','従属','和睦'].includes(opponent.status) && opponent.sentiment<100));
+        assert.strictEqual(ai._canEstimateAlliedReinforcement(side,opponent),expected);
+    }
+});
 
 // r544: AI作戦は商人勢力を鎮圧目標に含めず、実行時もKunishuSystemを正本にする。
 test('r544 AI作戦候補では商人勢力を鎮圧対象に入れない', async () => {
@@ -48737,6 +48967,69 @@ test('守備側AI援軍の評価順・同点順位・持参金を維持し候補
     }
 });
 
+// 候補評価と実要請は同一の戦場兵力を用いるが、値は要請時に再取得する。
+test('守備側援軍の評価と実要請で本隊・既存援軍の集計と資源消費を維持する', () => {
+    let draws = 0;
+    const math = Object.create(Math);
+    math.random = () => { draws++; return 0.5; };
+    const ctx = createContext({Math: math, console: {...console, log() {}}});
+    for (const f of ['config','constants','troop_allocation','reinforcement_service','war','war_effort']) loadScript(ctx, `js/${f}.js`);
+    const {WarManager: War, ReinforcementService: Service} = vm.runInContext('({WarManager,ReinforcementService})',ctx);
+    for (let mask=0; mask<8; mask++) for (const isKunishu of [false,true])
+    for (const changed of [false,true]) for (const accepted of [false,true]) {
+        draws=0;
+        const defender={id:1,ownerClan:2,soldiers:1200,gold:500,provinceId:1,getConnectedCastles:()=>[1]};
+        const helper={id:21,ownerClan:3,soldiers:4000,rice:8000,horses:1000,guns:1000,provinceId:2};
+        const member={id:30,clan:3,status:'active',strength:80};
+        const k={id:31,soldiers:4000,leaderId:30,getRelation:()=>80};
+        const force={id:isKunishu?31:3,soldiers:4000,isKunishu};
+        const traces=[];
+        const game={playerClanId:99,getProvince:()=>null,getBusho:()=>({intelligence:75}),
+            getClanDaimyo:()=>({duty:50}),getRelation:()=>({status:'同盟',sentiment:80}),
+            getCastleBushos:()=>[member,{...member,id:32,clan:2},{...member,id:33,status:'ronin'}],
+            kunishuSystem:{getKunishu:()=>k,getKunishuMembers:()=>[member],setRelation(){}},
+            diplomacyManager:{findAvailableReinforcements:()=>[{castle:helper,force}],
+                calcReinforcementOfferGold:()=>123,
+                getAIReinforcementAcceptanceInfo:info=>{traces.push(['estimate',info]);return {probability:70};},
+                checkAIReinforcementAcceptance:info=>{traces.push(['request',info]);return {accepted};},
+                updateSentiment(){}}};
+        game.reinforcementService=new Service(game);
+        const war=new War(game); game.warManager=war;
+        war.state={attacker:{ownerClan:9,soldiers:1000},
+            defSelfReinforcement:mask&1?{soldiers:111}:null,
+            reinforcement:mask&2?{soldiers:222}:null,
+            selfReinforcement:mask&4?{soldiers:333}:null};
+        const def=1200+(mask&1?111:0), atk=1000+(mask&2?222:0)+(mask&4?333:0);
+        const runRequest=war.executeDefReinforcement.bind(war);
+        war.executeDefReinforcement=(...args)=>{
+            if (changed) {defender.soldiers+=7;war.state.attacker.soldiers+=11;}
+            return runRequest(...args);
+        };
+        let completed=0;
+        war.checkDefenderReinforcement(defender,9,()=>{completed++;});
+        assert.strictEqual(completed,1);
+        assert.strictEqual(draws,2);
+        assert.deepStrictEqual(traces.map(([kind,info])=>[kind,info.requesterTotalSoldiers,info.enemyTotalSoldiers,
+            info.requesterClanId,info.helperForceId,info.enemyClanId,info.gold,info.isKunishu,info.helperCastleId]),[
+            ['estimate',def,atk,2,force.id,9,isKunishu?0:123,isKunishu,21],
+            ['request',def+(changed?7:0),atk+(changed?11:0),2,force.id,9,isKunishu?0:123,isKunishu,21]
+        ]);
+        const reinf=war.state.defReinforcement;
+        if (accepted) {
+            assert.deepStrictEqual(Array.from(reinf.bushos,b=>b.id),[30]);
+            assert.ok(reinf.soldiers>0);
+            assert.strictEqual((isKunishu?k.soldiers:helper.soldiers)+reinf.soldiers,4000);
+            assert.strictEqual(defender.gold,isKunishu?500:377);
+            if (!isKunishu) for (const [key,stock] of [['rice',8000],['horses',1000],['guns',1000]])
+                assert.strictEqual(helper[key]+reinf[key],stock);
+        } else {
+            assert.ok(!reinf);
+            assert.strictEqual(helper.soldiers,4000); assert.strictEqual(k.soldiers,4000);
+            assert.strictEqual(defender.gold,500);
+        }
+    }
+});
+
 // 地図援軍選択の戻る確認から、非同期の迎撃準備を共通暗幕へ返す。
 test('守備側援軍地図選択の取消確認は後続処理のPromiseを返す', async () => {
     const area = {id:'command-area', appendChild(node){this.button=node;}};
@@ -49459,12 +49752,21 @@ test('AI出陣数上限・徴兵確定人口・褒美月IDの走査削減は資�
     roster[0].isDaimyo=true; roster[1].clan=2; roster[2].status='prisoner';
     const castle={id:1,ownerClan:1,soldiers:50000};
     let turn=100;
-    const receiver={game:{getCastleBushos:()=>roster,getCurrentTurnId(){turnReads++;return turn;}}};
-    const rules={BushoStatusRules:{isActive(b){activeChecks++;return ctx.BushoStatusRules.isActive(b);}},MainParams:ctx.MainParams};
+    const game={getCastleBushos:()=>roster,getCurrentTurnId(){turnReads++;return turn;}};
+    const activeRule=ctx.BushoStatusRules.isActive;
+    const rules={BushoStatusRules:{isActive(b){activeChecks++;return activeRule(b);}},MainParams:ctx.MainParams};
+    ctx.BushoStatusRules=rules.BushoStatusRules;
+    loadScript(ctx,'js/ai.js');
+    const receiver=new (vm.runInContext('AIEngine',ctx))(game);
     const getCount=()=>count.call(receiver,rules,ctx.TroopAllocationService,castle,{personality:'normal'});
     assert.strictEqual(getCount().deployableBushoCount,5); assert.strictEqual(activeChecks,6);
     roster[3].status='prisoner'; roster[4].status='prisoner';roster[5].status='prisoner';roster[6].status='prisoner';
     assert.strictEqual(getCount().deployableBushoCount,4);
+    assert.deepStrictEqual(receiver._getAttackEligibleBushos(castle).map(b=>b.id), [1,8,9,10]);
+    roster[1].clan=1; roster[2].status='active';
+    assert.strictEqual(getCount().deployableBushoCount,5,'最新の名簿で人数上限を再評価');
+    assert.deepStrictEqual(receiver._getAttackEligibleBushos(castle).map(b=>b.id), [1,2,3,8,9,10], '出撃時は上限前の全候補を元順で取得');
+    roster[1].clan=2; roster[2].status='prisoner';
     let reads=0; const pops=[2999,3000,5001,NaN];
     const castles=pops.map((_,i)=>({id:i+1,get population(){reads++;return pops[i];}}));
     assert.deepStrictEqual(draft(castles),{ids:[2,3],actualTotalPop:8001});assert.strictEqual(reads,4);

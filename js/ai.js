@@ -56,10 +56,13 @@ class AIEngine {
     // 作戦の立案後に援軍派遣等で兵力が減る場合がある。
     // 同盟・従属を破棄する前に、出撃時と同じ兵数・兵糧の正本で実行可能か調べる。
     // 出撃武将の人数上限はTroopAllocationServiceへ委譲し、別の配分式を持たない。
+    // 立案時の人数集計・出撃直前の全候補取得は同じ所属と現役資格で判定する。
+    _isAttackEligibleBusho(busho, castle) {
+        return busho.clan === castle.ownerClan && window.BushoStatusRules.isActive(busho);
+    }
+
     _getAttackEligibleBushos(castle) {
-        return this.game.getCastleBushos(castle.id).filter(b =>
-            b.clan === castle.ownerClan && window.BushoStatusRules.isActive(b)
-        );
+        return this.game.getCastleBushos(castle.id).filter(b => this._isAttackEligibleBusho(b, castle));
     }
 
     _canDispatchPlannedAttack(castle, operation) {
@@ -505,7 +508,7 @@ class AIEngine {
         const desiredSoldiers = Math.floor(myCastle.soldiers * sendRate);
         let deployableBushoCount = 0;
         for (const b of this.game.getCastleBushos(myCastle.id)) {
-            if (b.clan !== myCastle.ownerClan || !window.BushoStatusRules.isActive(b)) continue;
+            if (!this._isAttackEligibleBusho(b, myCastle)) continue;
             if (++deployableBushoCount === 5) break;
         }
         const sendSoldiers = TroopAllocationService.clampArmySoldiers(desiredSoldiers, deployableBushoCount, myCastle.soldiers);
@@ -792,6 +795,7 @@ class AIEngine {
         // 同一軍団の隣接勢力だけを警戒評価に使用する。全領地の集合とは混同しない。
         // 警戒すべき敵対大名を複数リストアップします！
         const adjacentEnemyClans = [];
+        let adjacentEnemyPowerTotal = 0;
         adjacentClans.forEach(clanId => {
             const rel = this.game.getRelation(myClanId, clanId);
             // ★修正：外交専用の魔法を使います！
@@ -802,7 +806,7 @@ class AIEngine {
                 const trueEnemyPower = this.getClanPrestige(clanId);
                 
                 // ★智謀によって敵の威信を見誤る魔法（智謀95以上ならほぼ正確！）
-                const errorRange = Math.min(0.3, Math.max(0, (100 - evaluatorInt) / 100 * 0.3));
+                const errorRange = this._getAttackEstimateErrorRange(evaluatorInt);
                 const errorRate = 1.0 + (Math.random() - 0.5) * 2 * errorRange;
                 const perceivedEnemyPower = trueEnemyPower * errorRate;
                 
@@ -818,9 +822,12 @@ class AIEngine {
                 if (penalty > 0) {
                     // ★powerには「見誤った威信」を入れておき、後で一番脅威に感じた敵を選べるようにします
                     adjacentEnemyClans.push({ clanId: clanId, penalty: penalty, power: perceivedEnemyPower });
+                    adjacentEnemyPowerTotal += perceivedEnemyPower;
                 }
             }
         });
+        const adjacentEnemyAveragePower = adjacentEnemyClans.length > 0
+            ? adjacentEnemyPowerTotal / adjacentEnemyClans.length : 0;
         // =========================================================================
 
         let bestTarget = null;
@@ -869,6 +876,12 @@ class AIEngine {
         // 同一作戦生成中だけ構造的な前線情報を共有する。
         let expansionFrontier = operationDecisionContext?.expansionFrontier || null;
 
+        // 通常攻撃の同一出撃元に対する自家援軍候補は、この同期的な判断中は不変。
+        // 鎮圧・同盟破棄・積雪で除外される候補だけの場合は抽出しない。
+        // 候補ごとの誤差率と加算順は維持し、援軍戦力の合計自体は共用しない。
+        let ownReinforcementCastles = null;
+        // 守備側は所有者の生値ごとに抽出結果だけを共有する。目標城の除外は候補ごとに行う。
+        const enemyReinforcementCastlesByOwner = new Map();
         enemies.forEach(target => {
             // ★目的地が大雪か調べます！
             // ★諸勢力も自領の別のお城にいるかもしれないので、ターゲットの国の天気を見ます
@@ -894,7 +907,7 @@ class AIEngine {
                 // 対象拠点ごとの乱数呼び出し回数・順序は従来の全国走査と同じままにする。
                 myClanCastles.forEach(c => {
                     if (c.ownerClan === myCastle.ownerClan && c.id !== myCastle.id && c.soldiers >= 1000) {
-                        const errorRange = Math.min(0.3, Math.max(0, (100 - myGeneral.intelligence) / 100 * 0.3));
+                        const errorRange = this._getAttackEstimateErrorRange(myGeneral.intelligence);
                         const errorRate = 1.0 + (Math.random() - 0.5) * 2 * errorRange;
                         myReinfPower += (c.soldiers * window.WarParams.Reinforcement.SelfSoldierRatio) * errorRate;
                     }
@@ -921,19 +934,7 @@ class AIEngine {
                 // ★追加：諸勢力は関係30以下で攻撃対象になるため、「敵対している」ことへの基本ボーナスをあげます！
                 prob += 15;
 
-                // 性格補正
-                const getPersonalityBonus = (p) => {
-                    if (p === 'aggressive') return 5;
-                    if (p === 'conservative') return -5;
-                    return 0;
-                };
-                prob += getPersonalityBonus(myDaimyo.personality);
-                prob += getPersonalityBonus(myGeneral.personality);
-
-                // 難易度補正
-                const diff = window.AIParams.AI.Difficulty;
-                const diffMulti = diff === 'hard' ? 1.2 : diff === 'easy' ? 0.7 : 1.0;
-                prob *= diffMulti;
+                prob = this._applyAttackDisposition(prob, myDaimyo, myGeneral);
 
                 // ★過去に自領を攻撃してきた諸勢力への反撃！
                 if (pastAttackerKunishus.has(kunishu.id)) {
@@ -994,7 +995,7 @@ class AIEngine {
             
             // 知略が低いほど、敵の数を見誤る（誤差が出る）計算
             const int = myGeneral.intelligence;
-            const errorRange = Math.min(0.3, Math.max(0, (100 - int) / 100 * 0.3));
+            const errorRange = this._getAttackEstimateErrorRange(int);
             const errorRate = 1.0 + (Math.random() - 0.5) * 2 * errorRange;
 
             // =========================================================================
@@ -1005,23 +1006,27 @@ class AIEngine {
             // ★ここから追加：① 自分と相手の「別の城からの援軍（自家援軍）」を見積もります！
             // 全国拠点を毎候補走査せず、所有者索引から関係する勢力だけを見る。
             // 各配列はgame.castles上の元順を保持し、加算順も従来と一致させる。
-            myClanCastles.forEach(c => {
-                if (c.ownerClan !== myCastle.ownerClan) return; // 文字列数値などの境界でも従来の===条件を維持する
-                const isReinfHeavySnow = heavySnowProvIds.has(c.provinceId);
-                if (!isReinfHeavySnow
+            if (ownReinforcementCastles === null) {
+                ownReinforcementCastles = myClanCastles.filter(c =>
+                    c.ownerClan === myCastle.ownerClan // 索引の数値正規化と別に、従来の厳密一致を維持する
+                    && !heavySnowProvIds.has(c.provinceId)
                     && (c.legionId === myCastle.legionId || myCastle.legionId === 0)
-                    && c.id !== myCastle.id && c.soldiers >= 1000) {
-                    myReinfPower += (c.soldiers * window.WarParams.Reinforcement.SelfSoldierRatio) * errorRate;
-                }
-            });
-            const enemyClanCastles = this.game.getClanCastles(target.ownerClan);
-            enemyClanCastles.forEach(c => {
-                if (c.ownerClan !== target.ownerClan) return; // 従来の===条件を維持する
-                const isReinfHeavySnow = heavySnowProvIds.has(c.provinceId);
-                if (!isReinfHeavySnow && c.id !== target.id && c.soldiers >= 1000) {
-                    enemyReinfPower += (c.soldiers * window.WarParams.Reinforcement.SelfSoldierRatio) * errorRate;
-                }
-            });
+                    && c.id !== myCastle.id && c.soldiers >= 1000);
+            }
+            for (const c of ownReinforcementCastles) {
+                myReinfPower += (c.soldiers * window.WarParams.Reinforcement.SelfSoldierRatio) * errorRate;
+            }
+            let enemyReinforcementCastles = enemyReinforcementCastlesByOwner.get(target.ownerClan);
+            if (!enemyReinforcementCastles) {
+                enemyReinforcementCastles = this.game.getClanCastles(target.ownerClan).filter(c =>
+                    c.ownerClan === target.ownerClan // 数値正規化された所有者索引とは別に厳密一致を維持
+                    && !heavySnowProvIds.has(c.provinceId) && c.soldiers >= 1000);
+                enemyReinforcementCastlesByOwner.set(target.ownerClan, enemyReinforcementCastles);
+            }
+            for (const c of enemyReinforcementCastles) {
+                if (c.id === target.id) continue;
+                enemyReinfPower += (c.soldiers * window.WarParams.Reinforcement.SelfSoldierRatio) * errorRate;
+            }
 
             // ② 同盟国からの援軍を見積もる
             this.game.clans.forEach(c => {
@@ -1031,28 +1036,17 @@ class AIEngine {
                 const trueClanPower = getClanTotalSoldiersForDecision(c.id);
                 let expectedReinf = (trueClanPower * 0.15) * errorRate; // ここでも智謀で見誤る魔法がかかります！
                 
-                // 自分が呼べそうか？（同盟等で仲良し＆相手とは仲良くない）
+                // 攻撃側・防御側とも同じ見積もり資格を使う。外交の問い合わせ順は維持する。
                 const myRel = this.game.getRelation(myCastle.ownerClan, c.id);
                 const cToTargetRel = this.game.getRelation(c.id, target.ownerClan);
-                if (myRel && this.game.diplomacyManager.isNonAggression(myRel.status) && myRel.sentiment >= 50) {
-                    // ★修正：敵対大名と「同盟・支配・従属」関係にあるか、友好度が100の場合は呼べないようにします
-                    const isEnemyAlly = cToTargetRel && window.DiplomacyRules.isAllianceOrVassal(cToTargetRel.status);
-                    const isEnemyMaxGoodwill = cToTargetRel && cToTargetRel.sentiment >= 100;
-                    if (!isEnemyAlly && !isEnemyMaxGoodwill && (!cToTargetRel || !this.game.diplomacyManager.isNonAggression(cToTargetRel.status))) {
-                        myReinfPower += expectedReinf;
-                    }
+                if (this._canEstimateAlliedReinforcement(myRel, cToTargetRel)) {
+                    myReinfPower += expectedReinf;
                 }
-                
-                // 相手が呼べそうか？（敵と同盟等で仲良し＆自分とは仲良くない）
+
                 const targetRel = this.game.getRelation(target.ownerClan, c.id);
                 const cToMyRel = this.game.getRelation(c.id, myCastle.ownerClan);
-                if (targetRel && this.game.diplomacyManager.isNonAggression(targetRel.status) && targetRel.sentiment >= 50) {
-                    // ★修正：こちらも同じく、自分と「同盟・支配・従属」または友好度100の場合は相手に味方しないようにします
-                    const isMyAlly = cToMyRel && window.DiplomacyRules.isAllianceOrVassal(cToMyRel.status);
-                    const isMyMaxGoodwill = cToMyRel && cToMyRel.sentiment >= 100;
-                    if (!isMyAlly && !isMyMaxGoodwill && (!cToMyRel || !this.game.diplomacyManager.isNonAggression(cToMyRel.status))) {
-                        enemyReinfPower += expectedReinf;
-                    }
+                if (this._canEstimateAlliedReinforcement(targetRel, cToMyRel)) {
+                    enemyReinfPower += expectedReinf;
                 }
             });
             // =========================================================================
@@ -1121,21 +1115,7 @@ class AIEngine {
                 prob -= 30;
             }
 
-            // 性格による補正関数
-            const getPersonalityBonus = (p) => {
-                if (p === 'aggressive') return 5;
-                if (p === 'conservative') return -5;
-                return 0;
-            };
-            
-            // 大名と城主の性格補正を適用
-            prob += getPersonalityBonus(myDaimyo.personality);
-            prob += getPersonalityBonus(myGeneral.personality);
-
-            // 難易度補正
-            const diff = window.AIParams.AI.Difficulty;
-            const diffMulti = diff === 'hard' ? 1.2 : diff === 'easy' ? 0.7 : 1.0;
-            prob *= diffMulti;
+            prob = this._applyAttackDisposition(prob, myDaimyo, myGeneral);
 
             // ★複数警戒：周りの敵からのペナルティをすべて足し算します
             let totalCautionPenalty = 0;
@@ -1218,17 +1198,9 @@ class AIEngine {
                 const targetData = adjacentEnemyClans.find(e => e.clanId === target.ownerClan);
                 const perceivedTargetPower = targetData ? targetData.power : this.getClanPrestige(target.ownerClan);
 
-                // 周り（自分の領地に隣り合っている）の大名たちの「平均威信」を計算します
-                let totalPower = 0;
-                let count = 0;
-                adjacentEnemyClans.forEach(e => {
-                    totalPower += e.power;
-                    count++;
-                });
-
-                if (count > 0) {
-                    const avgPower = totalPower / count;
-                    const ratio = perceivedTargetPower / avgPower; // 平均と比べてどれくらい強いか？
+                // 同一判断内の警戒対象は不変。集計順を維持し、候補ごとの再集計を行わない。
+                if (adjacentEnemyClans.length > 0) {
+                    const ratio = perceivedTargetPower / adjacentEnemyAveragePower; // 平均と比べてどれくらい強いか？
 
                     if (ratio < 1.0) {
                         // 平均より弱い場合：狙い目なので確率をアップ！（最大で約 +8%）
@@ -1398,17 +1370,33 @@ class AIEngine {
         return null;
     }
 
-    // ★変更：一番最後に「operation = null」を追加して、作戦のメモを受け取れるようにします
-    executeAttack(source, target, general, sendSoldiers, sendRice, operation = null) {
-        if (sendSoldiers <= 0 || sendRice <= 0) {
-            this.game.finishTurn();
-            return;
-        }
-        
-        // 城にいる武将（自勢力で活動中の武将）を集めます
-        const bushos = this._getAttackEligibleBushos(source);
-        
-        // ★ここから追加・書き換え：戦闘力による足切りと、智謀による「見誤り」の魔法！
+    // 通常攻撃・鎮圧の共通評価補正。個別の兵力評価と後続の補正は呼出元に残す。
+    _applyAttackDisposition(prob, daimyo, general) {
+        const getPersonalityBonus = p => p === 'aggressive' ? 5 : p === 'conservative' ? -5 : 0;
+        prob += getPersonalityBonus(daimyo.personality);
+        prob += getPersonalityBonus(general.personality);
+        const diff = window.AIParams.AI.Difficulty;
+        const diffMulti = diff === 'hard' ? 1.2 : diff === 'easy' ? 0.7 : 1.0;
+        return prob * diffMulti;
+    }
+
+    // 攻撃候補・周辺威信の概算だけに使う誤差幅。乱数は各呼出元で従来どおり消費する。
+    _getAttackEstimateErrorRange(intelligence) {
+        return Math.min(0.3, Math.max(0, (100 - intelligence) / 100 * 0.3));
+    }
+
+    // 攻撃評価上の概算資格。実際の援軍承諾・出撃資格とは別の判断である。
+    _canEstimateAlliedReinforcement(sideRelation, opponentRelation) {
+        if (!sideRelation || !this.game.diplomacyManager.isNonAggression(sideRelation.status) || !(sideRelation.sentiment >= 50)) return false;
+        const isOpponentAlly = opponentRelation && window.DiplomacyRules.isAllianceOrVassal(opponentRelation.status);
+        const isOpponentMaxGoodwill = opponentRelation && opponentRelation.sentiment >= 100;
+        return !isOpponentAlly && !isOpponentMaxGoodwill
+            && (!opponentRelation || !this.game.diplomacyManager.isNonAggression(opponentRelation.status));
+    }
+
+    // 通常出陣・諸勢力鎮圧で同じAI武将評価、足切り、航海士選定を使う。
+    // 個別の開戦準備・指名総大将・兵数正規化は呼出元の従来経路に残す。
+    _selectAttackBushos(bushos, general, checkSeaRoute) {
         // 1. 城主(general)の智謀によって、どれくらい戦闘力を見誤るか（誤差）を決めます
         let evaluatorInt = general.intelligence;
         let maxError = 0;
@@ -1425,18 +1413,18 @@ class AIEngine {
         const evaluatedBushos = bushos.map(b => {
             // 本当の戦闘力 ＝（統率 ＋ 武力 ＋ 智謀）÷ ２
             const truePower = (b.leadership + b.strength + b.intelligence) / 2;
-            
+
             // とりあえず最初は「本当の強さ」をセットしておきます
             let perceivedPower = truePower;
-            
-            // ★追加：もし自分自身（城主）じゃなかったら、勘違いの計算をします！
+
+            // 評価者本人には誤差を適用しない。
             if (b.id !== general.id) {
                 // 誤差のサイコロを振ります（1.0を中心に、-maxError から +maxError まで揺れます）
                 const errorRate = 1.0 + (Math.random() - 0.5) * 2 * maxError;
                 // 城主が「このくらい強いだろう」と思い込んでいる戦闘力
                 perceivedPower = truePower * errorRate;
             }
-            
+
             return { busho: b, perceivedPower: perceivedPower };
         });
 
@@ -1450,13 +1438,13 @@ class AIEngine {
 
         // 4. 一番強い武将の「7割以下」の武将はお留守番させます（足切り）
         const threshold = maxPower * 0.7;
-        let sorted = evaluatedBushos 
+        let sorted = evaluatedBushos
             .filter(eb => eb.perceivedPower > threshold) // 7割より大きい人だけ残す
             .sort((a, b) => b.perceivedPower - a.perceivedPower) // 見積もり戦闘力が強い順に並べる
-            .map(eb => eb.busho); // ★スライスは後回し！魔法の箱から武将データだけを取り出す
+            .map(eb => eb.busho);
 
-        // ★追加：海戦が予想される場合、操船スキルが高い武将を確保する
-        const isSeaBattle = MapGraphService.isSeaRoute(this.game, source, target, source.ownerClan);
+        // 武将評価後に経路を判定し、従来の乱数消費と照会順を維持する。
+        const isSeaBattle = checkSeaRoute();
 
         if (isSeaBattle && sorted.length > 0) {
             let general = sorted[0];
@@ -1474,7 +1462,7 @@ class AIEngine {
                 }
             });
 
-            // 操船が上手い人がいたら、総大将のすぐ後ろにねじ込みます！
+            // 航海士は総大将の直後に配置する。
             if (bestNav) {
                 sorted = sorted.filter(b => b.id !== bestNav.id);
                 sorted.splice(1, 0, bestNav);
@@ -1482,7 +1470,21 @@ class AIEngine {
         }
 
         // ここで最大5人まで選びます
-        sorted = sorted.slice(0, 5);
+        return sorted.slice(0, 5);
+    }
+
+    // ★変更：一番最後に「operation = null」を追加して、作戦のメモを受け取れるようにします
+    executeAttack(source, target, general, sendSoldiers, sendRice, operation = null) {
+        if (sendSoldiers <= 0 || sendRice <= 0) {
+            this.game.finishTurn();
+            return;
+        }
+        
+        // 城にいる武将（自勢力で活動中の武将）を集めます
+        const bushos = this._getAttackEligibleBushos(source);
+        
+        let sorted = this._selectAttackBushos(bushos, general, () =>
+            MapGraphService.isSeaRoute(this.game, source, target, source.ownerClan));
 
         // ★追加：イベント作戦で「絶対にこの人を大将にする！」と指名されていたら、一番前にねじ込みます
         if (operation && operation.designatedCommanderId) {
@@ -1525,68 +1527,10 @@ class AIEngine {
         
         const bushos = this._getAttackEligibleBushos(sourceCastle);
         
-        let evaluatorInt = general.intelligence;
-        let maxError = 0;
-        if (evaluatorInt <= 50) {
-            maxError = 0.2;
-        } else if (evaluatorInt >= 95) {
-            maxError = 0;
-        } else {
-            maxError = 0.2 * (95 - evaluatorInt) / 45;
-        }
-
-        const evaluatedBushos = bushos.map(b => {
-            const truePower = (b.leadership + b.strength + b.intelligence) / 2;
-            let perceivedPower = truePower;
-            if (b.id !== general.id) {
-                const errorRate = 1.0 + (Math.random() - 0.5) * 2 * maxError;
-                perceivedPower = truePower * errorRate;
-            }
-            return { busho: b, perceivedPower: perceivedPower };
+        const sorted = this._selectAttackBushos(bushos, general, () => {
+            const targetCastle = this.game.getCastle(kunishu.castleId);
+            return targetCastle ? MapGraphService.isSeaRoute(this.game, sourceCastle, targetCastle, sourceCastle.ownerClan) : false;
         });
-
-        let maxPower = 0;
-        evaluatedBushos.forEach(eb => {
-            if (eb.perceivedPower > maxPower) {
-                maxPower = eb.perceivedPower;
-            }
-        });
-
-        const threshold = maxPower * 0.7;
-        let sorted = evaluatedBushos
-            .filter(eb => eb.perceivedPower > threshold)
-            .sort((a, b) => b.perceivedPower - a.perceivedPower)
-            .map(eb => eb.busho); // ★ここもスライスを後回しにします！
-
-        // ★追加：諸勢力との戦いが海戦になる場合、操船スキルが高い武将を確保する
-        let isSeaBattle = false;
-        const targetCastle = this.game.getCastle(kunishu.castleId);
-        if (targetCastle) {
-            isSeaBattle = MapGraphService.isSeaRoute(this.game, sourceCastle, targetCastle, sourceCastle.ownerClan);
-        }
-
-        if (isSeaBattle && sorted.length > 0) {
-            let general = sorted[0];
-            let genMarLvl = (typeof SkillManager !== 'undefined') ? SkillManager.getMaritimeAptitudeLevel(general) : 0;
-            let bestNav = null;
-            let bestNavLvl = genMarLvl;
-
-            evaluatedBushos.forEach(eb => {
-                if (eb.busho.id === general.id) return;
-                let lvl = (typeof SkillManager !== 'undefined') ? SkillManager.getMaritimeAptitudeLevel(eb.busho) : 0;
-                if (lvl > bestNavLvl) {
-                    bestNavLvl = lvl;
-                    bestNav = eb.busho;
-                }
-            });
-
-            if (bestNav) {
-                sorted = sorted.filter(b => b.id !== bestNav.id);
-                sorted.splice(1, 0, bestNav);
-            }
-        }
-
-        sorted = sorted.slice(0, 5);
         sendSoldiers = TroopAllocationService.clampArmySoldiers(sendSoldiers, sorted, sourceCastle.soldiers);
         sendRice = this._clampDispatchRice(sendRice, sourceCastle);
         // 諸勢力鎮圧も通常出陣と同じ出撃時点の兵力上限を使う。
