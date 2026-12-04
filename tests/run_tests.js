@@ -27337,6 +27337,32 @@ test('r561 城主再選出では国主席を正本に国主を優先する', () 
     assert.strictEqual(lord.isCastellan, false);
 });
 
+test('直轄拠点の城主更新・選考では国主席の検索を省略し軍団所属時は正本を使用する', () => {
+    const ctx = createContext({ BushoStatusRules: { isActive: b => b.status === 'active' } });
+    loadScript(ctx, 'js/affiliation_system.js');
+    const AffiliationSystem = vm.runInContext('AffiliationSystem', ctx);
+    for (const legionId of [0, 2, 3]) {
+        for (const incumbent of [false, true]) {
+            const leader = {id:10, clan:1, status:'active', isCommander:false, isCastellan:false, loyalty:90,
+                leadership:60,strength:60,politics:60,diplomacy:60,intelligence:60,charm:60};
+            const lord = {...leader,id:11,isCastellan:incumbent,leadership:100};
+            const castle = {id:2,ownerClan:1,legionId,castellanId:incumbent?11:0};
+            const members = [leader,lord];
+            let lookups=0;
+            const seat = {id:100,clanId:1,legionNo:2,get commanderId(){lookups++;return 10;}};
+            const game = {legions:[seat],playerClanId:2,getCastleBushos:()=>members,
+                getClanDaimyo:()=>({innovation:100}),getBusho:id=>members.find(b=>b.id===Number(id))};
+            new AffiliationSystem(game).updateCastleLord(castle);
+            const expected=legionId===2?10:11;
+            assert.strictEqual(castle.castellanId,expected);
+            assert.strictEqual(leader.isCommander,legionId===2);
+            assert.deepStrictEqual(members.map(b=>b.isCastellan),members.map(b=>b.id===expected));
+            if(legionId===0) assert.strictEqual(lookups,0,'直轄拠点では軍団を走査しない');
+            else assert.ok(lookups>0,'国主の有無は軍団正本を照会する');
+        }
+    }
+});
+
 test('r561 AI軍団新設で席を先行確保した直轄武将は移動中に解散されない', () => {
     const ctx = createContext({ LifeStatusRules: { isPresent: () => true } });
     loadScript(ctx, 'js/affiliation_system.js');
@@ -50040,15 +50066,17 @@ test('城主再選考は候補能力を一度だけ取得して最高点を選�
         {loyalties:[79,80,80], abilities:[120,60,60], incumbent:-1, expected:2, draws:0},
         {loyalties:[69,70,70], abilities:[120,60,60], incumbent:-1, expected:2, draws:0},
         {loyalties:[30,60,69], abilities:[50,60,80], incumbent:-1, expected:3, draws:0},
+        {loyalties:[70,80,90], abilities:[120,120,60], incumbent:-1, expected:3, draws:0},
+        {loyalties:[70,80,79], abilities:[120,60,120], incumbent:-1, expected:2, draws:0},
         {loyalties:[90,20,90], abilities:[60,60,60], incumbent:1, expected:2, draws:1},
         {loyalties:[90,90,90], abilities:[120,60,60], incumbent:-1, faction:2, expected:3, draws:0},
         {loyalties:[90,90,90], abilities:[120,120,60], incumbent:-1, retired:0, gunshi:1, expected:3, draws:0},
         {loyalties:[90,90,90], abilities:[60,60,60], incumbent:0, secondIncumbent:2, expected:3, draws:2},
     ]) {
-        const reads = [0,0,0]; let draws=0; const history=[];
+        const reads = [0,0,0], loyaltyReads = [0,0,0]; let draws=0; const history=[];
         math.random=()=>[0,0.99][draws++];
         const bushos=scenario.loyalties.map((loyalty,i)=>{
-            const b={id:i+1,name:`武将${i+1}`,clan:2,loyalty,achievementTotal:0,
+            const b={id:i+1,name:`武将${i+1}`,clan:2,get loyalty(){loyaltyReads[i]++;return loyalty;},achievementTotal:0,
                 isCastellan:i===scenario.incumbent||i===scenario.secondIncumbent,
                 isFactionLeader:i===scenario.faction,isRetired:i===scenario.retired,isGunshi:i===scenario.gunshi};
             for(const k of keys) Object.defineProperty(b,k,{get(){reads[i]++;return scenario.abilities[i];}});
@@ -50061,6 +50089,7 @@ test('城主再選考は候補能力を一度だけ取得して最高点を選�
         assert.strictEqual(castle.castellanId,scenario.expected);
         assert.deepStrictEqual(bushos.map(b=>b.isCastellan),bushos.map(b=>b.id===scenario.expected));
         assert.strictEqual(draws,scenario.draws);
+        assert.deepStrictEqual(loyaltyReads,[1,1,1],'候補資格の忠誠度は各人一度だけ取得');
         assert.strictEqual(history.length,scenario.expected===scenario.incumbent+1?0:1);
         const eligibleTier=Math.max(...scenario.loyalties.map((loyalty,i)=>i===scenario.incumbent||i===scenario.secondIncumbent||loyalty>=90?3:loyalty>=80?2:loyalty>=70?1:0));
         assert.deepStrictEqual(reads,scenario.loyalties.map((loyalty,i)=>(i===scenario.incumbent||i===scenario.secondIncumbent||loyalty>=90?3:loyalty>=80?2:loyalty>=70?1:0)===eligibleTier?6:0));
@@ -50116,6 +50145,38 @@ test('下野先探索は最短階層の最高相性候補だけを元の順序�
         if(scenario.chain===16) assert.ok(!lookedUp.includes(17),'15歩の探索上限より先は取得しない');
     }
 });
+
+// 四半期の城主再選考は拠点を持つ家の在籍有無と最初の大名だけを必要とする。
+test('四半期城主再選考は未登場・無領地を除き勢力順と乱数を維持する', () => {
+    const math = Object.create(Math), draws = [], elections = [], queries = [];
+    math.random = () => { const value = [0.49, 0.7, 0.1][draws.length]; draws.push(value); return value; };
+    const ctx = createContext({Math: math});
+    loadScript(ctx, 'js/constants.js');
+    loadScript(ctx, 'js/faction_system.js');
+    const Faction = vm.runInContext('FactionSystem', ctx);
+    const castles = [{id:1,ownerClan:3,castellanId:0},{id:2,ownerClan:2,castellanId:0},
+        {id:3,ownerClan:3,castellanId:0},{id:4,ownerClan:4,castellanId:0},
+        {id:5,ownerClan:5,castellanId:0},{id:6,ownerClan:0,castellanId:0}];
+    const bushos = [{id:10,clan:3,status:'unborn',isDaimyo:true,intelligence:0},
+        {id:11,clan:3,status:'active'}, {id:12,clan:3,status:'active'},
+        {id:20,clan:2,status:'active',isDaimyo:true,intelligence:70},
+        {id:21,clan:2,status:'active',isDaimyo:true,intelligence:100},
+        {id:40,clan:4,status:'unborn',isDaimyo:true,intelligence:100},
+        {id:50,clan:5,status:'active',isDaimyo:true,intelligence:80},
+        {id:51,clan:5,status:'active'}];
+    let unrelatedStatusReads = 0;
+    bushos.push({id:99,clan:99,get status(){unrelatedStatusReads++;return 'active';}});
+    const game = {castles,bushos,getBusho:id=>bushos.find(b=>b.id===id),
+        getClanCastles:id=>{queries.push(id);return castles.filter(c=>c.ownerClan===id);},
+        getCastleBushos:id=>bushos.filter(b=>b.clan===castles.find(c=>c.id===id).ownerClan),
+        electCastellan:(c,bs)=>elections.push([c.id,bs.map(b=>b.id)])};
+    new Faction(game).optimizeCastellans();
+    assert.deepStrictEqual(draws,[0.49,0.7,0.1]);
+    assert.deepStrictEqual(queries,[3,5]);
+    assert.deepStrictEqual(elections,[[1,[11,12]],[3,[11,12]],[5,[50,51]]]);
+    assert.strictEqual(unrelatedStatusReads,0,'無領地勢力の人物状態を取得しない');
+});
+
 
 Promise.all(pendingTests).then(() => {
     console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);

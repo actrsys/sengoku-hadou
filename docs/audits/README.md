@@ -1,3 +1,6 @@
+- [r1100 直轄拠点の不要な国主席検索撤去](./r1100_direct_castle_commander_lookup_2026-12-04.md)
+- [r1099 城主選考の忠誠段階走査統合](./r1099_castellan_loyalty_tier_scan_2026-12-04.md)
+- [r1098 四半期城主再選考の所属集計削減](./r1098_quarterly_castellan_clan_scan_2026-12-04.md)
 - [r1097 月初浪人移動の抽選後候補整列](./r1097_monthly_ronin_movement_lazy_sort_2026-12-04.md)
 - [r1096 下野・追放時の最短移住先探索](./r1096_ronin_destination_search_2026-12-04.md)
 - [r1095 AI軍師の最高順位選定と捕虜解放後の保存復元回帰](./r1095_ai_gunshi_selection_save_restore_2026-12-04.md)

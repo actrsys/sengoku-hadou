@@ -642,20 +642,22 @@ class FactionSystem {
      * 3ヶ月ごとの城主最適化処理（大名による自動任命）
      */
     optimizeCastellans() { 
-        // ★高速化：勢力ごとに4000人をfilterし直さず、最初の1回で所属別にまとめます。
-        const clanIds = [...new Set(this.game.castles.filter(c=>c.ownerClan!==0).map(c=>c.ownerClan))];
-        const bushosByClan = new Map();
-        this.game.bushos.forEach(b => {
-            if (window.LifeStatusRules.isUnborn(b)) return;
-            if (!bushosByClan.has(b.clan)) bushosByClan.set(b.clan, []);
-            bushosByClan.get(b.clan).push(b);
-        });
-        clanIds.forEach(clanId => { 
-            const myBushos = bushosByClan.get(clanId) || [];
-            if(myBushos.length===0) return; 
-            
-            const daimyo = myBushos.find(b => b.isDaimyo);
-            let daimyoInt = daimyo ? daimyo.intelligence : 50;
+        // 拠点を持つ勢力だけ、未登場者を除く在籍有無と最初の大名を収集する。
+        const clanIds = new Set();
+        for (const castle of this.game.castles) {
+            if (castle.ownerClan !== 0) clanIds.add(castle.ownerClan);
+        }
+        const daimyoByClan = new Map();
+        for (const b of this.game.bushos) {
+            if (!clanIds.has(b.clan) || window.LifeStatusRules.isUnborn(b)) continue;
+            if (!daimyoByClan.has(b.clan) || (daimyoByClan.get(b.clan) === null && b.isDaimyo)) {
+                daimyoByClan.set(b.clan, b.isDaimyo ? b : null);
+            }
+        }
+        clanIds.forEach(clanId => {
+            if (!daimyoByClan.has(clanId)) return;
+            const daimyo = daimyoByClan.get(clanId);
+            const daimyoInt = daimyo ? daimyo.intelligence : 50;
 
             if (Math.random() * 100 < daimyoInt) { 
                 const clanCastles = this.game.getClanCastles(clanId); 

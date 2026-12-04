@@ -30,9 +30,10 @@ class AffiliationSystem {
     /** この城の軍団を指揮する国主かどうか。城主再選出にも同じ正本を用いる。 */
     _isCommanderInCastle(busho, castle) {
         if (!castle || !busho || Number(castle.ownerClan) !== Number(busho.clan)) return false;
+        const legionNo = Number(castle.legionId);
+        if (!(legionNo > 0)) return false;
         const legion = this._findCommanderLegion(busho);
-        return !!legion && Number(castle.legionId) > 0
-            && Number(castle.legionId) === Number(legion.legionNo);
+        return !!legion && legionNo === Number(legion.legionNo);
     }
 
     /**
@@ -1013,25 +1014,20 @@ class AffiliationSystem {
             }
         }
 
-        // 忠誠度による候補の絞り込み（元々城主の場合は除外して常に候補に含める）
-        let candidates = [];
-        const loyal90 = bushos.filter(b => b.loyalty >= 90 || b.isCastellan);
-        if (loyal90.length > 0) {
-            candidates = loyal90;
-        } else {
-            const loyal80 = bushos.filter(b => b.loyalty >= 80 || b.isCastellan);
-            if (loyal80.length > 0) {
-                candidates = loyal80;
-            } else {
-                const loyal70 = bushos.filter(b => b.loyalty >= 70 || b.isCastellan);
-                if (loyal70.length > 0) {
-                    candidates = loyal70;
-                } else {
-                    candidates = bushos;
-                }
+        // 最も高い忠誠段階の候補を一度の走査で集める。現職城主は最高段階に含める。
+        const candidates = [];
+        let bestTier = -1;
+        for (const b of bushos) {
+            const loyalty = b.loyalty;
+            const tier = loyalty >= 90 || b.isCastellan ? 3 : loyalty >= 80 ? 2 : loyalty >= 70 ? 1 : 0;
+            if (tier < bestTier) continue;
+            if (tier > bestTier) {
+                candidates.length = 0;
+                bestTier = tier;
             }
+            candidates.push(b);
         }
-        
+
         const daimyo = this.game.getClanDaimyo(castle.ownerClan); // ★高速化：索引を使って一瞬で見つけます
         const innovation = daimyo ? daimyo.innovation : 50;
         const abilityFactor = innovation / 100;
