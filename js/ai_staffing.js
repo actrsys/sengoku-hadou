@@ -535,11 +535,9 @@ class AIStaffing {
             });
         }
 
-        // ★追加：軍団が新設されたため、この大名家の現在の作戦を白紙に戻し、各軍団で新しく作戦を考え直させます！
-        if (this.game.aiOperationManager && this.game.aiOperationManager.operations[clanId]) {
-            delete this.game.aiOperationManager.operations[clanId];
-        }
-        
+        // 新設後の軍団構成で作戦を再立案する。
+        this.game.aiOperationManager?.invalidateClanPlanning(clanId);
+
         return true; // ★追加：新設が成功したら true を返します
     }
     

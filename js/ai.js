@@ -337,7 +337,7 @@ class AIEngine {
 
                     // もし道が途切れていたり、すでに敵じゃなくなっていたら、作戦のメモを消して中止します！
                     if (!canReach || !isStillEnemy) {
-                        delete this.game.aiOperationManager.operations[castle.ownerClan][castle.legionId];
+                        this.game.aiOperationManager.retireOperation(castle.ownerClan, castle.legionId);
                         await this.game.aiOperationManager.generateOperation(castle.ownerClan, castle.legionId);
                         if (!isCurrentTurnFlow()) return;
                     } else {
@@ -362,8 +362,7 @@ class AIEngine {
                             }
                             
                             // ★出撃が終わったら、この作戦のメモは「完了」にして消しておきます
-                            myOperation.status = '完了';
-                            delete this.game.aiOperationManager.operations[castle.ownerClan][castle.legionId];
+                            this.game.aiOperationManager.retireOperation(castle.ownerClan, castle.legionId, myOperation);
                             
                             // 出陣したので、このお城のターンはおしまいです！
                             return; 

@@ -8712,11 +8712,14 @@ test('SaveManager は現行スキーマだけを復元前に受理し、旧形�
     // 外側のoperationsがobjectというだけでは、内側がnullの作戦を受理してしまう。
     loadScript(ctx, 'js/castle_manager.js');
     const CastleManagerForSave = vm.runInContext('CastleManager', ctx);
+    loadScript(ctx, 'js/ai_operation.js');
+    const OperationManagerForSave = vm.runInContext('AIOperationManager', ctx);
     const damagedGame = {
         castles: [{ id: 1, ownerClan: 1, legionId: 0, castellanId: 0 }], legions: [], clans: [],
         getClan() { return null; },
         aiOperationManager: { operations: { 1: { 0: null } } }
     };
+    damagedGame.aiOperationManager = Object.assign(new OperationManagerForSave(damagedGame), damagedGame.aiOperationManager);
     assert.throws(() => new CastleManagerForSave(damagedGame).changeOwner(damagedGame.castles[0], 2, true),
         '不正な作戦記録が残ると、通常の城所有者変更でnull.typeを参照して失敗する');
     const invalidOperations = { ...valid, aiOperations: {
@@ -8737,6 +8740,7 @@ test('SaveManager は現行スキーマだけを復元前に受理し、旧形�
         getClan() { return null; },
         aiOperationManager: { operations: { 1: { 0: badAttackOperation } } }
     };
+    attackGame.aiOperationManager = Object.assign(new OperationManagerForSave(attackGame), attackGame.aiOperationManager);
     assert.throws(() => new CastleManagerForSave(attackGame).changeOwner(attackGame.castles[0], 2, true),
         '配列にnullがある攻撃作戦では通常の落城整理で例外になる');
     const invalidAttackTargets = { ...valid, aiOperations: {
@@ -8800,7 +8804,6 @@ test('SaveManager は現行スキーマだけを復元前に受理し、旧形�
     // プレイ中の正常な保存がこの記録を持つため、セーブ検査で誤拒否しない。
     ctx.GameConstants.DiplomacyStatus.NORMAL = '普通';
     ctx.DiplomacyRules.isFriendly = () => false;
-    loadScript(ctx, 'js/ai_operation.js');
     const NormalOperationManager = vm.runInContext('AIOperationManager', ctx);
     const normalClan = { id: 1, diplomacyValue: {} };
     const normalGame = {
@@ -19048,6 +19051,8 @@ test('r445 大名の現在地と本拠地を分離し、直轄居城を新軍団
     let assigned = 0;
     const staffing = new Staffing(game);
     staffing.assignNewLegion = () => { assigned++; return 1; };
+    if (vm.runInContext('typeof AIOperationManager', ctx) === 'undefined') loadScript(ctx, 'js/ai_operation.js');
+    game.aiOperationManager = new (vm.runInContext('AIOperationManager', ctx))(game);
     assert.strictEqual(staffing.createNewLegionIfNeeded(3), true, '本国の他の直轄拠点で軍団を作れる');
     assert.strictEqual(assigned, 1);
     assert.strictEqual(direct[0].legionId, 0, '最も有利な候補でも本拠地は絶対に配分しない');
@@ -20565,9 +20570,10 @@ test('r465 国主の居城陥落では捕縛後も旧国主の軍団を解散し
         getClan: id => clans.find(c => c.id === id),
         getBusho: id => id === 10 ? lord : null,
         getClanBushos: () => [],
-        aiOperationManager: { operations: {}, clearLegionPlanning() {} },
         kunishuSystem: { applyRelationDropOnCastleCapture() {} }
     };
+    loadScript(ctx, 'js/ai_operation.js');
+    game.aiOperationManager = new (vm.runInContext('AIOperationManager', ctx))(game);
     const manager = new Manager(game);
     // 第5引数はこの合戦での旧城主。城のcastellanIdは捕縛時に消えていてもよい。
     manager.changeOwner(captured, 9, false, 0, 10);
@@ -20599,8 +20605,10 @@ test('所有変更の旧軍団・旧勢力存続判定は全件抽出せず正�
                 getBusho: id => id === 10 ? commander : null,
                 kunishuSystem: { applyRelationDropOnCastleCapture() { relations++; } } };
             const manager = new Manager(game);
-            manager.decreaseLoyaltyOnCastleLost = id => { assert.strictEqual(id, 1); lost++; };
-            manager.increaseLoyaltyOnCastleGained = id => { assert.strictEqual(id, 9); gained++; };
+            manager._applyCastleOwnershipLoyaltyChange = (id, delta) => {
+                if (delta === -3) { assert.strictEqual(id, 1); lost++; }
+                else { assert.strictEqual(delta, 3); assert.strictEqual(id, 9); gained++; }
+            };
             manager.changeOwner(captured, 9, isEvent);
             assert.strictEqual(captured.ownerClan, 9);
             assert.strictEqual(clans[0].homeCastleId, 0);
@@ -20612,7 +20620,48 @@ test('所有変更の旧軍団・旧勢力存続判定は全件抽出せず正�
             assert.strictEqual(lost, !isEvent && remaining.length ? 1 : 0);
             assert.strictEqual(gained, isEvent ? 0 : 1);
             assert.strictEqual(relations, isEvent ? 0 : 1);
-            assert.strictEqual(scans, expectedDisband ? 1 : 0, '存続判定の全件抽出は不要。実際の解散処理だけは別途走査する');
+            assert.strictEqual(scans, 0, '存続判定・解散とも不要な拠点配列を作らない');
+        }
+    }
+});
+
+test('落城・獲得の忠誠変動は現役家臣だけに適用し共有名簿と上限下限を維持する', () => {
+    const ctx = createContext();
+    loadScript(ctx, 'js/config.js');
+    loadScript(ctx, 'js/constants.js');
+    loadScript(ctx, 'js/castle_manager.js');
+    loadScript(ctx, 'js/models.js');
+    const Manager = vm.runInContext('CastleManager', ctx);
+    for (const isEvent of [false, true]) {
+        for (const hasRemaining of [false, true]) {
+            const lost = [0, 2, 50, 98, 100].map(loyalty => ({status:'active', loyalty}));
+            const gained = [0, 2, 50, 98, 100].map(loyalty => ({status:'active', loyalty}));
+            for (const roster of [lost, gained]) {
+                roster.push({status:'active', isDaimyo:true, loyalty:100},
+                    ...['dead','unborn','ronin','prisoner'].map(status => ({status, loyalty:50})));
+                Object.freeze(roster);
+            }
+            const Castle = vm.runInContext('Castle', ctx);
+            const castle = new Castle({id:1, ownerClan:1, legionId:0});
+            // 復元・初期読込でも所有者IDはモデルで数値化される。
+            const castles = [castle, ...(hasRemaining ? [new Castle({id:2, ownerClan:'1', legionId:0})] : [])];
+            let survivalScans = 0;
+            castles.some = function(...args) {
+                survivalScans++;
+                return Array.prototype.some.apply(this, args);
+            };
+            const clans = [{id:1}, {id:9}];
+            const queries = [];
+            new Manager({castles, clans, legions:[], getClan:id=>clans.find(c=>c.id===id),
+                getClanBushos(id) { queries.push(id); return id===1 ? lost : gained; },
+                kunishuSystem:{applyRelationDropOnCastleCapture(){}}}).changeOwner(castle,9,isEvent);
+            assert.deepStrictEqual(lost.map(b=>b.loyalty), !isEvent && hasRemaining
+                ? [0,0,47,95,97,100,50,50,50,50] : [0,2,50,98,100,100,50,50,50,50]);
+            assert.deepStrictEqual(gained.map(b=>b.loyalty), isEvent
+                ? [0,2,50,98,100,100,50,50,50,50] : [3,5,53,100,100,100,50,50,50,50]);
+            assert.deepStrictEqual(queries, isEvent ? [] : hasRemaining ? [1,9] : [9]);
+            assert.strictEqual(!!clans[0].isDestroyed, !hasRemaining);
+            assert.strictEqual(survivalScans, 1, '旧勢力の滅亡判定と忠誠低下判定は残存拠点を二重走査しない');
         }
     }
 });
@@ -25828,7 +25877,6 @@ test('r544 AI出陣直前も商人勢力の鎮圧可否を専門部署で再確�
         turnManager: {captureTurnFlowGeneration: () => 1, isTurnFlowGenerationCurrent: () => true},
         updateClanPrestige: () => {}, getBusho: () => general, getCastle: () => castle, getCastleBushos:()=>[general],
         aiStaffing: {relocateDaimyo: () => false}, affiliationSystem: {appointAIGunshi() {}},
-        aiOperationManager: {operations, canUseAsAttackBase: () => true, async generateOperation() {newPlans++;}},
         kunishuSystem: {
             getKunishu: () => merchant,
             getSubjugationEligibility: (k) => ({eligible: k.ideology !== '商人', targetCastle: castle})
@@ -25836,20 +25884,40 @@ test('r544 AI出陣直前も商人勢力の鎮圧可否を専門部署で再確�
         getProvince: () => null,
         finishTurn() {finishes++;}
     };
+    loadScript(ctx, 'js/ai_operation.js');
+    game.aiOperationManager = new (vm.runInContext('AIOperationManager', ctx))(game);
+    game.aiOperationManager.operations = operations;
+    game.aiOperationManager.generateOperation = async () => { newPlans++; };
     const ai = new (vm.runInContext('AIEngine', ctx))(game);
     ai.executeKunishuSubjugateAI = () => {dispatches++;};
     ai.execInternalAffairs = async () => {};
+    const invalid = operations[1][0];
     await ai.execAI(castle);
     assert.strictEqual(dispatches, 0, '商人勢力を鎮圧へ渡さない');
     assert.strictEqual(newPlans, 1, '実行前に不適格化した攻撃作戦を再立案する');
     assert.strictEqual(finishes, 1, '不適格ならその拠点ターンは通常どおり完了する');
 
+    assert.strictEqual(operations[1][0], undefined);
+    assert.strictEqual(invalid.status, '実行中', '中止は完了扱いにしない');
     merchant.ideology = '地縁';
     operations[1][0] = {type: '攻撃', status: '実行中', stagingBase: 10, isKunishuTarget: true, targetId: 901, requiredForce: 500, requiredRice: 1000};
+    const valid = operations[1][0];
+    const planning = game.aiOperationManager;
+    const other = {type: '内政'};
+    operations[1][2] = other;
+    planning.draftBases[1] = {0: 10};
+    planning.grandObjectives[1] = {0: {type: '国内平定'}};
+    planning.historyOwnedCastles[1] = [10];
     await ai.execAI(castle);
     assert.strictEqual(dispatches, 1, '鎮圧可能な諸勢力への通常攻撃は維持する');
     assert.strictEqual(newPlans, 1, '有効な攻撃を勝手に再立案しない');
     assert.strictEqual(finishes, 1, '出陣準備への引き渡し中にAIターンを二重終了しない');
+    assert.strictEqual(valid.status, '完了');
+    assert.strictEqual(operations[1][0], undefined);
+    assert.strictEqual(operations[1][2], other);
+    assert.strictEqual(planning.draftBases[1][0], 10);
+    assert.strictEqual(planning.grandObjectives[1][0].type, '国内平定');
+    assert.strictEqual(planning.historyOwnedCastles[1][0], 10);
 });
 
 // 月初AIは処理対象外の勢力に待機を積まず、存続勢力だけ従来の描画・失効境界を維持する。
@@ -30303,7 +30371,19 @@ test('r618 AI軍団新設は新国主と随伴予定者を移した後の留守�
     escort.arrivalTurn = appointedTurn - 4;
     escort.stayHistory = [];
     const oldEscortCastleId = escort.castleId;
+    if (vm.runInContext('typeof AIOperationManager', ctx) === 'undefined') loadScript(ctx, 'js/ai_operation.js');
+    game.aiOperationManager = new (vm.runInContext('AIOperationManager', ctx))(game);
+    const planning = game.aiOperationManager;
+    planning.operations = { 1: { 0: {} }, 2: { 0: {} } };
+    planning.grandObjectives = { 1: { 0: {} } };
+    planning.draftBases = { 1: { 0: 73 } };
+    planning.historyOwnedCastles = { 1: [73] };
     assert.strictEqual(staffing.createNewLegionIfNeeded(1), true, '留守居のいる武将は従来どおり新国主になれる');
+    assert.strictEqual(planning.operations[1], undefined);
+    assert.ok(planning.operations[2]);
+    assert.ok(planning.grandObjectives[1]);
+    assert.strictEqual(planning.draftBases[1][0], 73);
+    assert.strictEqual(planning.historyOwnedCastles[1][0], 73);
     assert.strictEqual(ikeda.arrivalTurn, appointedTurn, '新国主は転任月から新城滞在を計算する');
     assert.ok(ikeda.stayHistory.some(h => h.castleId === oldIkedaCastleId && h.end === appointedTurn),
         '移転元での5か月の在城歴が派閥判定に残る');
@@ -32136,9 +32216,11 @@ test('r643 AIは出撃不能の作戦で同盟・従属を破棄せず、兵力�
         affiliationSystem:{appointAIGunshi(){}},finishTurn(){},
         diplomacyManager:{getAIBreakScoreForAttack:()=>1,applyBreakAlliancePenalty:()=>{breaks++;return {becameHostile:true};},
             resolveBreakAllianceConsequences:async()=>{}},
-        aiOperationManager:{operations:{2:{0:op}},canUseAsAttackBase:()=>true},
         warPreparationController:{checkReinforcementAndStartWar(){wars++;}}
     };
+    loadScript(ctx, 'js/ai_operation.js');
+    game.aiOperationManager = new (vm.runInContext('AIOperationManager', ctx))(game);
+    game.aiOperationManager.operations = {2:{0:op}};
     const ai=new (vm.runInContext('AIEngine',ctx))(game);
     ai.execInternalAffairs=async()=>{domestic++;};
     await ai.execAI(castle);
@@ -32155,6 +32237,9 @@ test('r643 AIは出撃不能の作戦で同盟・従属を破棄せず、兵力�
     await ai.execAI(castle);
     assert.strictEqual(breaks,1,'出撃可能時は従来の断交処理を行う');
     assert.strictEqual(wars,1,'出撃可能時は実際に開戦する');
+    assert.strictEqual(op.status, '完了');
+    assert.strictEqual(game.aiOperationManager.operations[2][0], undefined);
+    assert.ok(game.aiOperationManager.operations[2], '空になった勢力の作戦辞書は従来どおり維持');
 });
 
 
@@ -32191,10 +32276,12 @@ test('r644 AIは進軍不能・大雪では断交せず、大雪解除時だけ�
         affiliationSystem:{appointAIGunshi(){}},finishTurn(){},
         diplomacyManager:{getAIBreakScoreForAttack:()=>1,applyBreakAlliancePenalty:()=>{breaks++;return {becameHostile:true};},
             resolveBreakAllianceConsequences:async()=>{}},
-        aiOperationManager:{operations:{2:{0:makeOp()}},canUseAsAttackBase:()=>true,
-            generateOperation:async()=>{generated++;}},
         warPreparationController:{checkReinforcementAndStartWar(){wars++;}}
     };
+    loadScript(ctx, 'js/ai_operation.js');
+    game.aiOperationManager = new (vm.runInContext('AIOperationManager', ctx))(game);
+    game.aiOperationManager.operations = {2:{0:makeOp()}};
+    game.aiOperationManager.generateOperation = async () => { generated++; };
     const ai = new (vm.runInContext('AIEngine',ctx))(game);
     ai.execInternalAffairs=async()=>{domestic++;};
     reachable=false;
@@ -32258,10 +32345,12 @@ test('r645 AIは同盟破棄後に通行不能となる経路では外交を維�
         affiliationSystem:{appointAIGunshi(){}},finishTurn(){},
         diplomacyManager:{getAIBreakScoreForAttack:()=>1,applyBreakAlliancePenalty:()=>{breaks++;targetRelation='敵対';return{becameHostile:true}},
             resolveBreakAllianceConsequences:async()=>{},isNonAggression:status=>ctx.DiplomacyRules.isProtectedFromImmediateAttack(status)},
-        aiOperationManager:{operations:{2:{0:operation()}},canUseAsAttackBase:()=>true,
-            generateOperation:async()=>{replans++;}},
         warPreparationController:{checkReinforcementAndStartWar(){wars++;}}
     };
+    loadScript(ctx, 'js/ai_operation.js');
+    game.aiOperationManager = new (vm.runInContext('AIOperationManager', ctx))(game);
+    game.aiOperationManager.operations = {2:{0:operation()}};
+    game.aiOperationManager.generateOperation = async () => { replans++; };
     const ai=new AI(game);
     ai.execInternalAffairs=async()=>{domestic++};
     assert.strictEqual(MapGraph.isReachable(game,castle,target,2),true,'同盟下では中間の相手城を通過できる');
@@ -39629,7 +39718,19 @@ test('A-115 最終拠点陥落後の複数家臣の浪人化は派閥・UIを一
     game.affiliationSystem.updateCastleLord=()=>{};
     game.lifeSystem._captureLifeFlowContext=()=>({});
     game.lifeSystem._isLifeFlowCurrent=()=>true;
+    loadScript(ctx, 'js/ai_operation.js');
+    const planning = game.aiOperationManager = new (vm.runInContext('AIOperationManager',ctx))(game);
+    planning.operations = { 1: {0:{}}, 2: {0:{}} };
+    planning.grandObjectives = { 1: {0:{}}, 2: {0:{}} };
+    planning.draftBases = { 2: {0:10} };
+    planning.historyOwnedCastles = { 2: [10] };
     await game.lifeSystem.checkClanExtinction(2,'no_castle',1);
+    assert.strictEqual(planning.operations[2], undefined);
+    assert.strictEqual(planning.grandObjectives[2], undefined);
+    assert.ok(planning.operations[1]);
+    assert.ok(planning.grandObjectives[1]);
+    assert.strictEqual(planning.draftBases[2][0],10);
+    assert.strictEqual(planning.historyOwnedCastles[2][0],10);
     assert.deepStrictEqual(members.map(b=>b.clan),[0,0,0]);
     assert.deepStrictEqual(members.map(b=>b.status),['ronin','ronin','ronin']);
     assert.strictEqual(factionUpdates,1,'家臣全員の所属が確定した後だけ派閥を更新する');
@@ -41197,6 +41298,8 @@ test('r808 AI国主新設は転任途中の仮城主任命履歴と重複描画�
     const staffing=new Staff(game);
     staffing._hasPotentialEnemyNeighbor=()=>true;
     game.castleManager = new (vm.runInContext('CastleManager', ctx))(game);
+    if (vm.runInContext('typeof AIOperationManager', ctx) === 'undefined') loadScript(ctx, 'js/ai_operation.js');
+    game.aiOperationManager = new (vm.runInContext('AIOperationManager', ctx))(game);
     const created=staffing.createNewLegionIfNeeded(4);
     assert.strictEqual(created,true,'正常な8直轄城と前線を持つAIの軍団新設は成立する');
     assert.strictEqual(candidate.isCommander,true);
@@ -48370,7 +48473,10 @@ test('r1018 AI出撃直前は現存主家の最新不可侵を再確認し、第
         turnManager:{captureTurnFlowGeneration:()=>1,isTurnFlowGenerationCurrent:()=>true},
         updateClanPrestige(){},getCastleBushos:()=>[general],getProvince:()=>null,getCurrentTurnId:()=>123,
         ui:{showDialog(){},log(){}},aiStaffing:{relocateDaimyo:()=>false},affiliationSystem:{appointAIGunshi(){}},finishTurn(){},
-        aiOperationManager:{operations:{1:{0:makeOp()}},canUseAsAttackBase:()=>true,generateOperation:async()=>{replans++;}}});
+        });
+    game.aiOperationManager = new (vm.runInContext('AIOperationManager', ctx))(game);
+    game.aiOperationManager.operations = {1:{0:makeOp()}};
+    game.aiOperationManager.generateOperation = async () => { replans++; };
     const ai=new (vm.runInContext('AIEngine',ctx))(game);game.aiEngine=ai;
     ai.execInternalAffairs=async()=>{domestic++;};ai.executeAttack=()=>{wars++;};
     dm.applyBreakAlliancePenalty=(a,b)=>{breaks++;set(a,b,'敵対',0);return {becameHostile:true};};
@@ -50232,6 +50338,263 @@ test('四半期城主再選考は未登場・無領地を除き勢力順と乱�
     assert.strictEqual(unrelatedStatusReads,0,'無領地勢力の人物状態を取得しない');
 });
 
+
+test('拠点所有変更の攻撃・調略作戦整理は作戦管理へ委譲し予備目標と進捗を維持する', () => {
+    const ctx = createContext();
+    loadScript(ctx, 'js/castle_manager.js');
+    loadScript(ctx, 'js/ai_operation.js');
+    const { CastleManager, AIOperationManager } = vm.runInContext('({CastleManager,AIOperationManager})', ctx);
+    const changed = {id:1, ownerClan:1, legionId:0};
+    const castles = [changed, {id:2,ownerClan:2}, {id:3,ownerClan:3}, {id:4,ownerClan:2}, {id:5,ownerClan:3}];
+    const game = {castles, clans:[], legions:[], getClan:()=>null, getCastle:id=>castles.find(c=>c.id===id)};
+    const manager = new AIOperationManager(game);
+    game.aiOperationManager = manager;
+    const target = (id,base,extra={})=>({targetId:id,isKunishuTarget:false,stagingBase:base,supportBase:null,
+        requiredForce:500,requiredRice:100,turnsRemaining:2,maxTurns:4,...extra});
+    const current = target(3,2);
+    const related = target(1,2);
+    const invalid = target(4,2);
+    const alternate = target(5,4,{turnsRemaining:0});
+    const switched = {type:'攻撃', ...related, attackTargets:[related,invalid,alternate], sabotageTargets:[{castleId:1},{castleId:3}]};
+    const retained = {type:'攻撃', ...current, turnsRemaining:1, attackTargets:[current,related]};
+    const kunishu = {type:'攻撃',...target(1,2,{isKunishuTarget:true})};
+    const unaffected = {type:'内政',sabotageTargets:[{castleId:3}]};
+    const sabotage = {type:'内政',sabotageTargets:[{castleId:1},{castleId:3}]};
+    manager.operations = {2:{0:switched,1:retained,2:{type:'攻撃',...target(3,1)},3:kunishu,
+        4:unaffected,5:sabotage,6:{type:'攻撃',...related,attackTargets:[related,invalid]},7:{type:'攻撃',...target(3,2,{supportBase:1})}}};
+    const original = manager.onCastleOwnerChanged;
+    let notified = 0;
+    manager.onCastleOwnerChanged = function(id) {
+        notified++;
+        assert.strictEqual(id,1);
+        assert.strictEqual(changed.ownerClan,2,'所有変更後に作戦を整理する');
+        return original.call(this,id);
+    };
+    new CastleManager(game).changeOwner(changed,2,true);
+    assert.strictEqual(notified,1);
+    assert.strictEqual(switched.targetId,5);
+    assert.strictEqual(switched.stagingBase,4);
+    assert.strictEqual(switched.status,'実行中');
+    assert.deepStrictEqual(Array.from(switched.attackTargets),[alternate]);
+    assert.deepStrictEqual(Array.from(switched.sabotageTargets,t=>t.castleId),[3]);
+    assert.strictEqual(retained.turnsRemaining,1);
+    assert.deepStrictEqual(Array.from(retained.attackTargets),[current]);
+    assert.strictEqual(manager.operations[2][2],undefined);
+    assert.strictEqual(manager.operations[2][3],kunishu,'諸勢力IDの一致だけでは削除しない');
+    assert.strictEqual(manager.operations[2][4],unaffected);
+    assert.deepStrictEqual(Array.from(sabotage.sabotageTargets,t=>t.castleId),[3]);
+    assert.strictEqual(manager.operations[2][6],undefined);
+    assert.strictEqual(manager.operations[2][7],undefined);
+});
+
+test('大名交代時の作戦白紙化は作戦管理が担当し、徴兵拠点と旧所領履歴は維持する', () => {
+    const ctx = createContext();
+    loadScript(ctx, 'js/life_system.js');
+    loadScript(ctx, 'js/ai_operation.js');
+    const Life = vm.runInContext('LifeSystem', ctx);
+    const Operations = vm.runInContext('AIOperationManager', ctx);
+    for (const isSuccession of [false, true]) {
+        const clan = { id: 1, name: '家', baseName: '家' };
+        const game = { clans: [clan], getClan: () => clan, ui: {renderMap() {}} };
+        const planning = game.aiOperationManager = new Operations(game);
+        const other = { 0: { type: '内政' } };
+        const objective = { 0: { targetId: 99 } };
+        planning.operations = { 1: { 0: {type: '攻撃'} }, 2: other };
+        planning.grandObjectives = { 1: { 0: {} }, 2: objective };
+        planning.draftBases = { 1: {0: 10} };
+        planning.historyOwnedCastles = { 1: [10] };
+        const life = new Life(game);
+        const old = { id: 1, clan: 1, leadership: 50, strength: 50, intelligence: 50, charm: 50 };
+        const successor = { ...old, id: 2, clanNameStr: '家' };
+        let calls = 0;
+        const invalidate = planning.invalidateClanPlanning.bind(planning);
+        planning.invalidateClanPlanning = (...args) => { calls++; return invalidate(...args); };
+        life.applyDaimyoChangeEffects(old, successor, [], isSuccession);
+        assert.strictEqual(calls, 1);
+        assert.strictEqual(planning.operations[1], undefined);
+        assert.strictEqual(planning.grandObjectives[1], undefined);
+        assert.strictEqual(planning.operations[2], other);
+        assert.strictEqual(planning.grandObjectives[2], objective);
+        assert.strictEqual(planning.draftBases[1][0], 10);
+        assert.strictEqual(planning.historyOwnedCastles[1][0], 10);
+    }
+});
+
+test('r1107 月次作戦は必要な大目標にだけ領土探索を行い、履歴と外交照会を維持する', async () => {
+    const ctx = createContext({setTimeout: resolve => resolve(), performance: {now: () => 0},
+        document: {body: {classList: {contains: () => true}}}});
+    loadScript(ctx, 'js/constants.js');
+    loadScript(ctx, 'js/map_graph.js');
+    loadScript(ctx, 'js/diplomacy.js');
+    loadScript(ctx, 'js/ai_operation.js');
+    const Graph = vm.runInContext('MapGraphService', ctx);
+    const Diplomacy = vm.runInContext('DiplomacyManager', ctx);
+    const Operations = vm.runInContext('AIOperationManager', ctx);
+    const original = Graph.getReachableTerritory;
+    const S = ctx.GameConstants.DiplomacyStatus;
+    const cases = [
+        {type: null, keep: false, searches: 0},
+        {type: '国内平定', domestic: true, keep: true, searches: 0},
+        {type: '国内平定', keep: false, searches: 0},
+        {type: '大名攻略', lost: true, keep: false, searches: 0},
+        {type: '大名攻略', achieved: true, keep: false, searches: 0},
+        {type: '大名攻略', friendly: true, keep: false, searches: 0},
+        ...['大名攻略', '地方統一', '国攻略', '反攻作戦'].flatMap(type => [
+            {type, keep: true, searches: 1}, {type, disconnected: true, keep: false, searches: 1}
+        ])
+    ];
+    for (const scenario of cases) {
+        let searches = 0;
+        Graph.getReachableTerritory = function(...args) { searches++; return original.apply(this, args); };
+        const clan = {id: 1, isDestroyed: false, diplomacyValue: scenario.friendly ? {2: {status: S.FRIENDLY}} : {}};
+        const enemy = {id: 2}, distant = {id: 3};
+        const castles = [
+            {id: 10, ownerClan: 1, legionId: 0, adjacentCastleIds: [11]},
+            {id: 11, ownerClan: 1, legionId: 0, adjacentCastleIds: scenario.disconnected ? [10] : [10, 20]},
+            {id: 20, ownerClan: scenario.achieved ? 1 : 2, legionId: 0, adjacentCastleIds: scenario.disconnected ? [] : [11]},
+            {id: 30, ownerClan: 3, legionId: 0, adjacentCastleIds: []}
+        ];
+        let ownedReads = 0, territoryFilters = 0;
+        const territory = castles.slice();
+        territory.filter = function(...args) { territoryFilters++; return Array.prototype.filter.apply(this, args); };
+        const relationReads = [], sequence = [];
+        const game = {phase: 'game', playerClanId: 99, clans: [clan], castles,
+            getClan: id => [clan, enemy, distant].find(c => c.id === id),
+            getClanCastles: id => { if (id === 1) ownedReads++; return castles.filter(c => c.ownerClan === id); },
+            getCastle: id => castles.find(c => c.id === id),
+            getRegionCastles: () => territory, getProvinceCastles: () => territory,
+            getRelation(a, b) { relationReads.push(b); return this.diplomacyManager.getRelation(a, b); },
+            kunishuSystem: {getKunishusInCastle: id => scenario.domestic && id === 10 ? [{getRelation: () => 0}] : [],
+                getSubjugationEligibility: () => ({eligible: true})}};
+        game.mapGraph = new Graph(game);
+        game.diplomacyManager = new Diplomacy(game);
+        const manager = new Operations(game);
+        manager.decreaseSentimentForHighTension = () => [];
+        manager.thinkMonthlyDiplomacy = () => {};
+        manager.generateOperation = async (id, no) => sequence.push(['generate', id, no]);
+        manager.selectDraftBase = (id, no, cs) => sequence.push(['draft', id, no, ...cs.map(c => c.id)]);
+        manager.historyOwnedCastles[1] = Array.from({length: 60}, () => [20, 30]);
+        if (scenario.type) manager.grandObjectives[1] = {0: {type: scenario.type,
+            targetClanId: 2, targetProvId: 1, targetRegionId: 1,
+            prevMyCastleCount: scenario.lost ? 3 : 2, turnCount: 8, historyTargetCount: [2]}};
+        await manager.processMonthlyOperations();
+        const tag = JSON.stringify(scenario);
+        assert.strictEqual(!!manager.grandObjectives[1][0], scenario.keep, tag);
+        if (scenario.keep) {
+            const count = ['地方統一', '国攻略', '反攻作戦'].includes(scenario.type) ? 2 : 1;
+            assert.strictEqual(manager.grandObjectives[1][0].turnCount, count < 2 ? 24 : 7, tag);
+            assert.deepStrictEqual(manager.grandObjectives[1][0].historyTargetCount, [2, count], tag);
+        }
+        const expectedOwned = scenario.achieved ? [10, 11, 20] : [10, 11];
+        assert.strictEqual(manager.historyOwnedCastles[1].length, 60, tag);
+        assert.deepStrictEqual(manager.historyOwnedCastles[1][0], expectedOwned, tag);
+        assert.deepStrictEqual(sequence, [['generate', 1, 0], ['draft', 1, 0, ...expectedOwned]], tag);
+        if (['地方統一', '国攻略'].includes(scenario.type)) {
+            assert.deepStrictEqual(relationReads, [2, 3, 2, 3], tag);
+            assert.strictEqual(territoryFilters, 0, '大目標の集計・到達判定に中間配列は不要');
+            assert.deepStrictEqual(Object.keys(clan.diplomacyValue), ['2', '3'], tag);
+        }
+        assert.strictEqual(searches, scenario.searches, `不要な領土探索 ${tag}`);
+        assert.strictEqual(ownedReads, scenario.type === '反攻作戦' ? 3 : 1, `所領一覧の二重取得 ${tag}`);
+    }
+    Graph.getReachableTerritory = original;
+});
+
+test('r1107 作戦診断は同一勢力の軍団間で勢力照会を共用する', () => {
+    const ctx = createContext();
+    loadScript(ctx, 'js/constants.js');
+    loadScript(ctx, 'js/ai_operation.js');
+    const clan = {id: 1, isDestroyed: false};
+    const legions = [{commanderId: 11}, {commanderId: 12}], queried = [];
+    const game = {legions, getClan: id => { queried.push(id); return id === 1 ? clan : undefined; },
+        getLegionByClanNo: (_id, no) => legions[no - 1],
+        getBusho: () => ({clan: 1, status: ctx.GameConstants.BushoStatus.ACTIVE})};
+    const manager = new (vm.runInContext('AIOperationManager', ctx))(game);
+    const op = {type: '内政', turnsRemaining: 1, maxTurns: 1};
+    manager.operations = {1: {0: op, 1: {...op}, 2: {...op}}, 2: {}};
+    manager.validateAllOperations();
+    assert.deepStrictEqual(Object.keys(manager.operations[1]), ['0', '1', '2']);
+    assert.deepStrictEqual(manager.operations[2], {});
+    assert.deepStrictEqual(queried, [1], '空辞書の照会は行わず、有効軍団間で勢力照会を共用');
+});
+
+test('地方・国の非友好兵力集計は残目標数と同じ外交判定を用いる', () => {
+    const ctx = createContext();
+    loadScript(ctx, 'js/constants.js');
+    loadScript(ctx, 'js/ai_operation.js');
+    const Operations = vm.runInContext('AIOperationManager', ctx);
+    const statuses = [null, '敵対', '普通', '友好', '同盟', '和睦', '支配', '従属'];
+    for (let shift = 0; shift < statuses.length; shift++) {
+        const castles = Array.from({length: 19}, (_, i) => ({id:i+1, ownerClan:i%9, soldiers:100+i*19}));
+        const reads = [];
+        const game = {getRegionCastles: () => castles, getProvinceCastles: () => castles,
+            getRelation: (_, owner) => { reads.push(owner); const status = statuses[(owner+shift)%statuses.length];
+                return status === null ? null : {status}; }};
+        const manager = new Operations(game);
+        const eligible = castles.filter(c => c.ownerClan !== 1 && (statuses[(c.ownerClan+shift)%statuses.length] === null ||
+            !ctx.DiplomacyRules.isFriendly(statuses[(c.ownerClan+shift)%statuses.length])));
+        const expectedReads = castles.filter(c => c.ownerClan !== 1).map(c => c.ownerClan);
+        assert.strictEqual(manager._sumNonFriendlyTerritorySoldiers(1, castles), eligible.reduce((sum,c)=>sum+c.soldiers,0));
+        assert.deepStrictEqual(reads.splice(0), expectedReads);
+        for (const type of ['地方統一','国攻略']) {
+            assert.strictEqual(manager._countGrandObjectiveTargets(1,type,1), eligible.length);
+            assert.deepStrictEqual(reads.splice(0), expectedReads);
+        }
+    }
+});
+
+test('AI鎮圧候補と国内平定の資格・智謀別攻撃調略上限を共通管理する', async () => {
+    let randomCalls = 0;
+    const math = Object.create(Math); math.random = () => { randomCalls++; return 0; };
+    const ctx = createContext({Math: math, document:{body:{classList:{contains:()=>true}}}, MainParams:{StartYear:1560,StartMonth:1}});
+    for (const source of ['js/constants.js','js/models.js','js/map_graph.js','js/kunishu_system.js','js/ai_operation.js']) loadScript(ctx,source);
+    const Manager = vm.runInContext('AIOperationManager',ctx), Kunishu = vm.runInContext('Kunishu',ctx);
+    const castles = [1,2,3].map(id=>({id,ownerClan:1,legionId:0,castellanId:id+100,provinceId:25,
+        soldiers:12000,defense:100,kokudaka:30,adjacentCastleIds:[...([1,2,3].filter(x=>x!==id)),id+10]}));
+    castles.push(...[11,12,13].map(id=>({id,ownerClan:2,legionId:0,provinceId:25,soldiers:500,defense:100,adjacentCastleIds:[id-10]})));
+    let intelligence=69, selectKunishu=false, filters=0;
+    const candidateLists=[], qualifications=[];
+    const game={castles,clans:[{id:1},{id:2}],provinces:[],playerClanId:99,year:1561,month:5,gameStartYear:1560,gameStartMonth:1,
+        getCastle:id=>castles.find(c=>c.id===id),getClanCastles:id=>castles.filter(c=>c.ownerClan===id),getBusho:id=>({id,isActionDone:false}),
+        getClanDaimyo:()=>({intelligence}),getRelation:()=>({status:'敵対'}),getCurrentTurnId:()=>20,
+        diplomacyManager:{isNonAggression:()=>false},aiEngine:{decideAttackTarget(base,_,targets){
+            candidateLists.push([base.id,...targets.map(t=>t.isKunishuTarget ? -t.kunishu.id : t.id)]);
+            const target=selectKunishu && base.id===1 ? targets.find(t=>t.isKunishuTarget) : targets.find(t=>t.id===base.id+10);
+            return {target,score:100-base.id,sendSoldiers:300,sendRice:300};
+        }}};
+    game.mapGraph=new (vm.runInContext('MapGraphService',ctx))(game);
+    const sys=game.kunishuSystem=new (vm.runInContext('KunishuSystem',ctx))(game);
+    const groups=[{id:50,sentiment:30},{id:51,sentiment:31},{id:52,sentiment:0,ideology:'商人'},
+        {id:53,sentiment:0,isDestroyed:true},{id:54,sentiment:0}].map(row=>new Kunishu({
+        ...row,castleId:1,name:`諸勢力${row.id}`,soldiers:100,defense:0,daimyoRelations:{1:{sentiment:row.sentiment}}}));
+    sys.setKunishuData(groups);
+    const getCandidates=sys.getKunishusInCastle.bind(sys);
+    sys.getKunishusInCastle=id=>{const result=getCandidates(id);result.filter=function(fn){filters++;return Array.prototype.filter.call(this,fn);};return result;};
+    const eligibility=sys.getSubjugationEligibility.bind(sys);
+    sys.getSubjugationEligibility=(k,clanId,origin,connected)=>{qualifications.push([k.id,origin.id]);return eligibility(k,clanId,origin,connected);};
+    const manager=new Manager(game);manager.operations[1]={};manager.grandObjectives[1]={0:{type:'国内平定'}};
+    manager.getOperationLogInfo=()=>({clanName:'甲家',commanderName:'甲',grandObjStr:'国内平定'});
+    assert.strictEqual(manager._countPacificationTargets(1,castles.slice(0,3)),2);
+    assert.deepStrictEqual(qualifications.splice(0),[[50,1],[52,1],[54,1]]);
+    for (const [value,limit] of [[69,1],[70,2],[89,2],[90,3]]) {
+        intelligence=value; selectKunishu=false; randomCalls=0;
+        await manager.generateOperation(1,0);
+        const op=manager.operations[1][0];
+        assert.strictEqual(op.type,'攻撃');
+        assert.deepStrictEqual(Array.from(op.attackTargets,t=>t.targetId),[11,12,13].slice(0,limit));
+        assert.deepStrictEqual(Array.from(op.sabotageTargets,t=>t.castleId),[11,12,13].slice(0,limit));
+        assert.strictEqual(randomCalls,1);
+    }
+    selectKunishu=true;randomCalls=0; await manager.generateOperation(1,0);
+    assert.strictEqual(manager.operations[1][0].isKunishuTarget,true);
+    assert.strictEqual(manager.operations[1][0].targetId,50);
+    assert.deepStrictEqual(Array.from(manager.operations[1][0].sabotageTargets,t=>t.castleId),[12,13]);
+    assert.strictEqual(randomCalls,1);
+    assert.strictEqual(candidateLists.length,15);
+    assert.ok(candidateLists.every(row=>JSON.stringify(row.slice(-2))==='[-50,-54]'),'敵対境界・商人除外・壊滅除外・候補順を維持');
+    assert.deepStrictEqual(qualifications,Array.from({length:5},()=>[1,2,3].flatMap(id=>[50,52,54].map(k=>[k,id]))).flat());
+    assert.strictEqual(filters,0,'鎮圧資格の追加抽出配列は不要');
+});
 
 Promise.all(pendingTests).then(() => {
     console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);

@@ -1565,17 +1565,9 @@ class LifeSystem {
     // ==========================================
     // ★変更：4つ目の枠に「isSuccession（生前退位かどうか）」の目印を受け取れるようにしました
     applyDaimyoChangeEffects(oldDaimyo, successor, messages, isSuccession = false) {
-        // ★当主交代があったら、今まで進めていた作戦（攻撃準備など）を一旦キャンセルして白紙に戻します！
-        if (this.game.aiOperationManager) {
-            if (this.game.aiOperationManager.operations[oldDaimyo.clan]) {
-                delete this.game.aiOperationManager.operations[oldDaimyo.clan];
-            }
-            // ★追加：長期的な「大目標（方針）」も白紙に戻して、新当主で考え直させます！
-            if (this.game.aiOperationManager.grandObjectives && this.game.aiOperationManager.grandObjectives[oldDaimyo.clan]) {
-                delete this.game.aiOperationManager.grandObjectives[oldDaimyo.clan];
-            }
-        }
-        
+        // 新当主の下で作戦と長期目標を再立案する。
+        this.game.aiOperationManager?.invalidateClanPlanning(oldDaimyo.clan, { resetObjectives: true });
+
         // ★新旧大名の能力比較と、忠誠・民忠への影響！
         const oldTotal = oldDaimyo.leadership + oldDaimyo.strength + (oldDaimyo.politics || 0) + (oldDaimyo.diplomacy || 0) + oldDaimyo.intelligence + oldDaimyo.charm;
         const newTotal = successor.leadership + successor.strength + (successor.politics || 0) + (successor.diplomacy || 0) + successor.intelligence + successor.charm;
@@ -1865,15 +1857,8 @@ class LifeSystem {
             // ==========================================
             // ★修正：メッセージを出す「前」に、武将や城の処理を終わらせます！
 
-            // ★追加：滅亡した大名家の作戦や大目標のデータが残らないように綺麗にお掃除します！
-            if (this.game.aiOperationManager) {
-                if (this.game.aiOperationManager.operations[clanId]) {
-                    delete this.game.aiOperationManager.operations[clanId];
-                }
-                if (this.game.aiOperationManager.grandObjectives && this.game.aiOperationManager.grandObjectives[clanId]) {
-                    delete this.game.aiOperationManager.grandObjectives[clanId];
-                }
-            }
+            // 滅亡した大名家の作戦と長期目標を破棄する。
+            this.game.aiOperationManager?.invalidateClanPlanning(clanId, { resetObjectives: true });
 
             // もし残っている武将がいたら、全員「浪人」にします
             // 捕虜当主の処断中に後継者不在で滅亡した場合も、処遇待ちの捕虜は

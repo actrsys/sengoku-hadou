@@ -58,6 +58,80 @@ class AIOperationManager {
         clearFrom(this.grandObjectives);
     }
 
+    // 軍団新設では作戦だけ、大名交代・滅亡では大目標も白紙に戻す。
+    // 徴兵拠点・旧所領履歴は従来の存続条件に従い、ここでは破棄しない。
+    invalidateClanPlanning(clanId, { resetObjectives = false } = {}) {
+        delete this.operations[clanId];
+        if (resetObjectives) delete this.grandObjectives[clanId];
+    }
+
+    // 単一作戦の終了。軍団の大目標・徴兵拠点・他の作戦は保持する。
+    // 出撃処理が参照していた作戦には従来どおり完了状態を記録する。
+    retireOperation(clanId, legionId, completedOperation = null) {
+        if (completedOperation) completedOperation.status = '完了';
+        delete this.operations[clanId][legionId];
+    }
+
+    // 所有変更に関係する攻撃・調略目標を整理する。所有変更側は作戦データを書き換えない。
+    onCastleOwnerChanged(castleId) {
+        if (!this.operations) return;
+        const usesCastle = target => (target.isKunishuTarget === false && target.targetId === castleId)
+            || target.stagingBase === castleId || target.supportBase === castleId;
+        for (const clanIdStr in this.operations) {
+            const clanId = Number(clanIdStr);
+            const opDict = this.operations[clanId];
+            for (const legionIdStr in opDict) {
+                const legionId = Number(legionIdStr);
+                const op = opDict[legionId];
+                const hasAttackTargets = op.type === '攻撃' && op.attackTargets?.length > 0;
+                const attackRelated = op.type === '攻撃' && (hasAttackTargets
+                    ? op.attackTargets.some(usesCastle) : usesCastle(op));
+                const sabotageRelated = op.sabotageTargets?.some(t => t.castleId === castleId);
+                if (!attackRelated && !sabotageRelated) continue;
+
+                if (op.sabotageTargets?.length > 0) {
+                    op.sabotageTargets = op.sabotageTargets.filter(t => t.castleId !== castleId);
+                }
+                if (op.type !== '攻撃') continue;
+                if (!hasAttackTargets) {
+                    if (attackRelated) this.retireOperation(clanId, legionId);
+                    continue;
+                }
+
+                op.attackTargets = op.attackTargets.filter(t => !usesCastle(t));
+                let foundValid = false;
+                while (op.attackTargets.length > 0) {
+                    const next = op.attackTargets[0];
+                    // 現行目標が残っていれば準備の進捗をそのまま維持する。
+                    if (next.targetId === op.targetId && next.isKunishuTarget === op.isKunishuTarget
+                        && next.stagingBase === op.stagingBase) {
+                        foundValid = true;
+                        break;
+                    }
+                    const targetCastle = next.isKunishuTarget ? null : this.game.getCastle(next.targetId);
+                    const stagingCastle = this.game.getCastle(next.stagingBase);
+                    const isTargetOk = next.isKunishuTarget || (targetCastle && targetCastle.ownerClan !== clanId);
+                    const isBaseOk = stagingCastle && stagingCastle.ownerClan === clanId;
+                    if (isTargetOk && isBaseOk) {
+                        foundValid = true;
+                        op.targetId = next.targetId;
+                        op.isKunishuTarget = next.isKunishuTarget;
+                        op.stagingBase = next.stagingBase;
+                        op.supportBase = next.supportBase;
+                        op.requiredForce = next.requiredForce;
+                        op.requiredRice = next.requiredRice;
+                        op.turnsRemaining = next.turnsRemaining;
+                        op.maxTurns = next.maxTurns;
+                        op.status = next.turnsRemaining <= 0 ? '実行中' : '準備中';
+                        break;
+                    }
+                    op.attackTargets.shift();
+                }
+                if (!foundValid) this.retireOperation(clanId, legionId);
+            }
+        }
+    }
+
     // 出撃元の操作・委任設定は作戦策定と実行直前で同じ判定を使う。
     // 他家AIの委任UI設定は判断に用いず、プレイヤーの直轄城はAIの出撃元にしない。
     canUseAsAttackBase(castle) {
@@ -76,7 +150,7 @@ class AIOperationManager {
         if (!op || op.type !== '攻撃') return true;
         if (!this.game.legionPolicySystem || this.game.legionPolicySystem.isOperationAllowed(clanId, legionId, op)) return true;
 
-        delete this.operations[clanId][legionId];
+        this.retireOperation(clanId, legionId);
         const logInfo = this.getOperationLogInfo(clanId, legionId);
         console.log(`${logInfo.clanName} (軍団長: ${logInfo.commanderName}) の攻撃作戦を、評定方針に従って中止しました。`);
         return false;
@@ -150,6 +224,12 @@ class AIOperationManager {
         return ordered;
     }
 
+    // AIの国内平定進捗と攻撃立案は同じ敵対・鎮圧資格を使う。
+    _isHostileSubjugationTarget(kunishu, clanId, originCastle, connectedCastleIds) {
+        return window.DiplomacyRules.isHostile(window.DiplomacyRules.getBasicStatusForSentiment(kunishu.getRelation(clanId)))
+            && this.game.kunishuSystem.getSubjugationEligibility(kunishu, clanId, originCastle, connectedCastleIds).eligible;
+    }
+
     // 国内平定の進捗は「攻撃可能な諸勢力」の数を示す。
     // 出撃元にいる候補だけを数えるので、接続領域はその拠点自身で十分。
     // 鎮圧可否（商人・壊滅・到達条件）はKunishuSystemを唯一の正本とする。
@@ -160,8 +240,7 @@ class AIOperationManager {
             const connectedCastleIds = new Set([Number(castle.id)]);
             const candidates = kunishuSystem.getKunishusInCastle(castle.id);
             for (const kunishu of candidates) {
-                if (window.DiplomacyRules.isHostile(window.DiplomacyRules.getBasicStatusForSentiment(kunishu.getRelation(clanId)))
-                    && kunishuSystem.getSubjugationEligibility(kunishu, clanId, castle, connectedCastleIds).eligible) {
+                if (this._isHostileSubjugationTarget(kunishu, clanId, castle, connectedCastleIds)) {
                     count++;
                 }
             }
@@ -176,6 +255,17 @@ class AIOperationManager {
         return !rel || !window.DiplomacyRules.isFriendly(rel.status);
     }
 
+    // 地方・国の兵力評価は残目標数と同じ非友好判定を用いる。照会順も維持する。
+    _sumNonFriendlyTerritorySoldiers(clanId, castles) {
+        let soldiers = 0;
+        for (const castle of castles) {
+            if (castle.ownerClan !== clanId && this._isNonFriendlyObjectiveOwner(clanId, castle.ownerClan)) {
+                soldiers += castle.soldiers;
+            }
+        }
+        return soldiers;
+    }
+
     _countGrandObjectiveTargets(clanId, objectiveType, targetId, legionCastles = []) {
         if (objectiveType === '大名攻略') {
             return this.game.getClanCastles(targetId).length;
@@ -183,8 +273,11 @@ class AIOperationManager {
         if (objectiveType === '地方統一' || objectiveType === '国攻略') {
             const castles = objectiveType === '地方統一'
                 ? this.game.getRegionCastles(targetId) : this.game.getProvinceCastles(targetId);
-            return castles.filter(c => c.ownerClan !== clanId &&
-                this._isNonFriendlyObjectiveOwner(clanId, c.ownerClan)).length;
+            let count = 0;
+            for (const castle of castles) {
+                if (castle.ownerClan !== clanId && this._isNonFriendlyObjectiveOwner(clanId, castle.ownerClan)) count++;
+            }
+            return count;
         }
         if (objectiveType === '反攻作戦') {
             const pastOwnedIds = this.getPastOwnedCastleIds(clanId);
@@ -260,15 +353,17 @@ class AIOperationManager {
                 continue;
             }
 
-            for (const legionIdStr of Object.keys(clanOps)) {
+            const legionKeys = Object.keys(clanOps);
+            if (legionKeys.length === 0) continue;
+            // 同期診断中は勢力自体を変更しない。軍団ごとに同じ勢力を検索しない。
+            const clan = typeof this.game.getClan === 'function'
+                ? this.game.getClan(clanId)
+                : this.game.clans.find(c => Number(c.id) === clanId);
+            for (const legionIdStr of legionKeys) {
                 const legionId = Number(legionIdStr);
                 const op = clanOps[legionId];
                 let isInvalid = false;
                 let invalidReason = '';
-
-                const clan = typeof this.game.getClan === 'function'
-                    ? this.game.getClan(clanId)
-                    : this.game.clans.find(c => Number(c.id) === clanId);
 
                 if (!clan || clan.id === 0 || clan.isDestroyed) {
                     isInvalid = true;
@@ -378,7 +473,9 @@ class AIOperationManager {
             if (!this.historyOwnedCastles[clan.id]) this.historyOwnedCastles[clan.id] = [];
             
             // 現在の所持拠点を調べてリストの先頭に追加します
-            const currentCastleIds = this.game.getClanCastles(clan.id).map(c => c.id);
+            // 履歴と直後の軍団別集計は、同じ同期区間の所領一覧を共用する。
+            const myCastles = this.game.getClanCastles(clan.id);
+            const currentCastleIds = myCastles.map(c => c.id);
             this.historyOwnedCastles[clan.id].unshift(currentCastleIds);
             
             // もし記憶が60ヶ月分を超えたら、一番古い記憶（最後尾）を消します
@@ -393,7 +490,6 @@ class AIOperationManager {
                 this.draftBases[clan.id] = {};
             }
 
-            const myCastles = this.game.getClanCastles(clan.id);
             // ★修正：数値の0と文字の"0"が混ざって重複しないように、必ず数値(Number)に統一します！
             const legionIds = [...new Set(myCastles.map(c => Number(c.legionId || 0)))]
                 .filter(legionId => legionId === 0 || this.isActiveLegion(clan.id, legionId));
@@ -425,19 +521,7 @@ class AIOperationManager {
                 // ★追加：プレイヤー大名家で、かつ直轄（ID0）の場合は、勝手に作戦を立てないようにスキップします！
                 if (isPlayerClan && legionId === 0) continue;
 
-                // ★変更：新しく一元化した共通魔法を使って、自軍団の領土から直接攻撃できる敵拠点のリストを作ります！
-                const reachableEnemyCastleIds = new Set();
                 const myLegionCastles = castlesByLegionId.get(legionId) || [];
-                const visitedForRoute = new Set();
-                
-                myLegionCastles.forEach(myC => {
-                    if (!visitedForRoute.has(myC.id)) {
-                        // isLegionOnlyを「true」にして、自軍団のみに絞ります
-                        const territory = MapGraphService.getReachableTerritory(this.game, myC, true);
-                        territory.myCastles.forEach(c => visitedForRoute.add(c.id));
-                        territory.enemyCastles.forEach(c => reachableEnemyCastleIds.add(c.id));
-                    }
-                });
 
                 // ★ここから追加：方針のカウントと成果チェック
                 if (!this.grandObjectives) this.grandObjectives = {};
@@ -458,107 +542,55 @@ class AIOperationManager {
                         const currentTargetCount = this._countGrandObjectiveTargets(
                             clan.id, grandObj.type, objectiveTargetId, myLegionCastles);
 
-                        let shouldCancel = false;
-
-                       // ターゲット拠点が0になったら達成として消去
-                        if (currentTargetCount === 0 && (grandObj.type === '大名攻略' || grandObj.type === '地方統一' || grandObj.type === '国攻略' || grandObj.type === '反攻作戦' || grandObj.type === '国内平定')) {
-                            shouldCancel = true;
+                        const needsTerritoryRoute = grandObj.type === '大名攻略' || grandObj.type === '地方統一'
+                            || grandObj.type === '国攻略' || grandObj.type === '反攻作戦';
+                        // 達成済み・友好化済みの目標には到達探索が不要。国内平定は別の資格判定を使う。
+                        let shouldCancel = currentTargetCount === 0 && (needsTerritoryRoute || grandObj.type === '国内平定');
+                        if (!shouldCancel && grandObj.type === '大名攻略') {
+                            shouldCancel = !this._isNonFriendlyObjectiveOwner(clan.id, grandObj.targetClanId);
                         }
 
-                        if (!shouldCancel && grandObj.type === '大名攻略') {
-                            const targetClanId = grandObj.targetClanId;
-                            const rel = this.game.getRelation(clan.id, targetClanId);
-                            // 友好的になっていたら消去
-                            if (rel && window.DiplomacyRules.isFriendly(rel.status)) {
-                                shouldCancel = true;
-                            } else {
-                                // ★変更：MapGraphService.isReachableを使わず、自領から直接攻撃できるか判定します
-                                const targetCastles = this.game.getClanCastles(targetClanId);
-                                
+                        if (!shouldCancel && needsTerritoryRoute) {
+                            // 同一軍団の連結領域を一度ずつ探索する。結果の寿命はこの方針判定だけ。
+                            const reachableEnemyCastleIds = new Set();
+                            const visitedForRoute = new Set();
+                            for (const myC of myLegionCastles) {
+                                if (visitedForRoute.has(myC.id)) continue;
+                                const territory = MapGraphService.getReachableTerritory(this.game, myC, true);
+                                territory.myCastles.forEach(c => visitedForRoute.add(c.id));
+                                territory.enemyCastles.forEach(c => reachableEnemyCastleIds.add(c.id));
+                            }
+
+                            if (grandObj.type === '大名攻略') {
+                                shouldCancel = !this.game.getClanCastles(grandObj.targetClanId)
+                                    .some(c => reachableEnemyCastleIds.has(c.id));
+                            } else if (grandObj.type === '地方統一' || grandObj.type === '国攻略') {
+                                const targetCastles = grandObj.type === '地方統一'
+                                    ? this.game.getRegionCastles(grandObj.targetRegionId)
+                                    : this.game.getProvinceCastles(grandObj.targetProvId);
+                                // 外交データは照会時に遅延初期化される。全候補の照会順を維持する。
                                 let hasRoute = false;
-                                for (const tgtC of targetCastles) {
-                                    if (reachableEnemyCastleIds.has(tgtC.id)) {
+                                for (const castle of targetCastles) {
+                                    if (castle.ownerClan !== clan.id
+                                        && this._isNonFriendlyObjectiveOwner(clan.id, castle.ownerClan)
+                                        && !hasRoute && reachableEnemyCastleIds.has(castle.id)) hasRoute = true;
+                                }
+                                shouldCancel = !hasRoute;
+                            } else {
+                                // 反攻作戦は旧所領のうち、現在の自領と友好勢力を除く。
+                                const pastOwnedSet = this.getPastOwnedCastleIds(clan.id);
+                                const currentMyCastleIds = new Set(this.game.getClanCastles(clan.id).map(c => c.id));
+                                let hasRoute = false;
+                                for (const cid of pastOwnedSet) {
+                                    if (currentMyCastleIds.has(cid)) continue;
+                                    const tgtC = this.game.getCastle(cid);
+                                    if (tgtC && this._isNonFriendlyObjectiveOwner(clan.id, tgtC.ownerClan)
+                                        && reachableEnemyCastleIds.has(tgtC.id)) {
                                         hasRoute = true;
                                         break;
                                     }
                                 }
-                                
-                                // どの拠点へも道が繋がっていなければ消去
-                                if (!hasRoute) {
-                                    shouldCancel = true;
-                                }
-                            }
-                        } else if (!shouldCancel && grandObj.type === '地方統一') {
-                            // ★追加：地方統一の場合も、目標の地方へ直接攻撃できる道があるかチェックします！
-                            let hasRoute = false;
-                            const targetCastles = this.game.getRegionCastles(grandObj.targetRegionId).filter(c => {
-                                if (c.ownerClan !== clan.id) {
-                                    const rel = this.game.getRelation(clan.id, c.ownerClan);
-                                    return !rel || !window.DiplomacyRules.isFriendly(rel.status);
-                                }
-                                return false;
-                            });
-                            
-                            for (const tgtC of targetCastles) {
-                                if (reachableEnemyCastleIds.has(tgtC.id)) {
-                                    hasRoute = true;
-                                    break;
-                                }
-                            }
-                            
-                            if (!hasRoute) {
-                                shouldCancel = true;
-                            }
-                        } else if (!shouldCancel && grandObj.type === '国攻略') {
-                            // ★追加：国攻略の場合も、目標の国へ直接攻撃できる道があるかチェックします！
-                            let hasRoute = false;
-                            const targetCastles = this.game.getProvinceCastles(grandObj.targetProvId).filter(c => {
-                                if (c.ownerClan !== clan.id) {
-                                    const rel = this.game.getRelation(clan.id, c.ownerClan);
-                                    return !rel || !window.DiplomacyRules.isFriendly(rel.status);
-                                }
-                                return false;
-                            });
-                            
-                            for (const tgtC of targetCastles) {
-                                if (reachableEnemyCastleIds.has(tgtC.id)) {
-                                    hasRoute = true;
-                                    break;
-                                }
-                            }
-                            
-                            if (!hasRoute) {
-                                shouldCancel = true;
-                            }
-                        } else if (!shouldCancel && grandObj.type === '反攻作戦') {
-                            // ★変更：反攻作戦でも、同盟国を挟まずに直接攻撃できるか判定します
-                            const pastOwnedSet = this.getPastOwnedCastleIds(clan.id);
-                            
-                            const currentMyCastleIds = new Set(this.game.getClanCastles(clan.id).map(c => c.id));
-                            
-                            let hasRoute = false;
-                            
-                            for (const cid of pastOwnedSet) {
-                                // 今は自分のものではない場合
-                                if (!currentMyCastleIds.has(cid)) {
-                                    const tgtC = this.game.getCastle(cid);
-                                    if (tgtC) {
-                                        const rel = this.game.getRelation(clan.id, tgtC.ownerClan);
-                                        // 友好勢力でなければ、取り返す拠点候補
-                                        if (!rel || !window.DiplomacyRules.isFriendly(rel.status)) {
-                                            // その拠点へ直接攻撃できるかチェックします
-                                            if (reachableEnemyCastleIds.has(tgtC.id)) {
-                                                hasRoute = true;
-                                                break;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            
-                            // どの取り返す拠点へも道が繋がっていなければ、作戦を諦めて消去します
-                            if (!hasRoute) {
-                                shouldCancel = true;
+                                shouldCancel = !hasRoute;
                             }
                         }
 
@@ -1020,11 +1052,8 @@ class AIOperationManager {
                 visited.forEach(visitedCastleId => {
                     const vCastle = this.game.getCastle(visitedCastleId);
                     if (vCastle) {
-                        const kunishusInCastle = this.game.kunishuSystem.getKunishusInCastle(vCastle.id).filter(k =>
-                            window.DiplomacyRules.isHostile(window.DiplomacyRules.getBasicStatusForSentiment(k.getRelation(clanId))) &&
-                            this.game.kunishuSystem.getSubjugationEligibility(k, clanId, myCastle, visited).eligible
-                        );
-                        kunishusInCastle.forEach(k => {
+                        for (const k of this.game.kunishuSystem.getKunishusInCastle(vCastle.id)) {
+                            if (!this._isHostileSubjugationTarget(k, clanId, myCastle, visited)) continue;
                             validEnemies.push({
                                 isKunishuTarget: true,
                                 kunishu: k,
@@ -1035,7 +1064,7 @@ class AIOperationManager {
                                 name: k.getName(this.game),
                                 provinceId: vCastle.provinceId // ★追加：AIの雪判定などで使うために国のIDも入れます
                             });
-                        });
+                        }
                     }
                 });
             }
@@ -1116,9 +1145,8 @@ class AIOperationManager {
         const myDaimyo = this.game.getClanDaimyo(clanId) || { intelligence: 50 };
         const myDaimyoInt = myDaimyo.intelligence;
         
-        let maxSabotageTargets = 1; // 智謀69以下は第一目標まで
-        if (myDaimyoInt >= 90) maxSabotageTargets = 3; // 智謀90以上は第三目標まで
-        else if (myDaimyoInt >= 70) maxSabotageTargets = 2; // 智謀70～89は第二目標まで
+        // 攻撃・調略の目標数上限は同じ智謀段階で決める。
+        const maxTargets = myDaimyoInt >= 90 ? 3 : myDaimyoInt >= 70 ? 2 : 1;
 
         let sabotageTargets = [];
         let addedCastleIds = new Set();
@@ -1140,7 +1168,7 @@ class AIOperationManager {
                 addedCastleIds.add(cand.target.id);
                 
                 // 上限に達したら探すのをやめます
-                if (sabotageTargets.length >= maxSabotageTargets) break;
+                if (sabotageTargets.length >= maxTargets) break;
             }
         }
 
@@ -1180,11 +1208,6 @@ class AIOperationManager {
         let attackTargets = [];
         let highestScore = -1;
         
-        // ★追加：大名の智謀に合わせて、攻撃目標をいくつまで覚えるか（最大1～3個）決めます
-        let maxAttackTargets = 1;
-        if (myDaimyoInt >= 90) maxAttackTargets = 3;
-        else if (myDaimyoInt >= 70) maxAttackTargets = 2;
-
         // 候補の箱の中から、点数が高い作戦を順番に見つけます！
         if (operationCandidates.length > 0) {
             // ★変更：最高の作戦を1つだけでなく、複数見つけるようにループの条件を変えます
@@ -1317,7 +1340,7 @@ class AIOperationManager {
                 });
 
                 // ★変更：決めた数（最大1～3個）まで目標を見つけたら、探すのをやめます
-                if (attackTargets.length >= maxAttackTargets) break;
+                if (attackTargets.length >= maxTargets) break;
             }
         }
 
@@ -1385,16 +1408,8 @@ class AIOperationManager {
                                 const targetProv = this.game.getProvince(targetProvId);
                                 if (targetProv && targetProv.regionId > 0) {
                                     targetRegionId = targetProv.regionId;
-                                    let enemyRegionSoldiers = 0;
-                                    
-                                    this.game.getRegionCastles(targetRegionId).forEach(c => {
-                                        if (c.ownerClan !== clanId) {
-                                            const rel = this.game.getRelation(clanId, c.ownerClan);
-                                            if (!rel || !window.DiplomacyRules.isFriendly(rel.status)) {
-                                                enemyRegionSoldiers += c.soldiers;
-                                            }
-                                        }
-                                    });
+                                    const enemyRegionSoldiers = this._sumNonFriendlyTerritorySoldiers(
+                                        clanId, this.game.getRegionCastles(targetRegionId));
 
                                     if (myTotalSoldiers > enemyRegionSoldiers) {
                                         objectiveType = '地方統一';
@@ -1414,15 +1429,8 @@ class AIOperationManager {
                         // 大名攻略にならなかった場合、国攻略の判定
                         // !objectiveType（nullの時）だけ計算を行います
                         if (!objectiveType && !firstTarget.isKunishuTarget && targetProvId > 0) {
-                            let enemyProvSoldiers = 0;
-                            this.game.getProvinceCastles(targetProvId).forEach(c => {
-                                if (c.ownerClan !== clanId) {
-                                    const rel = this.game.getRelation(clanId, c.ownerClan);
-                                    if (!rel || !window.DiplomacyRules.isFriendly(rel.status)) {
-                                        enemyProvSoldiers += c.soldiers;
-                                    }
-                                }
-                            });
+                            const enemyProvSoldiers = this._sumNonFriendlyTerritorySoldiers(
+                                clanId, this.game.getProvinceCastles(targetProvId));
 
                             if (myTotalSoldiers > enemyProvSoldiers) {
                                 objectiveType = '国攻略';
@@ -1516,7 +1524,7 @@ class AIOperationManager {
         op.maxTurns--;
         if (op.maxTurns <= 0) {
             console.log(`${logInfo.clanName} (軍団長: ${logInfo.commanderName}) の作戦【${op.type}】は期限切れで中止されました。(方針: ${logInfo.grandObjStr})`);
-            delete this.operations[clanId][legionId];
+            this.retireOperation(clanId, legionId);
             await this.generateOperation(clanId, legionId);
             return;
         }
