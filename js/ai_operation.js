@@ -195,6 +195,18 @@ class AIOperationManager {
         );
     }
 
+    // 所領を持つ有効軍団を、最初の拠点の出現順で抽出する。
+    // 大目標一括設定と月次作戦で同じ軍団資格・番号正規化を使う。
+    _getActiveOwnedLegionIds(clanId, clanCastles) {
+        const ownedIds = new Set();
+        for (const castle of clanCastles) ownedIds.add(Number(castle.legionId || 0));
+        const activeIds = [];
+        for (const legionId of ownedIds) {
+            if (legionId === 0 || this.isActiveLegion(clanId, legionId)) activeIds.push(legionId);
+        }
+        return activeIds;
+    }
+
     // 隣接資格の正本はMapGraphServiceの双方向索引。ただしAIの同点候補順には
     // 元の隣接配列順が使われていたため、従来の記載順を先に並べ、逆向きのみの辺を後置する。
     // 単独テストの軽量fixtureなどmapGraph未初期化時だけ元配列をそのまま利用する。
@@ -315,8 +327,7 @@ class AIOperationManager {
         const myCastleCount = clanCastles.length;
         
         // その大名家が持っているすべての軍団ID（0の直轄や1～8の軍団）を重複なく集めます
-        const legionIds = [...new Set(clanCastles.map(c => Number(c.legionId || 0)))]
-            .filter(legionId => legionId === 0 || this.isActiveLegion(clanId, legionId));
+        const legionIds = this._getActiveOwnedLegionIds(clanId, clanCastles);
 
         // 国内平定だけは軍団別に数えるため、共通の目標数判定を軍団内で再評価する。
         const initialTargetCount = objectiveType === '国内平定' ? 0 :
@@ -491,8 +502,7 @@ class AIOperationManager {
             }
 
             // ★修正：数値の0と文字の"0"が混ざって重複しないように、必ず数値(Number)に統一します！
-            const legionIds = [...new Set(myCastles.map(c => Number(c.legionId || 0)))]
-                .filter(legionId => legionId === 0 || this.isActiveLegion(clan.id, legionId));
+            const legionIds = this._getActiveOwnedLegionIds(clan.id, myCastles);
             // 軍団ごとのfilterを月次作戦ループ内で繰り返さない。Mapのkeyは数値legionIdなので、
             // c.legionId === legionId だった従来の厳密比較（文字列"1"は不一致）もそのまま維持する。
             const castlesByLegionId = new Map();
@@ -687,37 +697,27 @@ class AIOperationManager {
         // お城が1つしかない時は、輸送できないので選びません！
         if (myClanCastles.length <= 1) return; 
 
-        let startCastleId = null;
+        let startCastle;
         const op = this.operations[clanId][legionId];
-        
-        // 攻撃作戦中なら、出撃するお城をスタート地点にします
-        if (op && op.type === '攻撃' && op.stagingBase) {
-            startCastleId = op.stagingBase;
-        } else {
-            // そうでなければ、お殿様がいるお城をスタート地点にします
-            const daimyo = this.game.getClanDaimyo(clanId);
-            if (daimyo && daimyo.castleId) {
-                const daimyoCastle = this.game.getCastle(daimyo.castleId);
-                if (daimyoCastle && daimyoCastle.legionId === legionId) {
-                    startCastleId = daimyo.castleId;
-                } else {
-                    startCastleId = myClanCastles[0].id;
-                }
-            } else {
-                startCastleId = myClanCastles[0].id;
-            }
-        }
 
-        const startCastle = this.game.getCastle(startCastleId);
+        // 攻撃作戦中なら出撃元、それ以外は同軍団の大名所在城を優先する。
+        if (op && op.type === '攻撃' && op.stagingBase) {
+            startCastle = this.game.getCastle(op.stagingBase);
+        } else {
+            const daimyo = this.game.getClanDaimyo(clanId);
+            const daimyoCastle = daimyo && daimyo.castleId ? this.game.getCastle(daimyo.castleId) : null;
+            startCastle = daimyoCastle && daimyoCastle.legionId === legionId
+                ? daimyoCastle : this.game.getCastle(myClanCastles[0].id);
+        }
         if (!startCastle) return;
 
         // スタート地点から、道が繋がっている自分のお城を探し出します（飛び地対策）
-        const visitedCastles = new Set();
+        const checkedCastleIds = new Set();
         const searchQueue = [startCastle];
         let searchHead = 0;
         let bestCastle = null;
         let maxPopulation = -1;
-        visitedCastles.add(startCastle.id);
+        checkedCastleIds.add(startCastle.id);
 
         while (searchHead < searchQueue.length) {
             const current = searchQueue[searchHead++];
@@ -731,9 +731,11 @@ class AIOperationManager {
             const adjacentIds = this._getAdjacentIds(current);
             if (adjacentIds.length) {
                 adjacentIds.forEach(adjId => {
+                    // 同期探索中は所有・軍団が変わらないため、資格外の隣接城も再照会しない。
+                    if (checkedCastleIds.has(adjId)) return;
+                    checkedCastleIds.add(adjId);
                     const c = this.game.getCastle(adjId);
-                    if (c && c.ownerClan === clanId && c.legionId === legionId && !visitedCastles.has(c.id)) {
-                        visitedCastles.add(c.id);
+                    if (c && c.ownerClan === clanId && c.legionId === legionId) {
                         searchQueue.push(c);
                     }
                 });
@@ -1082,43 +1084,30 @@ class AIOperationManager {
                                         ? this.grandObjectives[clanId][legionId] : null;
 
                     if (myGrandObj) {
+                        const target = decision.target;
+                        const isKunishu = target.isKunishuTarget;
+                        // 地方・国攻略では諸勢力だけ出撃元の国を使う既存判定を維持する。
+                        const objectiveProvinceId = isKunishu ? myCastle.provinceId : target.provinceId;
                         let isTargetMatch = false;
-                        if (!decision.target.isKunishuTarget) {
-                            if (myGrandObj.type === '大名攻略' && decision.target.ownerClan === myGrandObj.targetClanId) {
-                                isTargetMatch = true;
-                            } else if (myGrandObj.type === '地方統一') {
-                                const tgtProv = this.game.getProvince(decision.target.provinceId);
-                                if (tgtProv && tgtProv.regionId === myGrandObj.targetRegionId) {
-                                    isTargetMatch = true;
-                                }
-                            } else if (myGrandObj.type === '国攻略' && decision.target.provinceId === myGrandObj.targetProvId) {
-                                isTargetMatch = true;
-                            } else if (myGrandObj.type === '反攻作戦') {
-                                // ★今回追加：反攻作戦の場合、目標が過去60ヶ月に持っていた拠点ならマッチ
-                                const pastOwnedSet = getPastOwnedCastleIdsForOperation();
-                                if (pastOwnedSet.has(decision.target.id)) {
-                                    isTargetMatch = true;
-                                }
+                        switch (myGrandObj.type) {
+                            case '大名攻略':
+                                isTargetMatch = !isKunishu && target.ownerClan === myGrandObj.targetClanId;
+                                break;
+                            case '地方統一': {
+                                const province = this.game.getProvince(objectiveProvinceId);
+                                isTargetMatch = !!province && province.regionId === myGrandObj.targetRegionId;
+                                break;
                             }
-                        } else {
-                            // 諸勢力の場合、お城の国（provinceId）で判定します
-                            if (myGrandObj.type === '地方統一') {
-                                const myProv = this.game.getProvince(myCastle.provinceId);
-                                if (myProv && myProv.regionId === myGrandObj.targetRegionId) {
-                                    isTargetMatch = true;
-                                }
-                            } else if (myGrandObj.type === '国攻略' && myCastle.provinceId === myGrandObj.targetProvId) {
-                                isTargetMatch = true;
-                            } else if (myGrandObj.type === '反攻作戦') {
-                                // ★今回追加：諸勢力の場合でも、その居城が奪還対象ならマッチ
-                                const pastOwnedSet = getPastOwnedCastleIdsForOperation();
-                                if (pastOwnedSet.has(decision.target.id)) {
-                                    isTargetMatch = true;
-                                }
-                            } else if (myGrandObj.type === '国内平定') {
-                                // ★追加：国内平定が目標なら、諸勢力への攻撃はすべて対象！
-                                isTargetMatch = true;
-                            }
+                            case '国攻略':
+                                isTargetMatch = objectiveProvinceId === myGrandObj.targetProvId;
+                                break;
+                            case '反攻作戦':
+                                // 諸勢力候補のidも所在拠点IDなので同じ旧所領判定を使う。
+                                isTargetMatch = getPastOwnedCastleIdsForOperation().has(target.id);
+                                break;
+                            case '国内平定':
+                                isTargetMatch = !!isKunishu;
+                                break;
                         }
 
                         if (isTargetMatch) {
@@ -1476,16 +1465,7 @@ class AIOperationManager {
                 
                 // ★変更：大名家名や軍団長名、方針、具体的な攻撃先や出撃元の名前を取得して出力します
                 const logInfo = this.getOperationLogInfo(clanId, legionId);
-                let targetName = "不明な目標";
-                if (firstTarget.isKunishuTarget) {
-                    const kunishu = this.game.kunishuSystem.getKunishu(firstTarget.targetId);
-                    targetName = kunishu ? kunishu.getName(this.game) : "不明な諸勢力";
-                } else {
-                    const tCastle = this.game.getCastle(firstTarget.targetId);
-                    targetName = tCastle ? tCastle.name : "不明な拠点";
-                }
-                const stagingCastle = this.game.getCastle(firstTarget.stagingBase);
-                const stagingName = stagingCastle ? stagingCastle.name : "不明な拠点";
+                const { targetName, stagingName } = this._getAttackLocationNames(firstTarget);
 
                 console.log(`${logInfo.clanName} (軍団長: ${logInfo.commanderName}) が ${targetName} への【攻撃作戦】を立案しました！(方針: ${logInfo.grandObjStr}, 第一出撃元: ${stagingName}, 準備: ${firstTarget.turnsRemaining}ヶ月)`);
                 return;
@@ -1540,16 +1520,7 @@ class AIOperationManager {
                 console.log(`${logInfo.clanName} (軍団長: ${logInfo.commanderName}) の作戦【${op.type}】の準備が完了し、実行フェーズに入りました！`);
             } else if (op.type === '攻撃') {
                 // ★追加：作戦の具体的な目標拠点や出撃元の名前を取得します
-                let targetName = "不明な目標";
-                if (op.isKunishuTarget) {
-                    const kunishu = this.game.kunishuSystem.getKunishu(op.targetId);
-                    targetName = kunishu ? kunishu.getName(this.game) : "不明な諸勢力";
-                } else {
-                    const tCastle = this.game.getCastle(op.targetId);
-                    targetName = tCastle ? tCastle.name : "不明な拠点";
-                }
-                const stagingCastle = this.game.getCastle(op.stagingBase);
-                const stagingName = stagingCastle ? stagingCastle.name : "不明な拠点";
+                const { targetName, stagingName } = this._getAttackLocationNames(op);
 
                 // ★追加：まだ準備中の場合（カウントダウンが0より大きい時）にログを出します
                 console.log(`${logInfo.clanName} (軍団長: ${logInfo.commanderName}) は ${targetName} への【攻撃作戦】を準備中です。(方針: ${logInfo.grandObjStr}, 出撃元: ${stagingName}, 残り準備期間: ${op.turnsRemaining}ヶ月)`);
@@ -1557,6 +1528,21 @@ class AIOperationManager {
         }
     }
     
+    // 立案時と準備中で攻撃先・出撃元の名称取得を共用する。目標の種類と取得順は維持する。
+    _getAttackLocationNames(target) {
+        let targetName;
+        if (target.isKunishuTarget) {
+            const kunishu = this.game.kunishuSystem.getKunishu(target.targetId);
+            targetName = kunishu ? kunishu.getName(this.game) : "不明な諸勢力";
+        } else {
+            const targetCastle = this.game.getCastle(target.targetId);
+            targetName = targetCastle ? targetCastle.name : "不明な拠点";
+        }
+        const stagingCastle = this.game.getCastle(target.stagingBase);
+        const stagingName = stagingCastle ? stagingCastle.name : "不明な拠点";
+        return { targetName, stagingName };
+    }
+
     // ★追加：コンソール表示用に大名家名、軍団長名、方針をまとめて取得する魔法です！
     getOperationLogInfo(clanId, legionId) {
         const clan = this.game.getClan(clanId);

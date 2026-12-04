@@ -2662,7 +2662,7 @@ class DiplomacyManager {
         const myCastles = this.game.getClanCastles(subordinateClanId).filter(c => c.id !== castleId);
         if (myCastles.length === 0) return;
 
-        const myLegionCastles = myCastles.filter(c => c.legionId === castleA.legionId);
+        const sameLegionCastle = myCastles.find(c => c.legionId === castleA.legionId);
         const daimyo = this.game.getClanDaimyo(subordinateClanId);
         const isDaimyoInA = (daimyo && daimyo.castleId === castleId);
         const commanderInA = this.game.bushos.find(b =>
@@ -2675,38 +2675,21 @@ class DiplomacyManager {
 
         let castleB = null;
 
-        if (isDaimyoInA) {
-            const directCastles = myCastles.filter(c => c.legionId === 0);
-            if (directCastles.length > 0) {
-                castleB = directCastles[0];
-            } else {
-                const noCommanderCastles = myCastles.filter(c => {
-                    const lord = this.game.getBusho(c.castellanId);
-                    return !(lord && lord.isCommander);
-                });
-                if (noCommanderCastles.length > 0) {
-                    castleB = noCommanderCastles[0];
-                } else {
-                    castleB = myCastles[0];
-                }
-            }
-        } else {
-            // ★変更：城を譲り渡す際、居残る武将や物資の避難先を「大名居城」に最優先で固定します
+        // 退避先は先頭候補だけを使う。大名居城→同軍団（通常退避）→直轄→
+        // 国主のいない拠点（大名退避のみ）→残存拠点先頭、の従来の優先順位を維持する。
+        if (!isDaimyoInA) {
             if (daimyo && daimyo.castleId) {
                 castleB = this.game.getCastle(daimyo.castleId);
             }
-            if (!castleB && myLegionCastles.length > 0) {
-                castleB = myLegionCastles[0];
-            } else if (!castleB) {
-                const directCastles = myCastles.filter(c => c.legionId === 0);
-                if (directCastles.length > 0) {
-                    castleB = directCastles[0];
-                } else {
-                    castleB = myCastles[0];
-                }
-            }
+            if (!castleB) castleB = sameLegionCastle;
         }
-
+        if (!castleB) castleB = myCastles.find(c => c.legionId === 0);
+        if (!castleB && isDaimyoInA) {
+            castleB = myCastles.find(c => {
+                const lord = this.game.getBusho(c.castellanId);
+                return !(lord && lord.isCommander);
+            });
+        }
         if (!castleB) castleB = myCastles[0];
 
         const bushosInA = this.game.getCastleBushos(castleId).filter(b => b.clan === subordinateClanId && window.BushoStatusRules.isActive(b));
@@ -2720,7 +2703,7 @@ class DiplomacyManager {
         }
 
         let disbandedCommander = false;
-        if (commanderInA && myLegionCastles.length === 0) {
+        if (commanderInA && !sameLegionCastle) {
             commanderInA.isCastellan = false;
             const targetLegionNo = Number(castleA.legionId);
             const legion = this.game.getLegionByClanNo(subordinateClanId, targetLegionNo);

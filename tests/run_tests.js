@@ -49534,6 +49534,7 @@ test('AI内政の連結順と積雪除外を維持し、輸送先抽出を繰り
 
 test('AI作戦探索は徴兵拠点の同点順を維持し、不要な到達一覧と距離情報を生成しない', () => {
     const ctx=createContext();
+    loadScript(ctx,'js/map_graph.js');
     loadScript(ctx,'js/ai_operation.js');
     const Manager=vm.runInContext('AIOperationManager',ctx);
     const src=read('js/ai_operation.js');
@@ -49542,12 +49543,25 @@ test('AI作戦探索は徴兵拠点の同点順を維持し、不要な到達一
     assert.ok(start>=0 && end>start);
     const evaluate=new Function('myCastle','clanId','legionId','getOperationAdjacentIds',src.slice(start,end)+'return {ids:neighbors.map(c=>c.id),visited:[...visited],queue};');
     let reads=0;
-    const rows=[[1,1,0,10,[3,2,5]],[2,1,0,100,[1,4]],[3,1,0,100,[1,6]],[4,1,2,999,[2,7]],[5,2,0,999,[1,8]],[6,1,0,50,[3,7]],[7,0,0,0,[4,6]],[8,1,0,999,[5]]];
+    const rows=[[1,1,0,10,[3,2,5]],[2,1,0,100,[1,4]],[3,1,0,100,[1,6]],[4,1,2,999,[2,7]],[5,2,0,999,[1,8]],[6,1,0,50,[3,7,5]],[7,0,0,0,[4,6]],[8,1,0,999,[5]]];
     const castles=rows.map(([id,ownerClan,legionId,p,adjacentCastleIds])=>({id,ownerClan,legionId,p,adjacentCastleIds,get population(){reads++;return this.p;}}));
-    const game={getCastle:id=>castles.find(c=>c.id===id),getClanCastles:id=>castles.filter(c=>c.ownerClan===id),getClanDaimyo:()=>({castleId:1})};
+    const castleReads=[];
+    let daimyoCastleId=1;
+    const game={castles,getCastle:id=>{castleReads.push(id);return castles.find(c=>c.id===id);},getClanCastles:id=>castles.filter(c=>c.ownerClan===id),getClanDaimyo:()=>({castleId:daimyoCastleId})};
+    game.mapGraph=new (vm.runInContext('MapGraphService',ctx))(game);
     const mgr=new Manager(game);mgr.operations[1]={};mgr.draftBases[1]={};
     mgr.selectDraftBase(1,0);assert.strictEqual(mgr.draftBases[1][0],3);assert.strictEqual(reads,4);
+    assert.deepStrictEqual(castleReads.splice(0),[1,3,2,5,6,4,7],'大名所在・到達済み・資格外の隣接城を再照会しない');
     castles[1].p=101;reads=0;mgr.selectDraftBase(1,0);assert.strictEqual(mgr.draftBases[1][0],2);assert.strictEqual(reads,4);
+    assert.deepStrictEqual(castleReads.splice(0),[1,3,2,5,6,4,7]);
+    daimyoCastleId=4; mgr.selectDraftBase(1,0);assert.strictEqual(mgr.draftBases[1][0],2);
+    assert.deepStrictEqual(castleReads.splice(0),[4,1,3,2,5,6,4,7]);
+    mgr.operations[1][0]={type:'攻撃',stagingBase:8};mgr.selectDraftBase(1,0);assert.strictEqual(mgr.draftBases[1][0],8);
+    assert.deepStrictEqual(castleReads.splice(0),[8,5]);
+    mgr.operations[1][0]={type:'攻撃',stagingBase:99};mgr.selectDraftBase(1,0);assert.strictEqual(mgr.draftBases[1][0],null);
+    assert.deepStrictEqual(castleReads.splice(0),[99]);
+    mgr.selectDraftBase(1,0,[castles[0]]);assert.strictEqual(mgr.draftBases[1][0],null);
+    assert.deepStrictEqual(castleReads.splice(0),[]);
     const result=evaluate.call(mgr,castles[0],1,0,c=>mgr._getAdjacentIds(c));
     assert.deepStrictEqual(result.ids,[5,7]);assert.deepStrictEqual(result.visited,[1,3,2,5,6,4,7]);
     assert.deepStrictEqual(result.queue.map(c=>c.id),[1,3,2,6,4]);assert.strictEqual(result.queue[0],castles[0]);
@@ -50552,14 +50566,14 @@ test('AI鎮圧候補と国内平定の資格・智謀別攻撃調略上限を共
     const castles = [1,2,3].map(id=>({id,ownerClan:1,legionId:0,castellanId:id+100,provinceId:25,
         soldiers:12000,defense:100,kokudaka:30,adjacentCastleIds:[...([1,2,3].filter(x=>x!==id)),id+10]}));
     castles.push(...[11,12,13].map(id=>({id,ownerClan:2,legionId:0,provinceId:25,soldiers:500,defense:100,adjacentCastleIds:[id-10]})));
-    let intelligence=69, selectKunishu=false, filters=0;
+    let intelligence=69, selectKunishu=false, kunishuBase=1, filters=0;
     const candidateLists=[], qualifications=[];
     const game={castles,clans:[{id:1},{id:2}],provinces:[],playerClanId:99,year:1561,month:5,gameStartYear:1560,gameStartMonth:1,
         getCastle:id=>castles.find(c=>c.id===id),getClanCastles:id=>castles.filter(c=>c.ownerClan===id),getBusho:id=>({id,isActionDone:false}),
         getClanDaimyo:()=>({intelligence}),getRelation:()=>({status:'敵対'}),getCurrentTurnId:()=>20,
         diplomacyManager:{isNonAggression:()=>false},aiEngine:{decideAttackTarget(base,_,targets){
             candidateLists.push([base.id,...targets.map(t=>t.isKunishuTarget ? -t.kunishu.id : t.id)]);
-            const target=selectKunishu && base.id===1 ? targets.find(t=>t.isKunishuTarget) : targets.find(t=>t.id===base.id+10);
+            const target=selectKunishu && base.id===kunishuBase ? targets.find(t=>t.isKunishuTarget) : targets.find(t=>t.id===base.id+10);
             return {target,score:100-base.id,sendSoldiers:300,sendRice:300};
         }}};
     game.mapGraph=new (vm.runInContext('MapGraphService',ctx))(game);
@@ -50594,6 +50608,183 @@ test('AI鎮圧候補と国内平定の資格・智謀別攻撃調略上限を共
     assert.ok(candidateLists.every(row=>JSON.stringify(row.slice(-2))==='[-50,-54]'),'敵対境界・商人除外・壊滅除外・候補順を維持');
     assert.deepStrictEqual(qualifications,Array.from({length:5},()=>[1,2,3].flatMap(id=>[50,52,54].map(k=>[k,id]))).flat());
     assert.strictEqual(filters,0,'鎮圧資格の追加抽出配列は不要');
+
+    // 通常拠点は攻撃先、諸勢力は出撃元の国で方針を評価する既存仕様を維持。
+    castles[1].provinceId=26;
+    const provinceReads=[];
+    game.getProvince=id=>{provinceReads.push(id);return id===25?{regionId:5}:id===26?{regionId:6}:null;};
+    manager.historyOwnedCastles[1]=[[1,11]];
+    kunishuBase=2;
+    const objectives=[
+        [{type:'大名攻略',targetClanId:2},[139,98,137],[]],
+        [{type:'大名攻略',targetClanId:-1},[99,98,97],[]],
+        [{type:'地方統一',targetRegionId:5},[139,98,137],[25,26,25]],
+        [{type:'地方統一',targetRegionId:6},[99,138,97],[25,26,25]],
+        [{type:'地方統一',targetRegionId:7},[99,98,97],[25,26,25]],
+        [{type:'国攻略',targetProvId:25},[139,98,137],[]],
+        [{type:'国攻略',targetProvId:26},[99,138,97],[]],
+        [{type:'反攻作戦'},[139,138,97],[]],
+        [{type:'国内平定'},[99,138,97],[]],
+        [{type:'不明'},[99,98,97],[]]
+    ];
+    for (const [objective,scores,reads] of objectives) {
+        manager.grandObjectives[1][0]=objective;
+        randomCalls=0;
+        await manager.generateOperation(1,0);
+        const targets=manager.operations[1][0].attackTargets;
+        const actual=Array.from(targets,t=>[t.targetId,t.isKunishuTarget,t.score]);
+        const expected=[[11,false,scores[0]],[50,true,scores[1]],[13,false,scores[2]]].sort((a,b)=>b[2]-a[2]);
+        assert.deepStrictEqual(actual,expected,JSON.stringify(objective));
+        assert.deepStrictEqual(provinceReads.splice(0),reads);
+        assert.strictEqual(randomCalls,1);
+    }
+
+});
+
+// 外交の履行から所属・軍団・作戦・履歴まで、各専門部署の実装を連結する。
+test('拠点割譲による国主退避・軍団解散は作戦三種を破棄し他軍団を維持し、保存された計画の復元後も月次再立案で旧軍団を復活させない', async () => {
+    const ctx = createContext({addEventListener() {}, setTimeout: resolve => resolve(), document:{body:{classList:{contains:()=>true}}}});
+    for (const file of ['constants','game','affiliation_system','castle_manager','ai_operation','faction_system','diplomacy'])
+        loadScript(ctx, `js/${file}.js`);
+    const {GameManager,AffiliationSystem,CastleManager,AIOperationManager,FactionSystem,DiplomacyManager} =
+        vm.runInContext('({GameManager,AffiliationSystem,CastleManager,AIOperationManager,FactionSystem,DiplomacyManager})', ctx);
+    for (const remaining of [false,true]) {
+        const makeCastle = (id,ownerClan,legionId,castellanId) => ({id,name:`拠点${id}`,ownerClan,legionId,castellanId,
+            samuraiIds:castellanId?[castellanId]:[], soldiers:2000,rice:3000,gold:100,horses:10,guns:20,
+            adjacentCastleIds:[],population:100,training:80,morale:70,defense:250,maxDefense:500,peoplesLoyalty:70,isDelegated:legionId>0});
+        const makeBusho = (id,castleId,flags={}) => ({id,clan:1,castleId,status:'active',belongKunishuId:0,
+            isDaimyo:false,isCommander:false,isCastellan:true,loyalty:80,arrivalTurn:1570*12+1,stayHistory:[],...flags});
+        const source=makeCastle(1,1,1,11), home=makeCastle(2,1,0,12), other=makeCastle(3,1,2,13), enemy=makeCastle(4,2,0,0);
+        const commander=makeBusho(11,1,{isCommander:true}), daimyo=makeBusho(12,2,{isDaimyo:true}), otherCommander=makeBusho(13,3,{isCommander:true});
+        const seat={id:21,clanId:1,legionNo:1,commanderId:11,objective:{},status:'active',targetId:4,route:[4]};
+        const otherSeat={id:22,clanId:1,legionNo:2,commanderId:13};
+        const game=Object.assign(Object.create(GameManager.prototype), {year:1570,month:6,phase:'game',playerClanId:99,
+            gameStartYear:1570,gameStartMonth:5,provinces:[],kunishuSystem:{getKunishusInCastle:()=>[]},castles:[source,home,other,enemy],bushos:[commander,daimyo,otherCommander],legions:[seat,otherSeat],
+            clans:[{id:1,name:'甲家',leaderId:12},{id:2,name:'乙家'}]});
+        if(remaining) {
+            const spare=makeCastle(5,1,1,0);
+            spare.population=200; spare.adjacentCastleIds=[2]; home.adjacentCastleIds=[5];
+            game.castles.push(spare);
+        }
+        const history=[], renders=[];
+        game.historySystem={record:(...args)=>history.push(args)};
+        game.ui={renderMap(){renders.push(game.castles.map(c=>[c.id,c.ownerClan,c.legionId,c.castellanId]));}};
+        game.affiliationSystem=new AffiliationSystem(game);
+        game.castleManager=new CastleManager(game);
+        game.factionSystem=new FactionSystem(game);
+        game.aiOperationManager=new AIOperationManager(game);
+        const ops=game.aiOperationManager, keep={type:'内政',turnsRemaining:1,maxTurns:2,status:'準備中'};
+        ops.operations={1:{0:{type:'内政',turnsRemaining:1,maxTurns:1,status:'準備中'},1:{type:'攻撃',targetId:4,stagingBase:1},2:keep},2:{0:{type:'攻撃',isKunishuTarget:false,targetId:1,stagingBase:4}}};
+        ops.draftBases={1:{0:2,1:1,2:3}};
+        ops.grandObjectives={1:{0:{type:'内政',prevMyCastleCount:remaining?4:3,turnCount:3,historyTargetCount:[0]},1:{type:'反攻作戦'},2:{type:'内政',prevMyCastleCount:remaining?4:3,turnCount:3,historyTargetCount:[0]}}};
+        ops.historyOwnedCastles={1:[[1,2,3]]};
+        const diplomacy=new DiplomacyManager(game);
+        const text=diplomacy._applyNegotiatedConditionData('castle',{castle:source},1,2);
+        assert.strictEqual(text,'\n甲家領の拠点1が割譲され、乙家領となりました。');
+        assert.strictEqual(source.ownerClan,2);
+        assert.strictEqual(source.castellanId,0);
+        assert.strictEqual(commander.castleId,2);
+        assert.strictEqual(commander.isCommander,false);
+        assert.strictEqual(commander.isCastellan,false);
+        assert.strictEqual(seat.commanderId,0);
+        assert.strictEqual(home.castellanId,12);
+        assert.strictEqual(home.soldiers,4000);
+        assert.strictEqual(home.gold,200);
+        assert.strictEqual(source.soldiers,1500);
+        assert.strictEqual(ops.operations[1][1],undefined);
+        assert.strictEqual(ops.draftBases[1][1],undefined);
+        assert.strictEqual(ops.grandObjectives[1][1],undefined);
+        assert.strictEqual(ops.operations[2][0],undefined);
+        assert.strictEqual(ops.operations[1][2],keep);
+        assert.strictEqual(ops.draftBases[1][2],3);
+        assert.strictEqual(ops.grandObjectives[1][2].type,'内政');
+        assert.strictEqual(ops.historyOwnedCastles[1][0][0],1);
+        assert.strictEqual(otherSeat.commanderId,13);
+        assert.strictEqual(other.legionId,2);
+        if (remaining) assert.strictEqual(game.getCastle(5).legionId,0);
+        assert.strictEqual(commander.stayHistory.length,1);
+        assert.strictEqual(commander.stayHistory[0].castleId,1);
+        assert.strictEqual(history.length,0);
+        assert.strictEqual(renders.length,1);
+
+        // 作戦保存形式のJSON往復で参照を切り、新しい専門部署へ復元する。
+        // 外交判断はこの回帰の対象外。作戦生成・更新・徴兵選定は実装を使う。
+        const saved = JSON.parse(JSON.stringify(ops.save()));
+        const restored = new AIOperationManager(game);
+        game.aiOperationManager = restored;
+        restored.load(saved);
+        restored.decreaseSentimentForHighTension = () => [];
+        restored.thinkMonthlyDiplomacy = () => {};
+        game.month++;
+        await restored.processMonthlyOperations();
+        for (const store of [restored.operations,restored.draftBases,restored.grandObjectives]) {
+            assert.strictEqual(store[1][1],undefined,'解散軍団の計画を再生成しない');
+        }
+        assert.strictEqual(restored.operations[1][0].type,'内政');
+        assert.strictEqual(restored.operations[1][0].maxTurns,1,'期限切れから再立案する');
+        assert.strictEqual(restored.operations[1][2].status,'実行中');
+        assert.strictEqual(restored.operations[1][2].maxTurns,1);
+        assert.strictEqual(restored.draftBases[1][0],remaining?5:null,'残存拠点から徴兵拠点を再選定');
+        assert.strictEqual(restored.draftBases[1][2],null,'単城軍団は徴兵拠点なし');
+        assert.strictEqual(restored.historyOwnedCastles[1][0].includes(1),false);
+        assert.strictEqual(restored.historyOwnedCastles[1][1].includes(1),true);
+        assert.strictEqual(renders.length,1,'作戦処理は描画を追加しない');
+    }
+});
+
+// 所有変更による出撃元喪失から、繰上げ・準備・再立案までを接続する。
+test('出撃元喪失後は次の有効目標の準備値を使用し、立案時評価と作戦外情報を保持する', async () => {
+    const logs = [], calls = [];
+    const math = Object.create(Math); let randomCalls = 0;
+    math.random = () => { randomCalls++; return 0; };
+    const ctx = createContext({Math:math, console:{log:t=>logs.push(t),warn:t=>logs.push(t),info:t=>logs.push(t)},
+        document:{body:{classList:{contains:()=>true}}}, MainParams:{StartYear:1560,StartMonth:1},
+        DiplomacyRules:{isProtectedFromImmediateAttack:()=>false}});
+    for (const file of ['castle_manager','ai_operation']) loadScript(ctx,`js/${file}.js`);
+    const {CastleManager,AIOperationManager}=vm.runInContext('({CastleManager,AIOperationManager})',ctx);
+    const castles=[1,2,3,4,10,11,12,13].map(id=>({id,name:`城${id}`,ownerClan:id<10?1:2,legionId:0,
+        castellanId:id+100,provinceId:25,soldiers:id<10?12000:500,kokudaka:30,defense:100,
+        adjacentCastleIds:id===4?[13]:id===13?[4]:[]}));
+    const clan={id:1,name:'甲家'}, enemy={id:2,name:'乙家'};
+    const game={castles,clans:[clan,enemy],legions:[],provinces:[],playerClanId:99,year:1561,month:5,
+        gameStartYear:1560,gameStartMonth:1,getClan:id=>id===1?clan:enemy,
+        getCastle:id=>{calls.push(['castle',id]);return castles.find(c=>c.id===id);},
+        getClanCastles:id=>castles.filter(c=>c.ownerClan===id),getBusho:id=>({id,isActionDone:false}),
+        getClanDaimyo:()=>({intelligence:90,name:'当主'}),getRelation:()=>({status:'敵対'}),
+        getCurrentTurnId:()=>20,getClanTotalSoldiers:()=>48000,
+        diplomacyManager:{isNonAggression:()=>false},kunishuSystem:{getKunishusInCastle:()=>[],
+            getKunishu:id=>{calls.push(['kunishu',id]);return id===12?{getName:()=> '山衆'}:null;}},
+        aiEngine:{decideAttackTarget(base,_,targets){return targets.length?{target:targets[0],score:99,sendSoldiers:300,sendRice:300}:null;}}};
+    const mgr=game.aiOperationManager=new AIOperationManager(game);
+    mgr.getOperationLogInfo=()=>({clanName:'甲家',commanderName:'当主',grandObjStr:'なし'});
+    const target=(id,base,extra={})=>({targetId:id,isKunishuTarget:false,stagingBase:base,supportBase:null,
+        score:80,requiredForce:500,requiredRice:100,turnsRemaining:3,maxTurns:6,...extra});
+    const first=target(10,1), second=target(11,2), third=target(12,3,{isKunishuTarget:true,requiredForce:700});
+    const op={type:'攻撃',...first,planningScore:95,turnsRemaining:1,status:'準備中',assignedUnits:[],
+        attackTargets:[first,second,third],sabotageTargets:[{castleId:1},{castleId:11}]};
+    mgr.operations={1:{0:op}};mgr.grandObjectives={1:{0:{type:'国攻略',targetProvId:25}}};mgr.draftBases={1:{0:4}};
+    const owner=new CastleManager(game);
+    owner.changeOwner(castles[0],2,true);
+    assert.strictEqual(op.targetId,11);assert.strictEqual(op.stagingBase,2);assert.strictEqual(op.turnsRemaining,3);
+    assert.strictEqual(op.planningScore,95);assert.strictEqual(op.maxTurns,6);assert.strictEqual(randomCalls,0);
+    mgr.validateAllOperations(); calls.length=0;
+    await mgr.updateOperation(1,0);
+    assert.strictEqual(logs.at(-1),'甲家 (軍団長: 当主) は 城11 への【攻撃作戦】を準備中です。(方針: なし, 出撃元: 城2, 残り準備期間: 2ヶ月)');
+    assert.deepStrictEqual(calls,[['castle',11],['castle',2]]);
+    owner.changeOwner(castles[1],2,true);
+    assert.strictEqual(op.targetId,12);assert.strictEqual(op.isKunishuTarget,true);assert.strictEqual(op.requiredForce,700);
+    assert.strictEqual(op.turnsRemaining,3);assert.strictEqual(op.planningScore,95);
+    calls.length=0;await mgr.updateOperation(1,0);
+    assert.strictEqual(logs.at(-1),'甲家 (軍団長: 当主) は 山衆 への【攻撃作戦】を準備中です。(方針: なし, 出撃元: 城3, 残り準備期間: 2ヶ月)');
+    assert.deepStrictEqual(calls,[['kunishu',12],['castle',3]]);
+    owner.changeOwner(castles[2],2,true);
+    assert.strictEqual(mgr.operations[1][0],undefined);assert.strictEqual(mgr.draftBases[1][0],4);
+    assert.strictEqual(mgr.grandObjectives[1][0].type,'国攻略');assert.strictEqual(randomCalls,0);
+    await mgr.generateOperation(1,0);
+    const next=mgr.operations[1][0];
+    assert.strictEqual(next.type,'攻撃');assert.strictEqual(next.stagingBase,4);assert.strictEqual(next.targetId,13);
+    assert.strictEqual(randomCalls,1);
+    assert.strictEqual(logs.at(-1),`甲家 (軍団長: 当主) が 城13 への【攻撃作戦】を立案しました！(方針: なし, 第一出撃元: 城4, 準備: ${next.turnsRemaining}ヶ月)`);
 });
 
 Promise.all(pendingTests).then(() => {
