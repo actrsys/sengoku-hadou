@@ -343,7 +343,7 @@ class AIStaffing {
         
         // 新国主の選定
         const myBushos = this.game.getClanBushos(clanId).filter(b => window.BushoStatusRules.isActive(b));
-        const candidates = myBushos.filter(b => !b.isDaimyo && !b.isCommander && (b.achievementTotal || 0) >= 1000);
+        const candidates = myBushos.filter(b => !b.isDaimyo && !b.isCommander && PersonnelRules.canAIAppointCommander(b));
         if (candidates.length === 0) return false; // ★変更：失敗時は false を返す
         
         let newCommander = null;

@@ -3,6 +3,42 @@
  * 登用・相性・褒美など人事／調略計算を一元管理する。
  */
 class PersonnelRules {
+    // 死亡時継承とAI新規任命に共通する基礎適性。年齢・経験値による現在能力は参照しない。
+    static getCommanderBaseAbility(candidate) {
+        const cfg = GameConfig.Main.CommanderQualification;
+        return candidate.baseLeadership * cfg.LeadershipWeight
+            + candidate.baseIntelligence * cfg.IntelligenceWeight
+            + candidate.basePolitics * cfg.PoliticsWeight
+            + candidate.baseDiplomacy * cfg.DiplomacyWeight;
+    }
+
+    static meetsCommanderMinimumAbility(ability) {
+        // 小数境界の浮動小数点誤差だけを除く。点数を整数化しない。
+        return ability + 1e-9 >= GameConfig.Main.CommanderQualification.MinimumAbility;
+    }
+
+    // 通常のAI新規任命。死亡時継承固有の革新性・一門・功績加点は適用しない。
+    static canAIAppointCommander(candidate) {
+        return (candidate.achievementTotal || 0) >= GameConfig.Main.CommanderQualification.MinimumAppointmentMerit
+            && this.meetsCommanderMinimumAbility(this.getCommanderBaseAbility(candidate));
+    }
+
+    // 国主の死亡時継承の適格性。
+    static canSucceedCommander(incumbent, candidate, daimyo, isRelative) {
+        const cfg = GameConfig.Main.CommanderQualification;
+        const ability = this.getCommanderBaseAbility(candidate);
+        const required = cfg.BaseRequiredScore + (daimyo?.innovation ?? cfg.NeutralInnovation) * cfg.InnovationWeight;
+        const formerBonus = isRelative ? Math.min(cfg.FormerMeritMaxBonus,
+            Math.max(0, incumbent.achievementTotal - cfg.FormerMeritStart) / cfg.FormerMeritPerPoint) : 0;
+        const sameClan = Number(candidate.clan) === Number(incumbent.clan)
+            && window.BushoStatusRules.isActive(candidate) && Number(candidate.belongKunishuId || 0) === 0;
+        const successorBonus = sameClan ? Math.min(cfg.SuccessorMeritMaxBonus,
+            Math.max(0, candidate.achievementTotal) / cfg.SuccessorMeritPerPoint) : 0;
+        // 小数境界の浮動小数点誤差だけを除く。点数を整数化しない。
+        return this.meetsCommanderMinimumAbility(ability)
+            && ability + formerBonus + successorBonus + 1e-9 >= required;
+    }
+
     // 新規・旧セーブに共通する在籍月数の既定値。0ヶ月は有効な値。
     static getClanTenureMonths(busho) {
         return busho.clanTenureMonths ?? GameConfig.Main.Merit.FullTenureMonths;

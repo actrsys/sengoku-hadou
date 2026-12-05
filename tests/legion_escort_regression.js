@@ -5,11 +5,13 @@ const rulesContext={window:{}};
 vm.runInNewContext(fs.readFileSync(`${root}/js/constants.js`,'utf8'),rulesContext);
 w.BushoStatusRules.isActiveClanMember=rulesContext.window.BushoStatusRules.isActiveClanMember;
 const ctx=vm.createContext({window:w,console,Math,Set,Map,Number,Array,Object,Legion:class Legion{constructor(d){Object.assign(this,d)}}});
-for(const f of ['game_math.js','affiliation_system.js','ai_staffing.js','castle_manager.js','ai_operation.js'])vm.runInContext(fs.readFileSync(`${root}/js/${f}`,'utf8'),ctx);
+vm.runInContext(fs.readFileSync(`${root}/js/config.js`,'utf8'),ctx);
+ctx.GameConfig=w.GameConfig;
+for(const f of ['game_math.js','personnel_rules.js','affiliation_system.js','ai_staffing.js','castle_manager.js','ai_operation.js'])vm.runInContext(fs.readFileSync(`${root}/js/${f}`,'utf8'),ctx);
 const Aff=vm.runInContext('AffiliationSystem',ctx), Staff=vm.runInContext('AIStaffing',ctx);
 const castles=Array.from({length:9},(_,i)=>({id:i+1,ownerClan:i===8?2:1,legionId:0,provinceId:i===2||i===3?2:1,castellanId:0,name:`城${i+1}`,samuraiIds:[],soldiers:5000,kokudaka:i===2?900:300,defense:i===2?900:300,maxKokudaka:1000,maxDefense:1000,commerce:300}));
 const people=[];
-function person(id,castleId,o={}){const p={id,clan:1,castleId,status:'active',isCastellan:false,isDaimyo:false,isCommander:false,isGunshi:false,isFactionLeader:false,factionId:0,loyalty:95,achievementTotal:0,leadership:50,strength:50,politics:50,diplomacy:50,intelligence:50,charm:50,fullName:`武将${id}`,name:`武将${id}`,...o};people.push(p);castles[castleId-1].samuraiIds.push(id);return p}
+function person(id,castleId,o={}){const p={id,clan:1,castleId,status:'active',isCastellan:false,isDaimyo:false,isCommander:false,isGunshi:false,isFactionLeader:false,factionId:0,loyalty:95,achievementTotal:0,baseLeadership:50,baseIntelligence:50,basePolitics:50,baseDiplomacy:50,leadership:50,strength:50,politics:50,diplomacy:50,intelligence:50,charm:50,fullName:`武将${id}`,name:`武将${id}`,...o};people.push(p);castles[castleId-1].samuraiIds.push(id);return p}
 const lord=person(100,1,{isDaimyo:true,isCastellan:true});castles[0].castellanId=100;
 const candidate=person(101,2,{isCastellan:true,isFactionLeader:true,factionId:10,achievementTotal:2000,leadership:90});castles[1].castellanId=101;
 const firstEscort=person(102,2,{factionId:10,leadership:90,intelligence:90,politics:90,loyalty:100});

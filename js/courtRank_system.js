@@ -119,15 +119,44 @@ class CourtRankSystem {
         return clan ? (clan.courtContribution || 0) : 0;
     }
 
-    // お金を積んで、朝廷への貢献度を上げる魔法です
+    // 貢献度に応じた連続的な限界獲得率を積分する。献上額の分割で効率を変えない。
+    // 各直線区間では dC/dG = rate - slope * (C - start) を厳密に解く。
+    calcContributionAfterTribute(current, goldAmount) {
+        const { ContributionCap: cap, ContributionRatePoints: points } = GameConfig.Main.Court;
+        let value = current;
+        let remaining = goldAmount;
+        if (value >= cap || remaining <= 0) return value;
+        const [firstValue, firstRate] = points[0];
+        if (value < firstValue) {
+            const spent = Math.min(remaining, (firstValue - value) / firstRate);
+            value += spent * firstRate;
+            remaining -= spent;
+        }
+        for (let i = 1; i < points.length && remaining > 0; i++) {
+            const [start, startRate] = points[i - 1];
+            const [end, endRate] = points[i];
+            if (value >= end) continue;
+            const slope = (startRate - endRate) / (end - start);
+            const rate = startRate - slope * (value - start);
+            const cost = slope === 0 ? (end - value) / rate : Math.log1p(slope * (end - value) / endRate) / slope;
+            if (remaining >= cost) {
+                value = end;
+                remaining -= cost;
+            } else {
+                value += slope === 0 ? remaining * rate : -rate * Math.expm1(-slope * remaining) / slope;
+                remaining = 0;
+            }
+        }
+        value = Math.min(cap, value + remaining * points[points.length - 1][1]);
+        // 理論上の整数境界に残る浮動小数点誤差だけ除く。通常の端数は保存値に保持する。
+        const nearest = Math.round(value);
+        return Math.abs(value - nearest) < 1e-8 ? nearest : value;
+    }
+
     addContribution(clanId, goldAmount) {
         const clan = this.game.getClan(clanId);
         if (!clan) return false;
-
-        // とりあえず今回は「払ったお金の分だけ貢献度が上がる」という計算にしておきます
-        // 上限の99999を超えないように見張る魔法（Math.min）をかけておきます！
-        clan.courtContribution = Math.min(99999, (clan.courtContribution || 0) + goldAmount);
-        
+        clan.courtContribution = this.calcContributionAfterTribute(clan.courtContribution || 0, goldAmount);
         return true;
     }
 
@@ -243,9 +272,9 @@ class CourtRankSystem {
         return null;
     }
 
-    // 大名・国主の月次叙任候補を同じ条件で抽出する。
+    // 大名・家臣の月次叙任候補を同じ条件で抽出する。
     // 在庫は直前の授与・返還で変わるため、資格を満たす官位がある抽出時だけSetを作る。
-    _collectPromotionCandidates(busho, currentRankNo, basePrestige, contribution, daimyoRankNo = null) {
+    _collectPromotionCandidates(busho, currentRankNo, basePrestige, contribution, daimyoRankNo = null, meritMultiplier = GameConfig.Main.Court.CommanderFamilyMeritMultiplier) {
         let available = null;
         const preferredRankIds = this.getPreferredRankIds(busho);
         return this.ranks.filter(r => {
@@ -253,10 +282,10 @@ class CourtRankSystem {
             if (this.RANK_IDS_CANDIDATE.includes(r.id)) return false;
             if (r.rankNo >= currentRankNo) return false;
             if (daimyoRankNo !== null) {
-                if (r.rankNo < daimyoRankNo + 2) return false;
-                if ((busho.achievementTotal || 0) < r.necessaryPrestige) return false;
+                if (r.rankNo < daimyoRankNo + GameConfig.Main.Court.MinimumRankGap) return false;
+                if ((busho.achievementTotal || 0) < r.necessaryPrestige * meritMultiplier) return false;
             }
-            if (!(basePrestige >= r.necessaryPrestige && contribution >= (r.necessaryPrestige * 4.5))) return false;
+            if (!(basePrestige >= r.necessaryPrestige && contribution >= (r.necessaryPrestige * GameConfig.Main.Court.ContributionRequirementMultiplier))) return false;
             if (!available) available = new Set(this.availableRanks);
             return available.has(r.id);
         });
@@ -322,27 +351,30 @@ class CourtRankSystem {
             }
 
             // ------------------------------------------
-            // 2. 国主たちの官位チェック（大名が官位を持っている場合のみ）
+            // 2. 家臣の官位チェック（大名が官位を持っている場合のみ）
+            // 同一武将は一度だけ。国主→一門→一般家臣、各区分内は功績順（同点は名簿順）。
+            // 一門はFamilyLinkerの派生一門IDを使用し、他家・未登場者を含めない。
             // ------------------------------------------
             if (currentMaxRankNo < 20) {
-                const commanders = this.game.getClanBushos(clan.id).filter(b => b.isCommander && window.BushoStatusRules.isActive(b));
-                
-                commanders.forEach(commander => {
-                    const cmdrMaxRankNo = this.getHighestRankData(commander)?.rankNo ?? 20;
-
-                    const cmdrCandidates = this._collectPromotionCandidates(
-                        commander, cmdrMaxRankNo, basePrestige, contribution, currentMaxRankNo);
-                    if (cmdrCandidates.length === 0) return;
-
-                    // 国主がいるお城の国名を調べます
-                    const cmdrProvinces = [];
-                    const cmdrCastle = this.game.castles ? this.game.getCastle(commander.castleId) : null;
-                    if (cmdrCastle && cmdrCastle.province) {
-                        cmdrProvinces.push(cmdrCastle.province.replace(/国$/, ''));
+                const rules = GameConfig.Main.Court;
+                const familyIds = leader.familyIds || [];
+                const groups = [[], [], []];
+                for (const busho of this.game.getClanBushos(clan.id)) {
+                    if (busho.id === leader.id || busho.isDaimyo || !window.BushoStatusRules.isActiveClanMember(busho, clan.id)) continue;
+                    const group = busho.isCommander ? 0 : (busho.familyIds || []).some(id => familyIds.includes(id)) ? 1 : 2;
+                    groups[group].push(busho);
+                }
+                groups.forEach((group, index) => {
+                    const multiplier = index === 2 ? rules.RetainerMeritMultiplier : rules.CommanderFamilyMeritMultiplier;
+                    group.sort((a, b) => (b.achievementTotal || 0) - (a.achievementTotal || 0));
+                    for (const busho of group) {
+                        const currentRank = this.getHighestRankData(busho)?.rankNo ?? 20;
+                        const candidates = this._collectPromotionCandidates(busho, currentRank, basePrestige, contribution, currentMaxRankNo, multiplier);
+                        if (candidates.length === 0) continue;
+                        const castle = this.game.castles ? this.game.getCastle(busho.castleId) : null;
+                        const provinces = castle?.province ? [castle.province.replace(/国$/, '')] : [];
+                        this.selectAndGrantRank(busho, candidates, provinces, messages);
                     }
-
-                    // 共通の魔法を呼び出して、国主に官位を授与します
-                    this.selectAndGrantRank(commander, cmdrCandidates, cmdrProvinces, messages);
                 });
             }
         });

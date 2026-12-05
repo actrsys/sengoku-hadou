@@ -10,7 +10,7 @@
  */
 window.GameConfig = {
     Meta: {
-        Version: 'r1145'
+        Version: 'r1148'
     },
 
     Ending: {
@@ -54,6 +54,30 @@ window.GameConfig = {
         ScenarioSelection: {
             // 実データのシナリオとは分離した、選択不可のレイアウト確認用スロット数。
             PlaceholderSlots: 8
+        },
+        CommanderQualification: {
+            LeadershipWeight: 0.4,
+            IntelligenceWeight: 0.3,
+            PoliticsWeight: 0.2,
+            DiplomacyWeight: 0.1,
+            MinimumAbility: 42,
+            MinimumAppointmentMerit: 1000,
+            BaseRequiredScore: 47,
+            InnovationWeight: 0.32,
+            NeutralInnovation: 50,
+            FormerMeritStart: 1000,
+            FormerMeritPerPoint: 500,
+            FormerMeritMaxBonus: 4,
+            SuccessorMeritPerPoint: 150,
+            SuccessorMeritMaxBonus: 8
+        },
+        Court: {
+            ContributionCap: 99999,
+            ContributionRatePoints: [[5000, 1], [10000, 0.8], [22500, 0.65], [35000, 0.5]],
+            ContributionRequirementMultiplier: 4.5,
+            CommanderFamilyMeritMultiplier: 1,
+            RetainerMeritMultiplier: 5,
+            MinimumRankGap: 2
         },
         Merit: {
             FullTenureMonths: 60,

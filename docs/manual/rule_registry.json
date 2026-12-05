@@ -137,10 +137,24 @@
       "status": "current"
     },
     {
+      "id": "RULE-COMMANDER-SUCCESSION",
+      "area": "武将・人事",
+      "owner": "PersonnelRules / LifeSystem / CastleManager",
+      "anchor": "国主の死亡時継承：",
+      "status": "current"
+    },
+    {
       "id": "RULE-MERIT",
       "area": "武将・功績",
       "owner": "PersonnelRules / AffiliationSystem / LifeSystem / TurnManager",
       "anchor": "在籍月数・功績獲得：",
+      "status": "current"
+    },
+    {
+      "id": "RULE-COURT",
+      "area": "朝廷・官位",
+      "owner": "CourtRankSystem / GameConfig",
+      "anchor": "朝廷貢献と官位授与：",
       "status": "current"
     },
     {

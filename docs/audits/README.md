@@ -1,3 +1,6 @@
+- [r1148 官位授与対象拡大・朝廷貢献度の連続補正](./r1148_court_rank_and_contribution_2026-12-06.md)
+- [r1147 AI国主任命の最低基礎適性と解散後再任命](./r1147_ai_commander_minimum_ability_2026-12-06.md)
+- [r1146 国主死亡時の継承適性・軍団解散](./r1146_commander_succession_2026-12-06.md)
 - [r1145 大名家在籍月数・功績獲得抑制](./r1145_clan_tenure_merit_suppression_2026-12-06.md)
 - [r1144 武将一覧の能力表示・俸禄ソートの重複照会削減](./r1144_busho_list_sort_work_2026-12-05.md)
 - [r1143 共通スクロールバーのドラッグ終了予約・一覧切替時の解放](./r1143_scrollbar_drag_lifetime_2026-12-05.md)

@@ -1508,8 +1508,11 @@ class LifeSystem {
         }
 
         const messages = [];
+        const candidates = this._collectSuccessionCandidates(commander, 'commander', excludedSuccessionCandidateIds, legion);
+        const daimyo = this.game.getClanDaimyo(commander.clan);
         const allCandidates = this._sortSuccessionCandidates(commander,
-            this._collectSuccessionCandidates(commander, 'commander', excludedSuccessionCandidateIds, legion),
+            candidates.filter(candidate => PersonnelRules.canSucceedCommander(commander, candidate, daimyo,
+                (commander.familyIds || []).some(id => (candidate.familyIds || []).includes(id)))),
             'commander');
 
         if (allCandidates.length > 0) {
@@ -1575,7 +1578,8 @@ class LifeSystem {
             const clan = this.game.getClan(commander.clan);
             const clanPrefix = clan ? `${clan.name}の` : "";
             
-            const msg = `${clanPrefix}国主・${commander.fullName}が死亡しました。\n後任となる武将がいないため、軍団は解散されました。`;
+            const reason = candidates.length > 0 ? "後任にふさわしい武将がいないため" : "後任となる武将がいないため";
+            const msg = `${clanPrefix}国主・${commander.fullName}が死亡しました。\n${reason}、軍団は解散されました。`;
             this.game.ui.log(msg, { clanIds: [commander.clan], category: 'appointment', inferCurrentTurn: false });
             await this.game.ui.showDialogAsync(msg, false, 0);
         }
