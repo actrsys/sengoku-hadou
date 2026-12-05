@@ -262,14 +262,8 @@ class SelectorModalView {
 
         const { listContainer, pagerEl } = elements;
         this.resetListRowFit();
-        if (listContainer._virtualScrollHandler) {
-            listContainer.removeEventListener('scroll', listContainer._virtualScrollHandler);
-            listContainer._virtualScrollHandler = null;
-        }
-        if (listContainer._virtualScrollCleanup) {
-            listContainer._virtualScrollCleanup();
-            listContainer._virtualScrollCleanup = null;
-        }
+        if (listContainer.customScrollbar) listContainer.customScrollbar.cancelDrag();
+        if (listContainer._listRenderCleanup) listContainer._listRenderCleanup();
 
         // 旧一覧の画像decode領域とDOMを、次画面のHTMLを組み立てる前に解放できる共通窓口。
         // innerHTML置換だけだとブラウザ実装によっては新旧DOMが一時的に重なるため、
@@ -285,7 +279,7 @@ class SelectorModalView {
         const elements = this.getElements();
         if (!elements) return;
 
-        const { modal, contextEl, tabsEl, pagerEl, confirmBtn, assistBtn, backBtn } = elements;
+        const { modal, contextEl, tabsEl, confirmBtn, assistBtn, backBtn } = elements;
         if (options.hide !== false) modal.classList.add('hidden');
 
         // 非表示だけでは仮想スクロールや画像DOMが古いデータを保持するため、
@@ -294,7 +288,6 @@ class SelectorModalView {
         this.releaseListContent({ resetScroll: true });
         if (contextEl) contextEl.innerHTML = '';
         if (tabsEl) tabsEl.innerHTML = '';
-        if (pagerEl) { pagerEl.innerHTML = ''; pagerEl.classList.add('hidden'); }
         if (confirmBtn) confirmBtn.onclick = null;
         if (assistBtn) { assistBtn.onclick = null; assistBtn.classList.add('hidden'); assistBtn.disabled = false; }
         if (backBtn) backBtn.onclick = null;

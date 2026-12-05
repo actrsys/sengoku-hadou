@@ -10,7 +10,7 @@
  */
 window.GameConfig = {
     Meta: {
-        Version: 'r1135'
+        Version: 'r1145'
     },
 
     Ending: {
@@ -54,6 +54,12 @@ window.GameConfig = {
         ScenarioSelection: {
             // 実データのシナリオとは分離した、選択不可のレイアウト確認用スロット数。
             PlaceholderSlots: 8
+        },
+        Merit: {
+            FullTenureMonths: 60,
+            NewMemberRate: 0.5,
+            SuppressionStart: 1000,
+            SuppressionScale: 500
         },
         Gunshi: {
             AdviceLoyalty: 84,
@@ -198,7 +204,6 @@ window.GameConfig = {
             TradeRateMin: 1.5,
             TradeRateMax: 2.5,
             TradeFluctuation: 0.5,
-            PriceAmmo: 1,
             MaxLoyalty: 100
         },
         CommandCost: {
@@ -211,7 +216,6 @@ window.GameConfig = {
             RewardAll: 3000
         },
         Strategy: {
-            InvestigateDifficulty: 50,
             EmploymentDiff: 1.5,
             HeadhuntBaseDiff: 50,
             HeadhuntGoldEffect: 0.01,

@@ -400,7 +400,7 @@ class AIEngine {
                 castle.defense = Math.min(castle.maxDefense, castle.defense + val);
                 
                 const actualVal = castle.defense - oldVal;
-                castellan.achievementTotal = (castellan.achievementTotal || 0) + Math.floor(actualVal * 0.5);
+                PersonnelRules.addAchievement(castellan, Math.floor(actualVal * 0.5));
                 if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(castellan, 10);
                 
                 castellan.isActionDone = true;
@@ -412,7 +412,7 @@ class AIEngine {
                 
                 castle.peoplesLoyalty = Math.min(100, castle.peoplesLoyalty + val);
                 
-                castellan.achievementTotal = (castellan.achievementTotal || 0) + Math.floor(val * 0.5);
+                PersonnelRules.addAchievement(castellan, Math.floor(val * 0.5));
                 if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(castellan, 15);
                 
                 castellan.isActionDone = true;
@@ -2617,7 +2617,7 @@ class AIEngine {
                     this.game.courtRankSystem.addTrust(castle.ownerClan, trustIncrease);
                     
                     // ★差し替え：使者の功績も「専門部署」に計算してもらいます！
-                    doer.achievementTotal = (doer.achievementTotal || 0) + this.game.courtRankSystem.calcTributeAchievement(action.cost);
+                    PersonnelRules.addAchievement(doer, this.game.courtRankSystem.calcTributeAchievement(action.cost));
                     if (this.game.factionSystem && this.game.factionSystem.updateRecognition) {
                         this.game.factionSystem.updateRecognition(doer, 10);
                     }
@@ -2634,7 +2634,7 @@ class AIEngine {
                     const currentRel = kunishu.getRelation(castle.ownerClan);
                     this.game.kunishuSystem.setRelation(kunishu, castle.ownerClan, currentRel + increase);
                     
-                    doer.achievementTotal = (doer.achievementTotal || 0) + Math.floor(doer.diplomacy * 0.2) + 10;
+                    PersonnelRules.addAchievement(doer, Math.floor(doer.diplomacy * 0.2) + 10);
                     if (this.game.factionSystem && this.game.factionSystem.updateRecognition) {
                         this.game.factionSystem.updateRecognition(doer, 15);
                     }
@@ -2654,7 +2654,7 @@ class AIEngine {
                         this.game.affiliationSystem.updateUI();
                     } else {
                         // 失敗しても少しだけ慰めのご褒美をあげます
-                        doer.achievementTotal = (doer.achievementTotal || 0) + 5;
+                        PersonnelRules.addAchievement(doer, 5);
                         if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
                     }
                     
@@ -2789,7 +2789,7 @@ class AIEngine {
                     
                     // ★プレイヤーと同じ！上がった分だけご褒美をあげます
                     const actualVal = castle.defense - oldVal;
-                    doer.achievementTotal = (doer.achievementTotal || 0) + Math.floor(actualVal * 0.5);
+                    PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
                     if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
                     
                     doer.isActionDone = true; actionDoneInThisStep = true; break;
@@ -2802,7 +2802,7 @@ class AIEngine {
                     const oldVal = castle.peoplesLoyalty;
                     castle.peoplesLoyalty = Math.min(100, castle.peoplesLoyalty + val);
                     
-                    doer.achievementTotal = (doer.achievementTotal || 0) + Math.floor(val * 0.5);
+                    PersonnelRules.addAchievement(doer, Math.floor(val * 0.5));
                     if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 15);
                     
                     doer.isActionDone = true; actionDoneInThisStep = true; break;
@@ -2871,7 +2871,7 @@ class AIEngine {
                         castle.soldiers += soldiers;
                         
                         // 頑張ったご褒美をあげます
-                        doer.achievementTotal = (doer.achievementTotal || 0) + 5;
+                        PersonnelRules.addAchievement(doer, 5);
                         if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
                         
                         doer.isActionDone = true; 
@@ -2889,7 +2889,7 @@ class AIEngine {
                     castle.training = oldVal >= maxTraining ? oldVal : Math.min(maxTraining, oldVal + val);
                     
                     const actualVal = castle.training - oldVal;
-                    doer.achievementTotal = (doer.achievementTotal || 0) + Math.floor(actualVal * 0.5);
+                    PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
                     if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
                     
                     doer.isActionDone = true; actionDoneInThisStep = true; break;
@@ -2903,7 +2903,7 @@ class AIEngine {
                     castle.morale = oldVal >= maxMorale ? oldVal : Math.min(maxMorale, oldVal + val);
                     
                     const actualVal = castle.morale - oldVal;
-                    doer.achievementTotal = (doer.achievementTotal || 0) + Math.floor(actualVal * 0.5);
+                    PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
                     if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
                     
                     doer.isActionDone = true; actionDoneInThisStep = true; break;
@@ -2915,7 +2915,7 @@ class AIEngine {
                     castle.kokudaka = Math.min(castle.maxKokudaka, castle.kokudaka + val);
                     
                     const actualVal = castle.kokudaka - oldVal;
-                    doer.achievementTotal = (doer.achievementTotal || 0) + Math.floor(actualVal * 0.5);
+                    PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
                     if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
                     
                     doer.isActionDone = true; actionDoneInThisStep = true; break;
@@ -2927,7 +2927,7 @@ class AIEngine {
                     castle.commerce = Math.min(castle.maxCommerce, castle.commerce + val);
                     
                     const actualVal = castle.commerce - oldVal;
-                    doer.achievementTotal = (doer.achievementTotal || 0) + Math.floor(actualVal * 0.5);
+                    PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
                     if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
                     
                     doer.isActionDone = true; actionDoneInThisStep = true; break;

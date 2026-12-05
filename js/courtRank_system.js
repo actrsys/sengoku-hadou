@@ -400,7 +400,7 @@ class CourtRankSystem {
         // 使者は行動済みにします
         doer.isActionDone = true;
         // ★差し替え：実績のボーナスも専門部署の魔法で出します！
-        doer.achievementTotal += this.calcTributeAchievement(gold);
+        PersonnelRules.addAchievement(doer, this.calcTributeAchievement(gold));
         this.game.factionSystem.updateRecognition(doer, 10);
         
         this.game.ui.showResultModal(
@@ -425,7 +425,7 @@ class CourtRankSystem {
         this.game.diplomacyManager.applyTruceData(doer.clan, targetClanId, { sentimentDelta: 30 });
 
         doer.isActionDone = true;
-        doer.achievementTotal += Math.floor(doer.diplomacy * 0.2) + 10;
+        PersonnelRules.addAchievement(doer, Math.floor(doer.diplomacy * 0.2) + 10);
         if (this.game.factionSystem && this.game.factionSystem.updateRecognition) {
             this.game.factionSystem.updateRecognition(doer, 20);
         }

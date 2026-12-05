@@ -305,6 +305,15 @@ class SaveManager {
         collectIds(data.kunishus, 'kunishus');
 
         data.bushos.forEach((busho, index) => {
+            // 旧schema4のセーブでは未保存を許し、Busho生成時に既定値を入れる。
+            if (busho.clanTenureMonths !== undefined
+                && (!Number.isSafeInteger(busho.clanTenureMonths) || busho.clanTenureMonths < 0)) {
+                fail(`bushos[${index}].clanTenureMonths が不正です`);
+            }
+            if (busho.achievementRemainder !== undefined
+                && (!Number.isFinite(busho.achievementRemainder) || busho.achievementRemainder < 0 || busho.achievementRemainder >= 1)) {
+                fail(`bushos[${index}].achievementRemainder が不正です`);
+            }
             if (!Array.isArray(busho.nemesisList)) fail(`bushos[${index}].nemesisList が現行形式ではありません`);
             // 外部セーブの忠誠が負数・NaN・Infinityだと、
             // Busho復元後のDomesticRulesがMath.sqrt(loyalty)でNaN/Infinityを返す。

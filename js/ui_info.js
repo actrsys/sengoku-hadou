@@ -159,7 +159,6 @@ class UIInfoManager {
         this.bushoLastSortStateKey = null;
         this.bushoLastScope = null;
         this.bushoSavedData = null;
-        this.bushoSavedSelectedIds = [];
         
         // 武将詳細のタブ初期化
         this.bushoDetailCurrentTab = 'status';
@@ -222,16 +221,8 @@ class UIInfoManager {
         this._currentListRenderId = (this._currentListRenderId || 0) + 1;
         const listContainer = (this.ui && this.ui.selectorList) || document.getElementById('selector-list');
         if (!listContainer) return;
-        if (listContainer._virtualScrollHandler) {
-            listContainer.removeEventListener('scroll', listContainer._virtualScrollHandler);
-            listContainer._virtualScrollHandler = null;
-        }
-        if (listContainer._virtualScrollCleanup) {
-            listContainer._virtualScrollCleanup();
-            listContainer._virtualScrollCleanup = null;
-        }
-
-
+        if (listContainer.customScrollbar) listContainer.customScrollbar.cancelDrag();
+        if (listContainer._listRenderCleanup) listContainer._listRenderCleanup();
     }
 
     _cancelDeferredModalTransition() {
@@ -1796,6 +1787,42 @@ class UIInfoManager {
             return;
         }
 
+        // 一覧の描画予約は表示寿命内だけ保持する。通常・ページ送り・仮想一覧で
+        // 同じ解除窓口を使い、次画面に旧DOMや行生成クロージャを持ち越さない。
+        const pendingFrames = new Set();
+        const pendingTimers = new Set();
+        let releaseVirtualScroll = null;
+        const scheduleListFrame = callback => {
+            const id = requestAnimationFrame(() => {
+                pendingFrames.delete(id);
+                callback();
+            });
+            pendingFrames.add(id);
+            return id;
+        };
+        const scheduleListTimeout = (callback, delay) => {
+            const id = setTimeout(() => {
+                pendingTimers.delete(id);
+                callback();
+            }, delay);
+            pendingTimers.add(id);
+            return id;
+        };
+        const cancelListTimeout = id => {
+            if (id === null) return;
+            clearTimeout(id);
+            pendingTimers.delete(id);
+        };
+        listContainer._listRenderCleanup = () => {
+            listContainer._listRenderCleanup = null;
+            delete listContainer.dataset.lowMemoryResumePosition;
+            if (releaseVirtualScroll) releaseVirtualScroll();
+            pendingFrames.forEach(id => cancelAnimationFrame(id));
+            pendingTimers.forEach(id => clearTimeout(id));
+            pendingFrames.clear();
+            pendingTimers.clear();
+        };
+
         const INITIAL_RENDER_COUNT = 30;
         const CHUNK_SIZE = 50;
         const VIRTUALIZE_THRESHOLD = 150; // ★これを超える件数のリストは「仮想スクロール」に切り替えます
@@ -1955,7 +1982,7 @@ class UIInfoManager {
                     pageIndex++;
                     renderLowMemoryPage();
                 });
-                if (!config.skipTextFit) requestAnimationFrame(adjustTextFit);
+                if (!config.skipTextFit) scheduleListFrame(adjustTextFit);
             };
 
             renderLowMemoryPage();
@@ -1966,25 +1993,18 @@ class UIInfoManager {
         // ★新機能：件数が多いリストは「仮想スクロール」にして、見えている行だけ描画します
         // ==========================================
         if (!config.disableVirtualization && totalItems > VIRTUALIZE_THRESHOLD) {
-            let rowHeight = 40; // 仮の行の高さ（実測できたら後で補正します）
             const isMobile = !document.body.classList.contains('is-pc');
-            const isTouchInput = document.body.classList.contains('is-touch-input');
             const BUFFER_ROWS = isMobile ? 10 : 15; // 低メモリ端末では画面外DOMを少しだけ減らします
             const WINDOW_STEP_ROWS = isMobile ? 4 : 2; // 数pxごとの全行作り直しを避け、見た目を変えずDOM churnを抑えます
             let lastRange = { start: -1, end: -1 };
 
-            // 古いWebViewでは「仮想DOM差し替え」とCSS mandatory scroll-snapの組み合わせで、
-            // snap対象が消えるたび次候補へ再評価され、指を離しても端まで自走することがあります。
-            // タッチ入力の仮想一覧ではnative snapを止め、スクロール停止後の一回だけJSで行境界へ揃えます。
-            // 横向きタブレットがPCレイアウトでも、古いWebViewのsnap自走対策は外しません。
-            // マウス入力PCと150件以下の通常一覧は従来のCSS snapをそのまま使います。
-            const useManagedMobileSnap = isTouchInput;
+            // 仮想一覧ではDOMに存在しない行もスクロール範囲に含まれます。
+            // native snapは存在する行だけを候補にするため、復元や表示窓差し替え時に位置がずれます。
+            // PC/タッチとも停止後の行境界補正をこの一覧で管理し、通常一覧はCSS snapのままにします。
             const previousInlineScrollSnapType = listContainer.style.scrollSnapType || '';
             let managedSnapTimer = null;
-            if (useManagedMobileSnap) {
-                listContainer.style.scrollSnapType = 'none';
-                listContainer.dataset.virtualManagedSnap = 'true';
-            }
+            listContainer.style.scrollSnapType = 'none';
+            listContainer.dataset.virtualManagedSnap = 'true';
 
             let headerHtml = '';
             if (config.headers && config.headers.length > 0) {
@@ -2004,11 +2024,22 @@ class UIInfoManager {
             attachDelegatedClick(innerWrapper);
             attachSortClicks();
 
-            const renderVisibleWindow = (force = false) => {
+            // 先に実際の行高を確定し、仮の高さでのスクロールや描画を行わない。
+            // CSSの小数行高を実測して使うため、数千行でも丸め誤差を積み上げない。
+            scrollBody.innerHTML = buildItemHtml(getItemAt(0), 0);
+            listContainer.style.display = 'block';
+            const initialFit = !config.disableRowViewportFit && this.selectorView && typeof this.selectorView.fitListViewportToWholeRows === 'function'
+                ? this.selectorView.fitListViewportToWholeRows({ minItemRows: 1 })
+                : null;
+            const measured = this.selectorView && typeof this.selectorView.measureLogicalListRowStep === 'function'
+                ? this.selectorView.measureLogicalListRowStep(listContainer)
+                : 0;
+            const rowHeight = measured > 0 ? measured : (initialFit && initialFit.rowStep > 0 ? initialFit.rowStep : 40);
+
+            const renderVisibleWindow = (force = false, scrollTop = listContainer.scrollTop) => {
                 if (this._currentListRenderId !== currentRenderId) return;
 
                 const viewportHeight = listContainer.clientHeight || 400;
-                const scrollTop = listContainer.scrollTop;
 
                 const rawStartIndex = Math.max(0, Math.floor(scrollTop / rowHeight) - BUFFER_ROWS);
                 const startIndex = Math.floor(rawStartIndex / WINDOW_STEP_ROWS) * WINDOW_STEP_ROWS;
@@ -2028,23 +2059,20 @@ class UIInfoManager {
                 scrollBody.innerHTML = rowsHtml.join('');
                 if (typeof config.onItemsRendered === 'function') config.onItemsRendered();
 
-                if (!config.skipTextFit) requestAnimationFrame(adjustTextFit);
+                if (!config.skipTextFit) scheduleListFrame(adjustTextFit);
             };
 
             // ★追加：スクロールのたびに毎回計算しすぎないよう、アニメーションフレームとタイマーで間引きます！
-            let scrollTicking = false;
             let scrollTimeout = null;
             let scrollRafId = null;
-            let measureRafId = null;
 
             const scheduleManagedRowSnap = (delay = 120) => {
-                if (!useManagedMobileSnap) return;
-                if (managedSnapTimer) clearTimeout(managedSnapTimer);
-                managedSnapTimer = setTimeout(() => {
+                cancelListTimeout(managedSnapTimer);
+                managedSnapTimer = scheduleListTimeout(() => {
                     managedSnapTimer = null;
                     if (this._currentListRenderId !== currentRenderId || !listContainer.isConnected || document.hidden) return;
                     const scrollbar = listContainer.customScrollbar;
-                    if (scrollbar && scrollbar.isDraggingY) return;
+                    if ((scrollbar && scrollbar.isDraggingY) || listContainer._isContentDragging) return;
 
                     const maxScrollTop = Math.max(0, listContainer.scrollHeight - listContainer.clientHeight);
                     if (maxScrollTop <= 0 || rowHeight <= 0) return;
@@ -2056,84 +2084,48 @@ class UIInfoManager {
                     listContainer.scrollTop = snappedScrollTop;
                 }, Math.max(0, Number(delay) || 0));
             };
-            if (useManagedMobileSnap) listContainer._scheduleVirtualRowSnap = scheduleManagedRowSnap;
+            listContainer._scheduleVirtualRowSnap = scheduleManagedRowSnap;
+
+            // 実測した全高を確保してから、履歴の位置に対応する行を描画し、最後に一度だけ位置を戻す。
+            // 描画後に高さを変更したり、復元自体に行スナップを割り込ませたりしない。
+            scrollBody.style.paddingBottom = `${Math.max(0, (totalItems - 1) * rowHeight)}px`;
+            const maxScrollTop = Math.max(0, listContainer.scrollHeight - listContainer.clientHeight);
+            const resumeScrollTop = Math.max(0, Math.min(maxScrollTop, Number(config.scrollPos) || 0));
+            renderVisibleWindow(true, resumeScrollTop);
+            listContainer.scrollTop = resumeScrollTop;
+            let lastScrollTop = listContainer.scrollTop;
 
             const scrollHandler = () => {
+                // 復元時にキューへ入ったscroll通知や同じ位置の通知でスナップし直さない。
+                const currentScrollTop = listContainer.scrollTop;
+                if (currentScrollTop === lastScrollTop) return;
+                lastScrollTop = currentScrollTop;
+                scheduleManagedRowSnap(120);
                 // 指を離してスクロールがピタッと止まった時のための保険タイマーです
-                if (scrollTimeout) clearTimeout(scrollTimeout);
-                scrollTimeout = setTimeout(() => {
+                cancelListTimeout(scrollTimeout);
+                scrollTimeout = scheduleListTimeout(() => {
+                    scrollTimeout = null;
                     renderVisibleWindow();
-                    scrollTicking = false;
                 }, 50);
 
-                if (scrollTicking) return;
-                scrollTicking = true;
+                if (scrollRafId !== null) return;
 
-                scrollRafId = requestAnimationFrame(() => {
+                scrollRafId = scheduleListFrame(() => {
                     scrollRafId = null;
                     renderVisibleWindow();
-                    scrollTicking = false; // 次のフレームですぐに描画を許可します
                 });
-                if (useManagedMobileSnap) scheduleManagedRowSnap(120);
             };
 
             // passive: true をつけることで、スクロール自体が指に吸い付くように滑らかになります
             listContainer.addEventListener('scroll', scrollHandler, { passive: true });
-            listContainer._virtualScrollHandler = scrollHandler;
-            listContainer._virtualScrollCleanup = () => {
-                if (scrollTimeout) {
-                    clearTimeout(scrollTimeout);
-                    scrollTimeout = null;
-                }
-                if (scrollRafId !== null && typeof cancelAnimationFrame === 'function') {
-                    cancelAnimationFrame(scrollRafId);
-                    scrollRafId = null;
-                }
-                if (measureRafId !== null && typeof cancelAnimationFrame === 'function') {
-                    cancelAnimationFrame(measureRafId);
-                    measureRafId = null;
-                }
-                if (managedSnapTimer) {
-                    clearTimeout(managedSnapTimer);
-                    managedSnapTimer = null;
-                }
-                if (useManagedMobileSnap) {
-                    if (listContainer._scheduleVirtualRowSnap === scheduleManagedRowSnap) listContainer._scheduleVirtualRowSnap = null;
-                    delete listContainer.dataset.virtualManagedSnap;
-                    listContainer.style.scrollSnapType = previousInlineScrollSnapType;
-                }
-                scrollTicking = false;
+            releaseVirtualScroll = () => {
+                listContainer.removeEventListener('scroll', scrollHandler);
+                delete listContainer._scheduleVirtualRowSnap;
+                delete listContainer.dataset.virtualManagedSnap;
+                listContainer.style.scrollSnapType = previousInlineScrollSnapType;
             };
 
-            // ★スクロール位置を復元できるように、まず仮の行の高さで全体の高さだけ確保してからスクロールさせます
-            scrollBody.style.paddingBottom = `${Math.max(0, (totalItems - 1) * rowHeight)}px`;
-            listContainer.style.display = 'block';
-            listContainer.scrollTop = config.scrollPos || 0;
-
-            renderVisibleWindow(true);
-
-            // 通常スクロール型もviewport高を実測し、ヘッダー＋整数行でぴったり埋める。
-            // ここで補正した行高を仮想スクロールの計算にも同じ値として使う。
-            const initialFit = !config.disableRowViewportFit && this.selectorView && typeof this.selectorView.fitListViewportToWholeRows === 'function'
-                ? this.selectorView.fitListViewportToWholeRows({ minItemRows: 1 })
-                : null;
-            if (initialFit && initialFit.rowStep > 0) {
-                rowHeight = initialFit.rowStep;
-                lastRange = { start: -1, end: -1 };
-                renderVisibleWindow(true);
-            }
-
-            measureRafId = requestAnimationFrame(() => {
-                measureRafId = null;
-                // ★実際の行の高さを測って、仮の値とズレていたら補正して描画し直します
-                const measured = this.selectorView && typeof this.selectorView.measureLogicalListRowStep === 'function'
-                    ? this.selectorView.measureLogicalListRowStep(listContainer)
-                    : 0;
-                if (measured > 0 && Math.abs(measured - rowHeight) > 1) {
-                    rowHeight = measured;
-                    lastRange = { start: -1, end: -1 };
-                    renderVisibleWindow(true);
-                }
+            scheduleListFrame(() => {
                 if (this.ui && typeof this.ui.updateCustomScrollbars === 'function') {
                     this.ui.updateCustomScrollbars(listContainer);
                 }
@@ -2166,7 +2158,7 @@ class UIInfoManager {
         const innerWrapper = listContainer.querySelector('.list-inner-wrapper');
         attachDelegatedClick(innerWrapper);
 
-        if (!config.skipTextFit) requestAnimationFrame(adjustTextFit);
+        if (!config.skipTextFit) scheduleListFrame(adjustTextFit);
         attachSortClicks();
 
         listContainer.style.display = 'block';
@@ -2186,7 +2178,7 @@ class UIInfoManager {
 
         listContainer.scrollTop = config.scrollPos || 0;
 
-        setTimeout(() => {
+        scheduleListTimeout(() => {
             if (this.ui && typeof this.ui.updateCustomScrollbars === 'function') {
                 this.ui.updateCustomScrollbars(listContainer);
             }
@@ -2215,21 +2207,21 @@ class UIInfoManager {
                         const row = innerWrapper.children[i];
                         if (row.classList.contains('select-item')) newRows.push(row);
                     }
-                    if (newRows.length > 0) requestAnimationFrame(() => adjustTextFit(newRows));
+                    if (newRows.length > 0) scheduleListFrame(() => adjustTextFit(newRows));
                 }
                 currentIndex = endLimit;
 
-                setTimeout(() => {
+                scheduleListTimeout(() => {
                     if (this.ui && typeof this.ui.updateCustomScrollbars === 'function') {
                         this.ui.updateCustomScrollbars(listContainer);
                     }
                 }, 10);
 
                 if (currentIndex < totalItems) {
-                    requestAnimationFrame(renderNextChunk);
+                    scheduleListFrame(renderNextChunk);
                 }
             };
-            requestAnimationFrame(renderNextChunk);
+            scheduleListFrame(renderNextChunk);
         }
     }
 

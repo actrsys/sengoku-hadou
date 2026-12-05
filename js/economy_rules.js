@@ -261,11 +261,6 @@ class EconomyRules {
             return maxSell > 0 && this.calcTradeCostAndRate('sell_rice', maxSell, castle, daimyo, castellan, provinces, game, rateInfo).cost > 0
                 ? maxSell : 0;
         }
-        else if (type === 'buy_ammo') {
-            const price = parseInt(window.MainParams.Economy.PriceAmmo, 10);
-            const maxBuy = price > 0 ? Math.floor(castle.gold / price) : 0;
-            return Math.min(maxBuy, GameConfig.Limits.CastleStock - (castle.ammo || 0));
-        }
         else if (type === 'buy_horses' || type === 'buy_guns') {
             // この同期計算内だけ同じ単価を使い、次回の取引では現在の状態から算定する。
             const itemType = type === 'buy_horses' ? 'horse' : 'gun';
@@ -292,10 +287,6 @@ class EconomyRules {
             const rateInfo = precomputedRiceRate ?? this.getRiceActualRate('sell_rice', castle, provinces, game);
             cost = Math.floor(amount / rateInfo.ricePerGold); // 売却の場合は利益
             rateStr = rateInfo.displayRateStr;
-        } else if (type === 'buy_ammo') {
-            const price = parseInt(window.MainParams.Economy.PriceAmmo, 10);
-            cost = price * amount;
-            rateStr = price.toFixed(1);
         } else if (type === 'buy_horses' || type === 'buy_guns') {
             const itemType = type === 'buy_horses' ? 'horse' : 'gun';
             const unitPrice = this.calcBuyEquipUnitPrice(daimyo, castellan, itemType, game);

@@ -1,40 +1,39 @@
 /**
  * personnel_rules.js
- * 調査・登用・相性・褒美など人事／調略計算を一元管理する。
+ * 登用・相性・褒美など人事／調略計算を一元管理する。
  */
 class PersonnelRules {
-    static calcInvestigate(bushos, targetCastle) {
-        if (!bushos || bushos.length === 0) return { success: false, accuracy: 0 };
-        
-        const maxStrBusho = bushos.reduce((a,b) => a.strength > b.strength ? a : b);
-        const maxIntBusho = bushos.reduce((a,b) => a.intelligence > b.intelligence ? a : b);
-        
-        const assistStr = bushos.filter(b => b !== maxStrBusho).reduce((sum, b) => sum + b.strength, 0) * 0.2;
-        const assistInt = bushos.filter(b => b !== maxIntBusho).reduce((sum, b) => sum + b.intelligence, 0) * 0.2;
-        
-        const totalStr = maxStrBusho.strength + assistStr;
-        const totalInt = maxIntBusho.intelligence + assistInt;
-        
-        const difficulty = 30 + Math.random() * window.MainParams.Strategy.InvestigateDifficulty;
-        const isSuccess = totalStr > difficulty;
-        
-        let accuracy = 0;
-        if (isSuccess) {
-            accuracy = Math.min(100, Math.max(10, (totalInt * 0.8) + (Math.random() * 20)));
-        }
-        
-        return { success: isSuccess, accuracy: Math.floor(accuracy) };
+    // 新規・旧セーブに共通する在籍月数の既定値。0ヶ月は有効な値。
+    static getClanTenureMonths(busho) {
+        return busho.clanTenureMonths ?? GameConfig.Main.Merit.FullTenureMonths;
     }
 
-    static getInvestigateProb(bushos) {
-        if (!bushos || bushos.length === 0) return 0;
-        const maxStrBusho = bushos.reduce((a,b) => a.strength > b.strength ? a : b);
-        const assistStr = bushos.filter(b => b !== maxStrBusho).reduce((sum, b) => sum + b.strength, 0) * 0.2;
-        const totalStr = maxStrBusho.strength + assistStr;
-        const diffMax = 30 + window.MainParams.Strategy.InvestigateDifficulty;
-        if (totalStr >= diffMax) return 1.0;
-        if (totalStr <= 30) return 0.0;
-        return (totalStr - 30) / window.MainParams.Strategy.InvestigateDifficulty;
+    // 実際の年月送りでのみ呼ぶ。未登場者・浪人・諸勢力には大名家の在籍月を加えない。
+    static advanceClanTenure(busho) {
+        if (Number(busho.clan) > 0 && Number(busho.belongKunishuId || 0) === 0
+            && window.BushoStatusRules.isActive(busho)) {
+            busho.clanTenureMonths = this.getClanTenureMonths(busho) + 1;
+        }
+    }
+
+    // 通常獲得する功績の唯一の加算窓口。所属変更による半減・相続・一時補正とは別。
+    static addAchievement(busho, baseGain, isRoleMerit = false) {
+        if (!(baseGain > 0)) return 0;
+        const config = GameConfig.Main.Merit;
+        const total = busho.achievementTotal || 0;
+        const remainder = busho.achievementRemainder ?? 0;
+        const tenureRate = Number(busho.clan) > 0 && Number(busho.belongKunishuId || 0) === 0
+            ? config.NewMemberRate + (1 - config.NewMemberRate)
+                * Math.min(this.getClanTenureMonths(busho), config.FullTenureMonths) / config.FullTenureMonths
+            : 1;
+        const rate = config.SuppressionScale / (config.SuppressionScale
+            + Math.max(0, total + remainder - config.SuppressionStart));
+        const accumulated = remainder + baseGain * tenureRate * (isRoleMerit ? rate * rate : rate);
+        // 浮動小数点の境界誤差を除き、1未満も失わず次の獲得に繰り越す。
+        const gain = Math.floor(accumulated + 1e-9);
+        busho.achievementTotal = total + gain;
+        busho.achievementRemainder = Math.max(0, accumulated - gain);
+        return gain;
     }
 
     // 登用は自領内の浪人だけ。候補一覧と確定処理で同じ人物条件を用いる。
@@ -330,12 +329,9 @@ class PersonnelRules {
     /** 月初の役職功績・経験値と、給金不足時の忠誠低下を適用する。 */
     static applyMonthlyRoleProgress(busho, isGoldShort) {
         busho.isActionDone = false;
-        if (busho.isCastellan) {
-            busho.achievementTotal += 5;
-        } else if (busho.isGunshi) {
-            busho.achievementTotal += 3;
-        }
-        if (busho.isDaimyo || busho.isCommander) busho.achievementTotal += 2;
+        const roleMerit = (busho.isCastellan ? 5 : busho.isGunshi ? 3 : 0)
+            + (busho.isDaimyo || busho.isCommander ? 2 : 0);
+        this.addAchievement(busho, roleMerit, true);
 
         if (busho.isCastellan) {
             busho.expStrength = (busho.expStrength || 0) + 1;
@@ -373,7 +369,7 @@ class PersonnelRules {
             deferFactionUpdate: true, deferUI: true
         });
         const maxStat = Math.max(target.strength, target.intelligence, target.leadership, target.charm, target.diplomacy);
-        recruiter.achievementTotal = (recruiter.achievementTotal || 0) + Math.floor(maxStat * 0.3);
+        this.addAchievement(recruiter, Math.floor(maxStat * 0.3));
         game.factionSystem.updateRecognition(recruiter, 20);
         game.factionSystem.updateFactions(receivingClanId);
     }

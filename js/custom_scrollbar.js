@@ -7,12 +7,12 @@ class CustomScrollbar {
     constructor(listElement) {
         this.list = listElement;
         this._destroyed = false;
-        this._scrollTicking = false;
+        this._updateFrameId = null;
         this._dragListenersAttached = false;
         this._hasOverflow = null;
         this._activeTouchId = null;
         this._savedScrollSnapType = null;
-        this._scrollSnapRestoreToken = 0;
+        this._snapRestoreFrameId = null;
 
         this.isLocked = false;
 
@@ -93,11 +93,9 @@ class CustomScrollbar {
     }
 
     scheduleUpdate() {
-        if (this._destroyed || this._scrollTicking) return;
-        this._scrollTicking = true;
-        const raf = window.requestAnimationFrame || ((cb) => setTimeout(cb, 16));
-        raf(() => {
-            this._scrollTicking = false;
+        if (this._destroyed || this._updateFrameId !== null) return;
+        this._updateFrameId = window.requestAnimationFrame(() => {
+            this._updateFrameId = null;
             if (this._destroyed) return;
             // DOMから外れたリストは、その場で後始末します。
             if (!this.list || !this.list.isConnected) {
@@ -170,31 +168,51 @@ class CustomScrollbar {
         document.removeEventListener('visibilitychange', this.onVisibilityChange, true);
     }
 
+    _cancelSnapRestore() {
+        if (this._snapRestoreFrameId === null) return;
+        window.cancelAnimationFrame(this._snapRestoreFrameId);
+        this._snapRestoreFrameId = null;
+    }
+
     _suspendScrollSnapForDrag() {
-        if (!this.list) return;
-        // スマホの仮想一覧は native scroll-snap 自体を使わず、一覧側の一回だけの行補正を正本にします。
-        // ここでCSS snapを復帰対象にすると、古いWebViewでは仮想DOM差し替え→snap候補再評価が連鎖し、
-        // 指を離した後も端まで自走することがあるため、managed snap中は触りません。
-        if (this.list.dataset && this.list.dataset.virtualManagedSnap === 'true') {
-            this._scrollSnapRestoreToken++;
-            return;
-        }
-        this._scrollSnapRestoreToken++;
+        this._cancelSnapRestore();
+        // 仮想一覧は一覧側の行境界補正を正本とし、native snapには触れない。
+        if (this.list.dataset.virtualManagedSnap === 'true') return;
         if (this._savedScrollSnapType === null) this._savedScrollSnapType = this.list.style.scrollSnapType || '';
         this.list.style.scrollSnapType = 'none';
     }
 
+    _restoreSavedScrollSnap() {
+        if (this._savedScrollSnapType === null) return;
+        this.list.style.scrollSnapType = this._savedScrollSnapType;
+        this._savedScrollSnapType = null;
+    }
+
     _restoreScrollSnapAfterDrag() {
-        if (!this.list || this._savedScrollSnapType === null) return;
-        const restoreValue = this._savedScrollSnapType;
-        const token = ++this._scrollSnapRestoreToken;
-        const raf = window.requestAnimationFrame || ((cb) => setTimeout(cb, 16));
-        // 2フレーム待って、仮想スクロールの表示窓とつまみ位置を現在scrollTopへ同期してから戻します。
-        raf(() => raf(() => {
-            if (this._destroyed || this.isDraggingY || token !== this._scrollSnapRestoreToken || !this.list) return;
-            this.list.style.scrollSnapType = restoreValue;
-            this._savedScrollSnapType = null;
-        }));
+        if (this._savedScrollSnapType === null) return;
+        // 通常一覧の終了時は従来どおり2フレーム待つ。再ドラッグ・画面終了で取消可能。
+        this._snapRestoreFrameId = window.requestAnimationFrame(() => {
+            this._snapRestoreFrameId = window.requestAnimationFrame(() => {
+                this._snapRestoreFrameId = null;
+                this._restoreSavedScrollSnap();
+            });
+        });
+    }
+
+    _clearDragState() {
+        this.isDraggingY = false;
+        this._activeTouchId = null;
+        this.startY = 0;
+        this.startScrollTop = 0;
+        if (this.thumbY) this.thumbY.classList.remove('dragging');
+        this._detachDragListeners();
+    }
+
+    cancelDrag() {
+        this._cancelSnapRestore();
+        this._clearDragState();
+        // 次の一覧がsnap設定を読む前に旧設定を戻す。行補正は予約しない。
+        this._restoreSavedScrollSnap();
     }
 
     initEvents() {
@@ -271,13 +289,10 @@ class CustomScrollbar {
 
         this.onEnd = () => {
             if (!this.isDraggingY && !this._dragListenersAttached) return;
-            this.isDraggingY = false;
-            this._activeTouchId = null;
-            if (this.thumbY) this.thumbY.classList.remove('dragging');
-            this._detachDragListeners();
+            this._clearDragState();
             this.scheduleUpdate();
             this._restoreScrollSnapAfterDrag();
-            // スマホ仮想一覧ではnative mandatory snapを戻さず、停止後に一度だけ行境界へ補正します。
+            // 仮想一覧ではnative mandatory snapを戻さず、停止後に一度だけ行境界へ補正します。
             // 最後のtouchmoveから時間が空いてから指を離した場合でも、この終了地点から必ず予約します。
             if (this.list && typeof this.list._scheduleVirtualRowSnap === 'function') {
                 this.list._scheduleVirtualRowSnap(80);
@@ -351,14 +366,11 @@ class CustomScrollbar {
     destroy() {
         if (this._destroyed) return;
         this._destroyed = true;
-        this.isDraggingY = false;
-        this._activeTouchId = null;
-        this._scrollSnapRestoreToken++;
-        if (this.list && this._savedScrollSnapType !== null) {
-            this.list.style.scrollSnapType = this._savedScrollSnapType;
-            this._savedScrollSnapType = null;
+        this.cancelDrag();
+        if (this._updateFrameId !== null) {
+            window.cancelAnimationFrame(this._updateFrameId);
+            this._updateFrameId = null;
         }
-        this._detachDragListeners();
 
         if (this.list) {
             this.list.classList.remove('hide-native-scroll');

@@ -3345,8 +3345,175 @@ async function validateCastleGlowDiff(cdp) {
 
 // 共通一覧の分割追加は新規行だけ文字サイズを合わせる。
 // 仮想一覧と低メモリページ送りは従来どおり、差し替えた表示範囲全体を調整する。
+// 実CSS・武将一覧/詳細・履歴・スクロールバーを使い、詳細往復の表示窓を実測する。
+async function validateVirtualListScrollRestoration(cdp) {
+    const index = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const css = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
+    const markup = index.slice(index.indexOf('<div id="selector-modal"'), index.indexOf('<div id="quantity-modal"'));
+    const source = ['constants.js','stat_presenter.js','busho_list_sort_rules.js','selector_modal_view.js', 'custom_scrollbar.js', 'ui_info.js','ui_info_busho.js'].map(name => fs.readFileSync(path.join(ROOT, 'js', name), 'utf8')).join('\n') + '\nreturn {UIInfoManager, SelectorModalView, CustomScrollbar};';
+    for (const [label, pc, touch, w, h, scale] of [
+        ['PC', true, false, 1280, 720, 1], ['PC縮小', true, false, 1280, 720, .75],
+        ['タッチPC', true, true, 1280, 720, 1], ['スマホ', false, true, 390, 844, 1]
+    ]) {
+        await cdp.call('Emulation.setDeviceMetricsOverride', {width:w, height:h, deviceScaleFactor:1, mobile:false});
+        const html = `<!doctype html><html><head><style>${css}</style></head><body class="${pc?'is-pc':''} ${touch?'is-touch-input':''}"><div id="game-screen" style="position:absolute;width:${w}px;height:${h}px;left:0;top:0;transform-origin:top left;transform:scale(${scale})">${markup}</div></body></html>`;
+        const expression = `(async () => {
+            document.open();document.write(${JSON.stringify(html)});document.close();
+            window.__mobileLowMemoryMode = false;
+            const {UIInfoManager, SelectorModalView, CustomScrollbar} = new Function(${JSON.stringify(source)})();
+            const info = Object.create(UIInfoManager.prototype);
+            const list = document.getElementById('selector-list');
+            info.ui = {updateCustomScrollbars(el = list) {
+                if (!el.customScrollbar) el.customScrollbar = new CustomScrollbar(el);
+                el.customScrollbar.update();
+            }};
+            info.selectorView = new SelectorModalView(info.ui); info.modalHistory = [];
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            let count = 0;
+            const clan={id:1, name:'自家',leaderId:1}; const castle={id:1,name:'城',ownerClan:1,legionId:0};
+            let bushos=[];
+            info.game={playerClanId:1,year:1560,legions:[],getClan(){return clan},getCastle(){return castle},getBusho(id){return bushos[id-1]},getClanGunshi(){return null},getClanDaimyo(){return bushos[0]},getCurrentTurnId(){return 10}};
+            info.ui.currentCastle=castle; info.ui.selectorList=list;
+            info.bushoCurrentTab='stats'; info.bushoCurrentScope='clan'; info.commonSelectedIds=[];
+            const render = pos => {bushos=Array.from({length:count},(_,i)=>({id:i+1,name:'武将'+i,clan:1,castleId:1,status:'active',birthYear:1530,leadership:80,strength:80,politics:80,diplomacy:80,intelligence:80,charm:80,isDaimyo:i===0,getSalary(){return 120}}));info.game.bushos=bushos;info.bushoSavedData=null;info.pushModal('busho_selector',['all_busho_list',0,{customBushos:bushos},null]);};
+            const snapshot = () => {
+                const header = list.querySelector('.list-header').getBoundingClientRect();
+                const box = list.getBoundingClientRect();
+                const rows = [...list.querySelectorAll('[data-action-index]')];
+                const visible = rows.filter(el=>{const r=el.getBoundingClientRect();return r.bottom>header.bottom+.5&&r.top<box.bottom-.5;});
+                return {top:list.scrollTop,max:list.scrollHeight-list.clientHeight,first:visible[0]?.dataset.actionIndex,
+                    last:visible.at(-1)?.dataset.actionIndex, offset:visible[0]?.getBoundingClientRect().top-header.bottom,dom:rows.length};
+            };
+            // 通常一覧のつまみ終了から2paint以内に別の一覧へ切替える。
+            // 固定DOMを再利用する実レンダラーで旧native snapが仮想一覧へ復帰しないことを検査。
+            for (const elapsedFrames of [0, 1]) {
+                count=100;info.currentModalInfo=null;info.modalHistory=[];render(0);await wait(150);
+                const bar=list.customScrollbar;bar.update();
+                if (list.dataset.virtualManagedSnap === 'true' || !bar._hasOverflow) throw Error('通常一覧の前提');
+                bar.onStartY({button:0,clientY:100,cancelable:true,preventDefault(){}});
+                bar.onMoveY({clientY:120});bar.onEnd();
+                for(let f=0;f<elapsedFrames;f++) await new Promise(r=>requestAnimationFrame(r));
+                count=200;render(0);
+                await wait(120);
+                if (list.dataset.virtualManagedSnap !== 'true' || list.style.scrollSnapType !== 'none'
+                    || getComputedStyle(list).scrollSnapType !== 'none' || bar.isDraggingY
+                    || bar.thumbY.classList.contains('dragging')) throw Error('旧ドラッグのsnapが次一覧へ残留: '+elapsedFrames+' '+list.style.scrollSnapType);
+            }
+            const results = [];
+            for (count of [200,1000,4000]) {
+                info.currentModalInfo=null;info.modalHistory=[];render(0);await wait(100);
+                for (const ratio of [.5,.85,1]) {
+                    const bar=list.customScrollbar;bar.update();
+                    const thumbRange=bar.trackY.clientHeight-parseFloat(bar.thumbY.style.height);
+                    const max=list.scrollHeight-list.clientHeight;
+                    bar.onStartY({button:0,clientY:100,cancelable:true,preventDefault(){}});
+                    bar.onMoveY({clientY:100+(max*ratio-list.scrollTop)/max*thumbRange});
+                    await wait(155);const held=list.scrollTop;
+                    bar.onEnd();await wait(225);
+                    const before=snapshot();
+                    for (let repeat=0;repeat<2;repeat++) {
+                        const row=list.querySelector('[data-action-index="'+before.first+'"]');
+                        if (!row) throw Error('no visible row');
+                        row.click();if(info.currentModalInfo.pageType!=='busho_detail'||!list.querySelector('.busho-detail-face'))throw Error('詳細DOMなし');const selected=info.currentModalInfo.args[0].id-1;document.getElementById('selector-back-btn').click();
+                        const immediate=snapshot();await wait(180);const after=snapshot();
+                        results.push({count,ratio,repeat,held,before,immediate,after,selected});
+                    }
+                }
+            }
+            // 4000名で1フレームに複数回つまみを動かし、描画窓の上限・空白・差替え回数を確認する。
+            count=4000;info.currentModalInfo=null;info.modalHistory=[];render(0);await wait(150);
+            const bar=list.customScrollbar;bar.update();
+            const body=list.querySelector('.virtual-scroll-body');
+            let replacements=0, maxRows=0, blankFrames=0, maxReplacements=0;
+            const changes=new MutationObserver(records=>{replacements+=records.length;});
+            changes.observe(body,{childList:true});
+            const range=bar.trackY.clientHeight-parseFloat(bar.thumbY.style.height);
+            const max=list.scrollHeight-list.clientHeight;
+            const start=list.scrollTop;
+            bar.onStartY({button:0,clientY:100,cancelable:true,preventDefault(){}});
+            for(let i=0;i<24;i++) {
+                const previous=replacements;
+                const ratio=(i%2===0 ? .1 : .9)+(i%3)*.02;
+                for(let j=0;j<5;j++) bar.onMoveY({clientY:100+(max*(ratio+j*.001)-start)/max*range});
+                // scroll event→rAF→paint相当まで待つ。時間による速度判定はしない。
+                await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+                const state=snapshot();
+                maxRows=Math.max(maxRows,state.dom);
+                if(state.first===undefined || state.last===undefined) blankFrames++;
+                maxReplacements=Math.max(maxReplacements,replacements-previous);
+            }
+            bar.onEnd();await wait(225);changes.disconnect();
+            const stress={maxRows,blankFrames,maxReplacements,replacements};
+            // 実際の列見出し・タブ・詳細の戻る操作で、全件再計算と表示位置を検査する。
+            const sortChecks=[];
+            let castleCalls=0, salaryCalls=0;
+            const originalGetCastle=info.game.getCastle;
+            info.game.getCastle=(id)=>{castleCalls++;return originalGetCastle(id);};
+            for(let i=0;i<bushos.length;i++) {
+                bushos[i].leadership=(i*7919)%121;
+                bushos[i].getSalary=()=>{salaryCalls++;return (i*7919)%67;};
+            }
+            for(const sortKey of ['leadership','salary']) {
+                if(sortKey==='salary') {
+                    document.querySelector('#selector-tabs [data-tab="status"]').click();await wait(120);
+                }
+                const value=b=>sortKey==='leadership'?b.leadership:(b.isDaimyo?0:(b.id-1)*7919%67);
+                // 詳細遷移で旧stable baseは破棄される。既存のソート元契約に従い同点順も比較する。
+                const base=info._stableSortBases?.busho || info.bushoSavedBushos;
+                const expected=Array.from(base).sort((a,b)=>value(b)-value(a)).map(b=>b.id).join(',');
+                castleCalls=0;salaryCalls=0;
+                list.querySelector('[data-sort="'+sortKey+'"]').click();await wait(120);
+                if(info.bushoSavedSortedBushos.map(b=>b.id).join(',')!==expected)throw Error(sortKey+' 並び順');
+                const counts={castle:castleCalls,salary:salaryCalls};
+                const before=snapshot();
+                const row=list.querySelector('[data-action-index="'+before.first+'"]');
+                if(!row)throw Error(sortKey+' 表示窓なし');
+                row.click();if(info.currentModalInfo.pageType!=='busho_detail')throw Error('詳細なし');
+                const sorted=info.bushoSavedSortedBushos;
+                castleCalls=0;salaryCalls=0;
+                document.getElementById('selector-back-btn').click();await wait(150);
+                if(info.bushoSavedSortedBushos!==sorted)throw Error(sortKey+' 戻り時に再ソート');
+                const after=snapshot();
+                for(const key of ['top','max','first','last'])if(before[key]!==after[key])throw Error(sortKey+' 戻り位置 '+key);
+                if(Math.abs(before.offset-after.offset)>=.1)throw Error(sortKey+' 行の画面内位置');
+                sortChecks.push({sortKey,counts,returned:{castle:castleCalls,salary:salaryCalls}});
+            }
+            info._stopActiveListRendering();info.selectorView.releaseListContent();return {results,stress,sortChecks};
+        })()`;
+        const result = await cdp.call('Runtime.evaluate', {expression,returnByValue:true,awaitPromise:true});
+        if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
+        const {results,stress,sortChecks}=result.result.value;
+        for (const check of sortChecks) {
+            if (check.sortKey === 'leadership') {
+                assert.strictEqual(check.counts.castle,0,label+' 能力ソートの拠点照会');
+                assert.strictEqual(check.returned.castle,0,label+' 能力一覧復帰の拠点照会');
+            } else {
+                assert.ok(check.counts.salary >= 3999 && check.counts.salary < 4100,label+' 俸禄計算は一人一回＋表示行のみ '+JSON.stringify(check));
+                assert.ok(check.returned.salary<100,label+' 戻り時は表示行だけ俸禄計算');
+            }
+        }
+        console.log('  4000名列ソート・詳細復帰 '+label+' '+JSON.stringify(sortChecks));
+        assert.ok(stress.maxRows>0 && stress.maxRows<100,label+' 高速ドラッグ時のDOM上限');
+        assert.strictEqual(stress.blankFrames,0,label+' 高速ドラッグ時の表示窓欠落');
+        assert.ok(stress.maxReplacements<=2,label+' 連続移動の描画差替えをフレームで集約 '+JSON.stringify(stress));
+        console.log('  4000名高速ドラッグ '+label+' '+JSON.stringify(stress));
+        for (const c of results) {
+            const tag=label+'/'+c.count+'/'+c.ratio+'/'+c.repeat;
+            assert.strictEqual(Number(c.before.first),c.selected,tag+' 選択人物');
+            assert.ok(Math.abs(c.held-c.before.max*c.ratio)<=1,tag+' つまみ保持中は行補正しない');
+            assert.ok(c.before.dom < 100,tag+' DOM表示窓のみ');
+            if (c.ratio===1) assert.strictEqual(Number(c.before.last),c.count-1,tag+' 最終行');
+            for (const state of [c.immediate,c.after]) {
+                for (const key of ['top','max','first','last']) assert.strictEqual(state[key],c.before[key],tag+' '+key+' '+JSON.stringify(c));
+                assert.ok(Math.abs(state.offset-c.before.offset)<.1,tag+' 行の画面内位置');
+            }
+        }
+        console.log('✓ '+label+' 200/1000/4000名・各2往復18条件・ドラッグ直後の通常→仮想切替2条件');
+    }
+}
+
 async function validateIncrementalListTextFit(cdp) {
-    const infoSource = fs.readFileSync(path.join(ROOT, 'js', 'ui_info.js'), 'utf8');
+    const infoSource = ['selector_modal_view.js', 'ui_info.js'].map(name => fs.readFileSync(path.join(ROOT, 'js', name), 'utf8')).join('\n');
     const html = `<!doctype html><html><head><style>
         #selector-list { height:450px;width:600px;overflow:auto; }
         .select-item { display:flex;height:40px; }
@@ -3365,7 +3532,7 @@ async function validateIncrementalListTextFit(cdp) {
             document.body.classList.toggle('is-pc', ${isPc});
             document.body.classList.toggle('is-touch-input', ${touch});
             window.__mobileLowMemoryMode = ${mode === 'paged'};
-            const Info = new Function(${JSON.stringify(infoSource + '\nreturn UIInfoManager;')})();
+            const {Info, View} = new Function(${JSON.stringify(infoSource + '\nreturn {Info:UIInfoManager, View:SelectorModalView};')})();
             const info = Object.create(Info.prototype);
             info._currentListRenderId = 0;
             info.modalHistory = [];
@@ -3415,12 +3582,63 @@ async function validateIncrementalListTextFit(cdp) {
                 later = take();
             }
             info._stopActiveListRendering();
+            // 実際のブラウザの予約・解除を計測する。描画途中に別画面へ切替/閉鎖したら、
+            // 世代判定で後から空振りするだけでなく、旧一覧の予約そのものが消えることを確認。
+            const releaseView = new View(info.ui);
+            releaseView.getElements = () => ({listContainer:list, pagerEl:document.getElementById('pager')});
+            const cleanupResults = [];
+            for (const release of ['stop', 'view']) {
+                for (let cycle=0; cycle<3; cycle++) {
+                    const raf = window.requestAnimationFrame, caf = window.cancelAnimationFrame;
+                    const timer = window.setTimeout, clear = window.clearTimeout;
+                    const frames = new Set(), timers = new Set();
+                    let executed = 0;
+                    window.requestAnimationFrame = cb => {
+                        const id = raf.call(window, t => {frames.delete(id);executed++;cb(t);});
+                        frames.add(id);return id;
+                    };
+                    window.cancelAnimationFrame = id => {frames.delete(id);caf.call(window,id);};
+                    window.setTimeout = (cb, delay) => {
+                        const id = timer.call(window, () => {timers.delete(id);executed++;cb();},delay);
+                        timers.add(id);return id;
+                    };
+                    window.clearTimeout = id => {timers.delete(id);clear.call(window,id);};
+                    let before, pending, stale, savedPosition;
+                    try {
+                        info._renderListModal({title:'終了直前の一覧',items:makeRows(target),headers:['名称','値'],disableRowViewportFit:${mode === 'paged' ? 'false' : 'true'}});
+                        if ('${mode}' === 'virtual') {
+                            list.scrollTop=1100;list.dispatchEvent(new Event('scroll'));
+                        } else if ('${mode}' === 'paged') {
+                            document.querySelector('.low-memory-page-next').click();
+                        }
+                        before={frames:frames.size,timers:timers.size};
+                        savedPosition=info._getListResumePosition(list);
+                        if (release === 'stop') info._stopActiveListRendering();
+                        else releaseView.releaseListContent();
+                        pending=frames.size+timers.size;
+                        stale=!!(list._scheduleVirtualRowSnap || list.dataset.virtualManagedSnap || list._listRenderCleanup || list.dataset.lowMemoryResumePosition !== undefined);
+                    } finally {
+                        window.requestAnimationFrame=raf;window.cancelAnimationFrame=caf;
+                        window.setTimeout=timer;window.clearTimeout=clear;
+                    }
+                    await new Promise(resolve=>setTimeout(resolve,180));
+                    cleanupResults.push({release,cycle,before,pending,stale,executed,savedPosition});
+                }
+            }
             Element.prototype.querySelectorAll = originalQuery;
-            return {first,later,scanCount};
+            return {first,later,scanCount,cleanupResults};
         })()`;
         const result = await cdp.call('Runtime.evaluate', { expression, returnByValue:true, awaitPromise:true });
         if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
-        const { first, later, scanCount } = result.result.value;
+        const { first, later, scanCount, cleanupResults } = result.result.value;
+        for (const c of cleanupResults) {
+            const tag=mode+'/'+isPc+'/'+c.release+'/'+c.cycle;
+            assert.ok(c.before.frames+c.before.timers>0,tag+' 旧一覧の描画予約がある');
+            assert.strictEqual(c.pending,0,tag+' 未解除予約なし');
+            assert.strictEqual(c.executed,0,tag+' 解除後に旧予約を実行しない');
+            assert.strictEqual(c.stale,false,tag+' 補正・描画・旧ページ参照なし');
+            if (mode === 'paged') assert.strictEqual(c.savedPosition,1000,tag+' 解除前のページ位置は保存可能');
+        }
         const targetLength = mode === 'normal' ? 149 : (mode === 'paged' ? 7 : first.length);
         assert.strictEqual(first.length, targetLength, `${mode}/${isPc}: 初期表示行数`);
         const assertFit = (rows, label) => {
@@ -3443,7 +3661,7 @@ async function validateIncrementalListTextFit(cdp) {
             assert.notStrictEqual(first[0].index, later[0].index, '仮想スクロールを反映する: '+JSON.stringify({first:first[0],later:later[0]}));
         }
     }
-    console.log('✓ r937 共通一覧の文字調整は新規行のみ。PC・スマホ通常/仮想、低メモリページで結果一致');
+    console.log('✓ r937 共通一覧の文字調整は新規行のみ。PC・スマホ通常/仮想、低メモリページで結果一致・描画予約解除30条件');
 }
 
 // r972: 本番indexの戦争結果DOM・CSS・View・共通文字圧縮をそのまま利用。
@@ -3599,7 +3817,7 @@ async function validateWarProgressAndResultLayout(cdp) {
 async function validateDefenderQuantityBackdrop(cdp) {
     const read = name=>fs.readFileSync(path.join(ROOT,name),'utf8');
     const css=read('css/style.css'), ui=read('js/ui.js'), prep=read('js/war_preparation_controller.js'), effort=read('js/war_effort.js');
-    const settings=read('js/user_settings.js');
+    const settings=read('js/user_settings.js'), mapGraph=read('js/map_graph.js');
     const src=read('js/ui_slider.js');
     const handler=src.slice(src.indexOf('this.ui.quantityConfirmBtn.onclick = async () => {'),src.indexOf('\n        const cancelBtn = this.ui.quantityModal.querySelector',src.indexOf('this.ui.quantityConfirmBtn.onclick = async () => {')));
     const html=`<!doctype html><html><head><meta charset="utf-8"><style>${css.replace(/<\/style/gi,'<\\/style')}</style></head><body><div id="game-screen" style="position:absolute;inset:0;background:#405944"><div id="modal-handoff-backdrop" class="hidden"></div><div id="quantity-modal" class="modal"><div class="modal-content quantity-content"><button id="qty-confirm">決定</button></div></div><div id="selector-modal" class="modal hidden"></div><div id="dialog-modal" class="modal hidden"><div class="modal-content modal-small"><div id="dialog-left-name" class="hidden"></div><div id="dialog-left-face"></div><div id="dialog-message" class="message-area"></div><div id="dialog-right-name" class="hidden"></div><div id="dialog-right-face"></div><div class="modal-footer"><button id="dialog-btn-ok">進む</button></div></div></div><div id="intercept-confirm-modal" class="modal hidden"><div class="modal-content">迎撃</div></div></div></body></html>`;
@@ -3608,6 +3826,7 @@ async function validateDefenderQuantityBackdrop(cdp) {
         const r=await cdp.call('Runtime.evaluate',{expression:`(async()=>{
             document.open();document.write(${JSON.stringify(html)});document.close();document.body.classList.toggle('is-pc',${pc});
             new Function(${JSON.stringify(settings)})();
+            new Function(${JSON.stringify(mapGraph)})();
             const UI=(new Function(${JSON.stringify(ui+'\nreturn UIManager;')}))();
             const Prep=(new Function(${JSON.stringify(prep+'\nreturn WarPreparationController;')}))();
             const War=(new Function(${JSON.stringify('class WarManager {}\n'+effort+'\nreturn WarManager;')}))();
@@ -3784,6 +4003,7 @@ async function main() {
         await validateMapCompositor(cdp);
         await validateSnowOverlayPersistence(cdp);
         await validateCastleGlowDiff(cdp);
+        await validateVirtualListScrollRestoration(cdp);
         await validateIncrementalListTextFit(cdp);
         await validateLoadingPresentation(cdp);
         await validateCastleIconLoading(cdp);

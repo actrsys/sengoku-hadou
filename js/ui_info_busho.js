@@ -831,15 +831,10 @@ Object.assign(UIInfoManager.prototype, {
             titleStr = isMulti ? "武将を選択（複数可）" : "武将を選択"; 
         }
 
-        let isEnemyTarget = false;
-        let targetCastle = null;
-        if (['rumor_target_busho','headhunt_target','view_only'].includes(actionType)) {
-             isEnemyTarget = true;
-             targetCastle = getCastleById(targetId);
-        }
-        const gunshi = this.game.getClanGunshi(this.game.playerClanId);
-        const myDaimyo = this.game.getClanDaimyo(this.game.playerClanId);
-        
+        // 能力表示は現在の能力値が正本。調査精度や軍師の参照は不要で、
+        // 軍師所見を表示する褒美一覧だけ軍師を取得する。
+        const gunshi = actionType === 'reward' ? this.game.getClanGunshi(this.game.playerClanId) : null;
+
         // デフォルトではヘッダーのソート状態を指定せず、コマンドごとの最適な計算結果順（初期並び順）で表示します
         // （ユーザーがヘッダーをクリックした時のみ this.bushoCurrentSortKey が設定され、ソートが実行されます）
 
@@ -909,9 +904,6 @@ Object.assign(UIInfoManager.prototype, {
             return rank;
         };
         
-        let acc = null;
-        if (isEnemyTarget && targetCastle) acc = targetCastle.investigatedAccuracy;
-
         const selectedIdSet = new Set((this.commonSelectedIds || []).map(Number));
         const selectedIdsStr = [...selectedIdSet].sort((a, b) => a - b).join('_');
         // 行動を消費する武将一覧では、どの並び順でも「未行動 → 行動済」を最優先にします。
@@ -934,6 +926,17 @@ Object.assign(UIInfoManager.prototype, {
             displayBushos = this._prepareStableSortBase('busho', this.bushoSavedBushos, this.bushoCurrentSortKey); // ★共通の魔法
 
             if (this.bushoCurrentSortKey) {
+                // 俸禄計算は一門照合も含むため、比較ごとに繰り返さない。
+                // この同期ソートだけの値であり、描画・履歴・次回ソートへは持ち越さない。
+                const salaryByBusho = this.bushoCurrentSortKey === 'salary' ? new Map() : null;
+                const getSortSalary = (busho) => {
+                    if (!salaryByBusho.has(busho)) {
+                        const daimyo = busho.clan > 0 ? getBushoById(getClanById(busho.clan)?.leaderId) : null;
+                        const salary = busho.clan > 0 && !busho.isDaimyo && !window.BushoStatusRules.isRonin(busho) ? busho.getSalary(daimyo) : 0;
+                        salaryByBusho.set(busho, salary);
+                    }
+                    return salaryByBusho.get(busho);
+                };
                 displayBushos.sort((a, b) => {
                     const selA = selectedIdSet.has(Number(a.id)) ? 1 : 0;
                     const selB = selectedIdSet.has(Number(b.id)) ? 1 : 0;
@@ -999,25 +1002,13 @@ Object.assign(UIInfoManager.prototype, {
                         };
                         valA = checkFamily(a); valB = checkFamily(b);
                     } else if (this.bushoCurrentSortKey === 'salary') {
-                        const daimyoA = a.clan > 0 ? getBushoById(getClanById(a.clan)?.leaderId) : null;
-                        const daimyoB = b.clan > 0 ? getBushoById(getClanById(b.clan)?.leaderId) : null;
-                        valA = a.clan > 0 && !a.isDaimyo && !window.BushoStatusRules.isRonin(a) ? a.getSalary(daimyoA) : 0;
-                        valB = b.clan > 0 && !b.isDaimyo && !window.BushoStatusRules.isRonin(b) ? b.getSalary(daimyoB) : 0;
+                        valA = getSortSalary(a); valB = getSortSalary(b);
                     } else if (['aptAshigaru', 'aptKiba', 'aptTeppo', 'aptYumi', 'aptBugei', 'aptNinjutsu', 'aptMaritime'].includes(this.bushoCurrentSortKey)) {
                         valA = typeof SkillManager !== 'undefined' ? SkillManager.getAptitudeLevel(a[this.bushoCurrentSortKey]) : 0;
                         valB = typeof SkillManager !== 'undefined' ? SkillManager.getAptitudeLevel(b[this.bushoCurrentSortKey]) : 0;
                     } else {
-                        const getAccForSort = (busho) => {
-                            const c = getCastleById(busho.castleId);
-                            if (c && c.investigatedUntil >= this.game.getCurrentTurnId()) return c.investigatedAccuracy;
-                            return acc;
-                        };
-
-                        let perceivedA = StatPresenter.getPerceivedStatValue(a, this.bushoCurrentSortKey, gunshi, getAccForSort(a), this.game.playerClanId, myDaimyo);
-                        let perceivedB = StatPresenter.getPerceivedStatValue(b, this.bushoCurrentSortKey, gunshi, getAccForSort(b), this.game.playerClanId, myDaimyo);
-
-                        if (a.clan === this.game.playerClanId && a.isDaimyo) perceivedA = a[this.bushoCurrentSortKey];
-                        if (b.clan === this.game.playerClanId && b.isDaimyo) perceivedB = b[this.bushoCurrentSortKey];
+                        const perceivedA = StatPresenter.getPerceivedStatValue(a, this.bushoCurrentSortKey);
+                        const perceivedB = StatPresenter.getPerceivedStatValue(b, this.bushoCurrentSortKey);
 
                         const isMaskedA = perceivedA === null; const isMaskedB = perceivedB === null;
                         
@@ -1201,14 +1192,7 @@ Object.assign(UIInfoManager.prototype, {
             const isSelectable = isBushoSelectableForCurrentSelector(b);
             const isSelected = selectedIdSet.has(Number(b.id));
             
-            let currentAcc = null;
-            const bCastle = getCastleById(b.castleId);
-            if (bCastle && bCastle.investigatedUntil >= this.game.getCurrentTurnId()) {
-                currentAcc = bCastle.investigatedAccuracy;
-            } else if (isEnemyTarget && targetCastle) {
-                currentAcc = targetCastle.investigatedAccuracy;
-            }
-            const getStat = (stat) => StatPresenter.getDisplayStatHTML(b, stat, gunshi, currentAcc, this.game.playerClanId, myDaimyo);
+            const getStat = (stat) => StatPresenter.getDisplayStatHTML(b, stat);
 
             const inputType = isMulti ? 'checkbox' : 'radio';
             let inputHtml = !isViewMode ? `<input type="${inputType}" name="sel_busho" value="${b.id}" ${!isSelectable ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="selector-native-input">` : '';
@@ -1289,6 +1273,7 @@ Object.assign(UIInfoManager.prototype, {
                         if (bFamily.some(fId => dFamily.includes(fId))) familyMark = "◯";
                     }
                 }
+                const bCastle = getCastleById(b.castleId);
                 const bCastleName = bCastle ? bCastle.name : "";
                 const age = b.isAutoLeader ? "" : (this.game.year - b.birthYear + 1);
                 let salary = "";

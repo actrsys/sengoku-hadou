@@ -513,6 +513,8 @@ class Busho {
 
         // 派閥・システム関連パラメータの初期化
         this.achievementTotal = Number(this.achievementTotal || 0); // 功績累計
+        this.clanTenureMonths = PersonnelRules.getClanTenureMonths(data);
+        this.achievementRemainder = data.achievementRemainder ?? 0;
         this.recognitionNeed = Number(this.recognitionNeed || 0);   // 承認欲求
         this.factionId = Number(this.factionId || 0);               // 派閥ID
         

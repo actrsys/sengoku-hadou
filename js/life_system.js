@@ -568,6 +568,23 @@ class LifeSystem {
         else await this.game.ui.showDialogAsync(message, false, 0);
     }
 
+    // 元服先の所属が確定した後、同家の実父・養父を優先し、いなければ頼った一門を継承元とする。
+    // 急遽元服では死亡直後の先代も、同家の血縁として明示された場合のみ継承元にできる。
+    inheritClanTenure(busho, relative = null) {
+        const clanId = Number(busho.clan);
+        if (!(clanId > 0) || Number(busho.belongKunishuId || 0) > 0) return;
+        const isClanMember = person => person && person !== busho && Number(person.clan) === clanId
+            && Number(person.belongKunishuId || 0) === 0;
+        const parent = [busho.realFatherId, busho.adoptiveFatherId]
+            .filter(id => Number(id) > 0)
+            .map(id => this.game.getBusho(id))
+            .find(person => isClanMember(person) && (window.BushoStatusRules.isActive(person) || person === relative));
+        const source = parent || (isClanMember(relative) ? relative : null);
+        if (!source) return;
+        const ageMonths = Math.max(0, (this.game.year - Number(busho.birthYear)) * 12);
+        busho.clanTenureMonths = Math.min(PersonnelRules.getClanTenureMonths(source), ageMonths);
+    }
+
     // ★ 登場のチェック（毎年1月に行います）
     async checkBirth(annualNotices = null) {
         const flowContext = this._captureLifeFlowContext();
@@ -650,6 +667,7 @@ class LifeSystem {
                         this.game.affiliationSystem.setActivityStatusRaw(b, window.GameConstants.BushoStatus.ACTIVE);
                         this.game.affiliationSystem.setClanIdRaw(b, targetRelative.clan);
                         this.game.affiliationSystem.setCastleIdRaw(b, targetRelative.castleId);
+                        this.inheritClanTenure(b, targetRelative);
 
                         const targetCastle = this.game.getCastle(b.castleId);
                         if (targetCastle) {
@@ -731,6 +749,7 @@ class LifeSystem {
                         }
                     }
 
+                    this.inheritClanTenure(b, hasRelative ? activeRelatives[0] : null);
                     targetCastle.samuraiIds.push(b.id);
                     
                     // プレイヤーの大名家にやってきた場合は、お知らせのメッセージを作ります
@@ -1261,7 +1280,7 @@ class LifeSystem {
      * 所属・実際の転任・着任履歴は所属Systemの窓口で確定する。
      * すでに同城にいる場合は退去・再入城を行わず、仮城主任命を防ぐ。
      */
-    _placeSuccessionSuccessor(successor, clanId, baseCastle, options = {}) {
+    _placeSuccessionSuccessor(successor, clanId, baseCastle, options = {}, incumbent = null) {
         if (!baseCastle) return;
         // 未登場者の急遽元服は1月の一括能力更新を通っていない。
         // 大名・国主の後継配置でのみ既存の年齢計算を登場時に反映する。
@@ -1288,6 +1307,8 @@ class LifeSystem {
         successor.loyalty = 100;
         if (!baseCastle.samuraiIds.includes(successor.id)) baseCastle.samuraiIds.push(successor.id);
         if (wasUnborn) {
+            const isRelative = incumbent && (successor.familyIds || []).some(id => (incumbent.familyIds || []).includes(id));
+            this.inheritClanTenure(successor, isRelative ? incumbent : null);
             // 出生済みかどうかの派生フラグも既存の生死Systemで同期する。
             this._syncPreBirthStatus(successor, this.game.year);
             this.recalculateBushoAgeStats(successor, this.game.year);
@@ -1517,7 +1538,7 @@ class LifeSystem {
 
             // 選ばれた後任者を、死亡した国主がいた城に移動させます
             const baseCastle = this.game.getCastle(commander.castleId);
-            this._placeSuccessionSuccessor(successor, commander.clan, baseCastle, options);
+            this._placeSuccessionSuccessor(successor, commander.clan, baseCastle, options, commander);
 
             // 国主の役職を引き継ぎます
             commander.isCommander = false;
@@ -1702,7 +1723,7 @@ class LifeSystem {
             oldDaimyo.isDaimyo = false;
             oldDaimyo.isRetired = true;
         }
-        this._placeSuccessionSuccessor(successor, oldDaimyo.clan, baseCastle, options);
+        this._placeSuccessionSuccessor(successor, oldDaimyo.clan, baseCastle, options, oldDaimyo);
 
         // 4. 新しい大名を任命し、城主のバッジもつけます
         successor.isDaimyo = true;

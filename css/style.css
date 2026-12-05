@@ -11,6 +11,9 @@ button, input, select, textarea, label, a, .cmd-btn, .title-btn, .zoom-btn, .sel
     width: var(--list-min-width);
     min-width: 100%;
 }
+#selector-list[data-virtual-managed-snap="true"] {
+    overflow-anchor: none;
+}
 .virtual-scroll-body {
     display: flex;
     flex-direction: column;

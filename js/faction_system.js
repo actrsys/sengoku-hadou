@@ -634,7 +634,7 @@ class FactionSystem {
             
             // 合戦功績
             const achievementGain = Math.floor(busho.leadership * achieveLdr) + achieveBase;
-            busho.achievementTotal += achievementGain;
+            PersonnelRules.addAchievement(busho, achievementGain);
         }
     }
 

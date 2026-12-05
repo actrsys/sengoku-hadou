@@ -137,6 +137,13 @@
       "status": "current"
     },
     {
+      "id": "RULE-MERIT",
+      "area": "武将・功績",
+      "owner": "PersonnelRules / AffiliationSystem / LifeSystem / TurnManager",
+      "anchor": "在籍月数・功績獲得：",
+      "status": "current"
+    },
+    {
       "id": "RULE-SAVE",
       "area": "データ・保存",
       "owner": "SaveManager",

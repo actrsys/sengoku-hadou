@@ -514,6 +514,7 @@ window.GameEvents.push({
         // 1. 徳川家康の功績が699以下なら、強制的に700に引き上げます
         if ((motoyasu.achievementTotal || 0) <= 699) {
             motoyasu.achievementTotal = 700;
+            motoyasu.achievementRemainder = 0;
         }
         
         // 2・3. 国主の退去と元康の入城を、途中選出なしでまとめて確定する。
@@ -1732,7 +1733,8 @@ window.GameEvents.push({
         // 3. 織田勝長が遠山景任の居城の城主になる
         // ----------------------------------------------------
         // 勝長がまだ未登場（unborn）の場合は、ゲームに登場（active）させます
-        if (window.LifeStatusRules.isUnborn(katsunaga)) {
+        const wasUnborn = window.LifeStatusRules.isUnborn(katsunaga);
+        if (wasUnborn) {
             game.affiliationSystem.setActivityStatusRaw(katsunaga, window.GameConstants.BushoStatus.ACTIVE);
             katsunaga.loyalty = 100; // 初登場時は忠誠度100にします
         }
@@ -1740,6 +1742,7 @@ window.GameEvents.push({
         if (targetCastle) {
             // 勝長の転任と正式城主任命を共通窓口で確定する。
             window.EventAction.moveAndAppointCastellan(game, katsunaga, targetCastle);
+            if (wasUnborn) game.lifeSystem.inheritClanTenure(katsunaga, deadBusho);
 
             // ★Round25：養子入りによる家督継承も、継承後の勝長の実際の居城へ
             // メッセージ表示前にぬるっとカメラを寄せます。
@@ -1756,6 +1759,7 @@ window.GameEvents.push({
         // ----------------------------------------------------
         if ((katsunaga.achievementTotal || 0) < 300) {
             katsunaga.achievementTotal = 300;
+            katsunaga.achievementRemainder = 0;
         }
 
         // ----------------------------------------------------
@@ -2805,9 +2809,9 @@ window.GameEvents.push({
             b.loyalty = Math.min(100, (b.loyalty || 0) + 5);
         });
 
-        // 明智光秀の功績が１０００上昇する。
+        // 明智光秀に基礎功績１０００を付与する（獲得補正は共通Rules）。
         if (mitsuhide && targetBushos.includes(mitsuhide)) {
-            mitsuhide.achievementTotal = (mitsuhide.achievementTotal || 0) + 1000;
+            PersonnelRules.addAchievement(mitsuhide, 1000);
         }
 
         // 織田勢力の全ての拠点の民忠が１００になり、それぞれ人口・米が５０００、兵士・金が２０００アップする。
@@ -3380,6 +3384,7 @@ window.GameEvents.push({
 
         // ③ 三好義継の貢献度（功績）を0にします
         yoshitsugu.achievementTotal = 0;
+        yoshitsugu.achievementRemainder = 0;
 
         // ④ 三好義継を松永家に保護させ、忠誠度を100にする。
         // 所属変更そのものは共通窓口を使用し、城主・派閥・描画の途中更新だけ保留する。

@@ -135,16 +135,14 @@ class UISliderManager {
         };
 
         // ★追加：相場の説明文と、動的な数値表示用の箱を作る処理を一元管理します！
-        const setTradeRateInfo = (itemName, unit, amount, price, extraHTML = "", needCostDiv = true) => {
+        const setTradeRateInfo = (itemName, unit, amount, price) => {
             this.ui.tradeTypeInfo.classList.remove('hidden');
-            this.ui.tradeTypeInfo.innerHTML = `${itemName} <span class="slider-emphasis">${amount}</span>${unit} ＝ 金 <span class="slider-emphasis">${price}</span>${extraHTML ? ' ' + extraHTML : ''}`;
+            this.ui.tradeTypeInfo.innerHTML = `${itemName} <span class="slider-emphasis">${amount}</span>${unit} ＝ 金 <span class="slider-emphasis">${price}</span>`;
             
             // スライダーと一緒に数字が変わる計算用の箱も、ここで自動的に作ってしまいます
-            if (needCostDiv) {
-                const costDiv = document.createElement('div');
-                costDiv.id = 'dynamic-cost-display';
-                this.ui.quantityContainer.appendChild(costDiv);
-            }
+            const costDiv = document.createElement('div');
+            costDiv.id = 'dynamic-cost-display';
+            this.ui.quantityContainer.appendChild(costDiv);
         };
 
         // 編集可能な数値欄が空欄・不正な値のままなら、隠し値や直前の
@@ -244,12 +242,12 @@ class UISliderManager {
                     const busho = this.game.getBusho(data[0]);
                     const cost = DomesticRules.calcDraftCost(amount, busho, c.peoplesLoyalty, c.population);
                     displayEl.innerHTML = makeGrid("兵士", c.soldiers + amount, c.gold - cost);
-                } else if (['buy_rice', 'buy_ammo', 'buy_horses', 'buy_guns'].includes(type)) {
+                } else if (['buy_rice', 'buy_horses', 'buy_guns'].includes(type)) {
                     // ★取引の計算は、すべて EconomyRules の窓口にお願いするだけになりました！
                     const amount = getSliderValue('amount');
                     const tradeData = EconomyRules.calcTradeCostAndRate(type, amount, c, daimyo, castellan, this.game.provinces, this.game);
-                    const itemName = type === 'buy_rice' ? "兵糧" : (type === 'buy_ammo' ? "矢弾" : (type === 'buy_horses' ? "軍馬" : "鉄砲"));
-                    const currentItem = type === 'buy_rice' ? c.rice : (type === 'buy_ammo' ? (c.ammo || 0) : (type === 'buy_horses' ? (c.horses || 0) : (c.guns || 0)));
+                    const itemName = type === 'buy_rice' ? "兵糧" : (type === 'buy_horses' ? "軍馬" : "鉄砲");
+                    const currentItem = type === 'buy_rice' ? c.rice : (type === 'buy_horses' ? (c.horses || 0) : (c.guns || 0));
                     displayEl.innerHTML = makeGrid(itemName, currentItem + amount, c.gold - tradeData.cost);
                 } else if (type === 'sell_rice') {
                     const amount = getSliderValue('amount');
@@ -595,12 +593,12 @@ class UISliderManager {
             inputs.horses = createSlider("軍馬", "horses", c.horses || 0, 0, 0, true, tCastle.horses || 0, GameConfig.Limits.CastleStock);
             inputs.guns = createSlider("鉄砲", "guns", c.guns || 0, 0, 0, true, tCastle.guns || 0, GameConfig.Limits.CastleStock);
             
-        } else if (['buy_rice', 'sell_rice', 'buy_ammo', 'buy_horses', 'buy_guns'].includes(type)) {
+        } else if (['buy_rice', 'sell_rice', 'buy_horses', 'buy_guns'].includes(type)) {
             // ★取引の処理は、この一箇所にすべてまとまりました！
-            const itemNameMap = { buy_rice: "兵糧", sell_rice: "兵糧", buy_ammo: "矢弾", buy_horses: "軍馬", buy_guns: "鉄砲" };
-            const unitMap = { buy_rice: "", sell_rice: "", buy_ammo: "個", buy_horses: "頭", buy_guns: "挺" };
-            const labelMap = { buy_rice: "兵糧購入", sell_rice: "兵糧売却", buy_ammo: "矢弾購入", buy_horses: "軍馬購入", buy_guns: "鉄砲購入" };
-            const sliderLabelMap = { buy_rice: "購入量", sell_rice: "売却量", buy_ammo: "購入量", buy_horses: "購入量", buy_guns: "購入量" };
+            const itemNameMap = { buy_rice: "兵糧", sell_rice: "兵糧", buy_horses: "軍馬", buy_guns: "鉄砲" };
+            const unitMap = { buy_rice: "", sell_rice: "", buy_horses: "頭", buy_guns: "挺" };
+            const labelMap = { buy_rice: "兵糧購入", sell_rice: "兵糧売却", buy_horses: "軍馬購入", buy_guns: "鉄砲購入" };
+            const sliderLabelMap = { buy_rice: "購入量", sell_rice: "売却量", buy_horses: "購入量", buy_guns: "購入量" };
             
             document.getElementById('quantity-title').textContent = labelMap[type];
             
@@ -611,7 +609,6 @@ class UISliderManager {
             const checkAmount = 1;
             const tradeData = EconomyRules.calcTradeCostAndRate(type, checkAmount, c, daimyo, castellan, this.game.provinces, this.game);
 
-            let extraStr = "";
             if (type === 'buy_rice' || type === 'sell_rice') {
                 const rateInfo = EconomyRules.getRiceActualRate(type, c, this.game.provinces, this.game);
                 this._renderRiceTradeRateInfo(EconomyRules.formatRiceMarketRate(rateInfo.ricePerGold), c.tradeLimit);
@@ -619,9 +616,7 @@ class UISliderManager {
                 costDiv.id = 'dynamic-cost-display';
                 this.ui.quantityContainer.appendChild(costDiv);
             } else {
-                // 矢弾は計算結果の箱を使っていないため、最後の引数に false を渡して箱作りをオフにします
-                const needCostDiv = type !== 'buy_ammo';
-                setTradeRateInfo(itemNameMap[type], unitMap[type], checkAmount, tradeData.rateStr, extraStr, needCostDiv);
+                setTradeRateInfo(itemNameMap[type], unitMap[type], checkAmount, tradeData.rateStr);
             }
 
             inputs.amount = createSlider(sliderLabelMap[type], "amount", realMaxAmount, 0);

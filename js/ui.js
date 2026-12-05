@@ -255,7 +255,10 @@ class UIManager {
                 listDragReleaseTimer = null;
             }
             if (isListMouseDown && hasListDragged) {
-                if (currentDragList) currentDragList.style.scrollSnapType = previousListSnapType;
+                if (currentDragList) {
+                    delete currentDragList._isContentDragging;
+                    currentDragList.style.scrollSnapType = previousListSnapType;
+                }
                 document.body.style.userSelect = '';
             }
             isListMouseDown = false;
@@ -274,6 +277,7 @@ class UIManager {
             
             if (Math.abs(walk) > 5) {
                 hasListDragged = true;
+                currentDragList._isContentDragging = true;
                 document.body.style.userSelect = 'none';
                 currentDragList.style.scrollSnapType = 'none';
                 currentDragList.scrollTop = listStartScrollY - walk;
@@ -284,6 +288,7 @@ class UIManager {
         const endListDrag = () => {
             if (isListMouseDown) {
                 if (currentDragList && hasListDragged) {
+                    delete currentDragList._isContentDragging;
                     currentDragList.style.scrollSnapType = previousListSnapType;
                     document.body.style.userSelect = '';
                     if (lastDragDelta < 0) {
@@ -292,6 +297,9 @@ class UIManager {
                         currentDragList.scrollBy({ top: -15, behavior: 'smooth' }); 
                     }
                     
+                    if (typeof currentDragList._scheduleVirtualRowSnap === 'function') {
+                        currentDragList._scheduleVirtualRowSnap();
+                    }
                     if (listDragReleaseTimer) clearTimeout(listDragReleaseTimer);
                     listDragReleaseTimer = setTimeout(() => {
                         listDragReleaseTimer = null;

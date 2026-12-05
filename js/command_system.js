@@ -82,8 +82,7 @@ class CommandSystem {
 
         let isEnemyTarget = false;
         let targetCastle = null;
-        // ★追加: 'kunishu_headhunt_target' も敵の城を見に行くコマンドとして追加します！
-        if (['rumor_target_busho','headhunt_target','assassinate_target','kunishu_headhunt_target','view_only'].includes(actionType)) {
+        if (['rumor_target_busho','headhunt_target','assassinate_target','view_only'].includes(actionType)) {
              isEnemyTarget = true;
              targetCastle = this.game.getCastle(targetId);
         }
@@ -172,10 +171,6 @@ class CommandSystem {
             bushos = this.game.getClanBushos(this.game.playerClanId).filter(b => CAN_EXECUTE_RULES.isHouseholdMarriageGroomCandidate(b)); 
             infoHtml = "<div>姫を嫁がせる武将を選択してください</div>"; 
             if (extraData) extraData.allowDone = true;
-        }
-        else if (actionType === 'investigate_deploy') { 
-            bushos = getActiveOwnerBushos(c); 
-            infoHtml = "<div>調査を行う武将を選択してください(複数可)</div>"; 
         }
         else if (actionType === 'view_only') { 
             bushos = this.game.getCastleBushos(targetId); 
@@ -513,6 +508,13 @@ class CommandSystem {
 
         const c = this.game.getCurrentTurnCastle();
         const playerClanId = Number(this.game.playerClanId);
+        // 外交・駆虎呑狼の地図候補に共通する他家拠点の走査。
+        // 空き城の厳密比較は既存の契約。通常調略の数値正規化とは混同しない。
+        const getForeignTargetIds = qualifies => this.game.castles.filter(target => {
+            if (target.ownerClan === 0 || Number(target.ownerClan) === playerClanId) return false;
+            return qualifies(target);
+        }).map(t => t.id);
+        const isDaimyoAtTarget = (daimyo, target) => daimyo && Number(daimyo.castleId) === Number(target.id);
         switch (targetType) {
             case 'enemy_valid': {
                 // warManagerからの基本リストを取得
@@ -562,9 +564,7 @@ class CommandSystem {
             case 'other_clan_all': {
                 // 自領という候補集合はこの1回の判定中は不変。各候補勢力ごとに全国拠点を再検索しません。
                 const playerClanCastles = this.game.getClanCastles(playerClanId);
-                return this.game.castles.filter(target => {
-                    if (target.ownerClan === 0 || Number(target.ownerClan) === playerClanId) return false;
-
+                return getForeignTargetIds(target => {
                     // ★追加：すでにその関係になっている場合は、選べないように（暗く）する魔法！
                     const rel = this.game.getRelation(playerClanId, target.ownerClan);
                     if (rel) {
@@ -602,51 +602,39 @@ class CommandSystem {
                         return false;
                     }
 
-                    return daimyo && Number(daimyo.castleId) === Number(target.id);
-                }).map(t => t.id);
+                    return isDaimyoAtTarget(daimyo, target);
+                });
             }
                 
             case 'kuko_target_b':
-                return this.game.castles.filter(target => {
-                    // 自勢力や空き城は選べないようにします
-                    if (target.ownerClan === 0 || Number(target.ownerClan) === playerClanId) return false;
+                return getForeignTargetIds(target => {
                     // すでに1回目で選んだ勢力Aも選べないようにします
                     if (Number(target.ownerClan) === this.game.tempKukoData.clanAId) return false;
                     
                     const daimyo = this.game.getClanDaimyo(target.ownerClan);
-                    return daimyo && Number(daimyo.castleId) === Number(target.id);
-                }).map(t => t.id);
-
-            case 'ally_clan': 
-                return this.game.castles.filter(target => {
-                    if (target.ownerClan === 0 || Number(target.ownerClan) === playerClanId) return false;
-                    const rel = this.game.getRelation(playerClanId, target.ownerClan);
-                    // ★バリア追加：rel が空っぽの時に落ちないようにガードしました！
-                    return rel && rel.status === window.GameConstants.DiplomacyStatus.ALLIANCE;
-                }).map(t => t.id);
+                    return isDaimyoAtTarget(daimyo, target);
+                });
 
             case 'breakable_clan': 
-                return this.game.castles.filter(target => {
-                    if (target.ownerClan === 0 || Number(target.ownerClan) === playerClanId) return false;
+                return getForeignTargetIds(target => {
                     const rel = this.game.getRelation(playerClanId, target.ownerClan);
                     // ★バリア追加：rel が空っぽの時に落ちないようにガードしました！
                     if (!rel || !window.DiplomacyRules.isAllianceOrVassal(rel.status)) return false;
                     
                     const daimyo = this.game.getClanDaimyo(target.ownerClan);
-                    return daimyo && Number(daimyo.castleId) === Number(target.id);
-                }).map(t => t.id);
+                    return isDaimyoAtTarget(daimyo, target);
+                });
                 
             // ★追加：敵対している大名だけを選べるようにする絞り込みです！
             case 'hostile_clan_only':
-                return this.game.castles.filter(target => {
-                    if (target.ownerClan === 0 || Number(target.ownerClan) === playerClanId) return false;
+                return getForeignTargetIds(target => {
                     const rel = this.game.getRelation(playerClanId, target.ownerClan);
                     // 敵対状態のみ選択可能にします！
                     if (!rel || rel.status !== window.GameConstants.DiplomacyStatus.HOSTILE) return false;
                     
                     const daimyo = this.game.getClanDaimyo(target.ownerClan);
-                    return daimyo && Number(daimyo.castleId) === Number(target.id);
-                }).map(t => t.id);
+                    return isDaimyoAtTarget(daimyo, target);
+                });
 
             // ★追加: まだ壊滅していない諸勢力がいる城を探してリストアップします（親善コマンド用）
             case 'kunishu_valid': {
@@ -680,12 +668,10 @@ class CommandSystem {
                 if (!CAN_EXECUTE_RULES.hasSelectableMarriagePrincess(this.game)) return [];
 
                 // 2. 他の大名家の城を「フィルター（ふるい）」にかけて、条件に合うものだけを残します
-                return this.game.castles.filter(target => {
-                    if (target.ownerClan === 0 || Number(target.ownerClan) === playerClanId) return false;
-                    
+                return getForeignTargetIds(target => {
                     // ★追加：その大名家の「大名（当主）」を探して、その人がいる城（居城）だけをOKにします！
                     const daimyo = this.game.getClanDaimyo(target.ownerClan);
-                    if (!daimyo || Number(daimyo.castleId) !== Number(target.id)) return false;
+                    if (!isDaimyoAtTarget(daimyo, target)) return false;
 
                     const targetLeaderId = this.game.getClan(target.ownerClan)?.leaderId;
                     const targetLeader = this.game.getBusho(targetLeaderId);
@@ -695,7 +681,7 @@ class CommandSystem {
                             CAN_EXECUTE_RULES.isForeignMarriageGroomCandidate(b, targetLeader))) return true;
                     }
                     return false;
-                }).map(t => t.id); // 最後にIDだけのリストにして返します
+                });
             }
                 
             default:
@@ -1116,13 +1102,6 @@ class CommandSystem {
             return;
         }
 
-        if (actionType === 'investigate_deploy') {
-            const bushos = selectedIds.map(id => this.game.getBusho(id));
-            const trueProb = PersonnelRules.getInvestigateProb(bushos);
-            this.showAdviceAndExecute('investigate', () => this.executeInvestigate(selectedIds, targetId), { trueProb: trueProb });
-            return;
-        }
-        
         if (actionType === 'incite_doer') {
              // ★専門部署である StrategySystem の計算魔法を呼びます！
              const trueProb = this.game.strategySystem.getInciteProb(firstId, targetId);
@@ -1271,18 +1250,8 @@ class CommandSystem {
             if (vals.gold === 0 && vals.rice === 0 && vals.soldiers === 0 && vals.horses === 0 && vals.guns === 0) return;
             this.executeWithEvent('transport', () => this.executeTransport(data, targetId, vals));
         }
-        // ★ここから追加！ 米を買うときの受け取り窓口です
-        else if (type === 'buy_rice') {
-            const val = parseInt(inputs.amount.num.value);
-            if (val <= 0) return;
-            this.executeWithEvent(type, () => this.executeTrade('buy_rice', val));
-        }
-        else if (type === 'sell_rice') {
-            const val = parseInt(inputs.amount.num.value);
-            if (val <= 0) return;
-            this.executeWithEvent(type, () => this.executeTrade('sell_rice', val));
-        }
-        else if (['buy_ammo', 'buy_horses', 'buy_guns'].includes(type)) {
+        // 現行の取引４命令は同じ数量確定経路を使う。個別の計算・成立条件はexecuteTradeへ委譲。
+        else if (['buy_rice', 'sell_rice', 'buy_horses', 'buy_guns'].includes(type)) {
             const val = parseInt(inputs.amount.num.value);
             if (val <= 0) return;
             this.executeWithEvent(type, () => this.executeTrade(type, val));
@@ -1404,6 +1373,20 @@ class CommandSystem {
         });
     }
 
+    // 拠点内命令と移動・輸送に共通する、確定時の参加者全員の資格。
+    // 所属・所在・重複IDの数値比較を維持し、城主任命だけは行動済みを許す。
+    _hasValidLocalCommandActors(bushoIds, castle, clanId, allowDone = false) {
+        return Array.isArray(bushoIds) && bushoIds.length > 0
+            && new Set(bushoIds.map(id => Number(id))).size === bushoIds.length
+            && !bushoIds.some(id => {
+                const officer = this.game.getBusho(id);
+                return !officer || Number(officer.castleId) !== Number(castle.id)
+                    || Number(officer.clan) !== clanId
+                    || !window.BushoStatusRules.isActive(officer)
+                    || (!allowDone && officer.isActionDone);
+            });
+    }
+
     // 通常の拠点内命令で選択した武将を、状態変更より前にまとめて再確認する。
     // 選択時のUIを通過していても、before_command 等の待機中に異動・行動済み・
     // 所属変更があり得るため、参加者の一部だけを実行しない。
@@ -1411,15 +1394,7 @@ class CommandSystem {
         const castle = this.game.getCurrentTurnCastle();
         const clanId = Number(this.game.playerClanId);
         if (!castle || Number(castle.ownerClan) !== clanId
-            || !Array.isArray(bushoIds) || bushoIds.length === 0
-            || new Set(bushoIds.map(id => Number(id))).size !== bushoIds.length
-            || bushoIds.some(id => {
-                const officer = this.game.getBusho(id);
-                return !officer || Number(officer.castleId) !== Number(castle.id)
-                    || Number(officer.clan) !== clanId
-                    || !window.BushoStatusRules.isActive(officer)
-                    || (!allowDone && officer.isActionDone);
-            })) {
+            || !this._hasValidLocalCommandActors(bushoIds, castle, clanId, allowDone)) {
             this.game.ui.showDialog('参加する武将が現在の拠点で命令を実行できません。', false);
             return false;
         }
@@ -1442,14 +1417,7 @@ class CommandSystem {
                 : '移動先が現在の通行・所属条件を満たしていません。', false);
             return false;
         }
-        if (!Array.isArray(bushoIds) || bushoIds.length === 0
-            || new Set(bushoIds.map(id => Number(id))).size !== bushoIds.length
-            || bushoIds.some(id => {
-                const officer = this.game.getBusho(id);
-                return !officer || Number(officer.castleId) !== Number(origin.id)
-                    || Number(officer.clan) !== clanId
-                    || !window.BushoStatusRules.isActive(officer) || officer.isActionDone;
-            })) {
+        if (!this._hasValidLocalCommandActors(bushoIds, origin, clanId)) {
             this.game.ui.showDialog(type === 'transport'
                 ? '輸送を担当する武将が現在の拠点で行動できません。'
                 : '移動する武将が現在の拠点で行動できません。', false);
@@ -1574,7 +1542,7 @@ class CommandSystem {
                     castle.kokudaka = Math.min(castle.maxKokudaka, castle.kokudaka + val); 
                     const actualVal = castle.kokudaka - oldVal;
                     totalVal += actualVal; count++; actionName = "石高開発";
-                    busho.achievementTotal += this._calcPlayerDomesticMerit(actualVal, val); 
+                    PersonnelRules.addAchievement(busho, this._calcPlayerDomesticMerit(actualVal, val)); 
                     this.game.factionSystem.updateRecognition(busho, 10);
                 }
             }
@@ -1585,7 +1553,7 @@ class CommandSystem {
                     castle.commerce = Math.min(castle.maxCommerce, castle.commerce + val); 
                     const actualVal = castle.commerce - oldVal;
                     totalVal += actualVal; count++; actionName = "鉱山開発";
-                    busho.achievementTotal += this._calcPlayerDomesticMerit(actualVal, val);
+                    PersonnelRules.addAchievement(busho, this._calcPlayerDomesticMerit(actualVal, val));
                     this.game.factionSystem.updateRecognition(busho, 10);
                 }
             }
@@ -1596,7 +1564,7 @@ class CommandSystem {
                     castle.defense = Math.min(castle.maxDefense, castle.defense + val); 
                     const actualVal = castle.defense - oldVal;
                     totalVal += actualVal; count++; actionName = "城壁修復";
-                    busho.achievementTotal += this._calcPlayerDomesticMerit(actualVal, val);
+                    PersonnelRules.addAchievement(busho, this._calcPlayerDomesticMerit(actualVal, val));
                     this.game.factionSystem.updateRecognition(busho, 10);
                 }
             }
@@ -1612,7 +1580,7 @@ class CommandSystem {
                     castle.training = oldVal >= maxTraining ? oldVal : Math.min(maxTraining, oldVal + val); 
                     const actualVal = castle.training - oldVal;
                     totalVal += actualVal; count++; actionName = "訓練";
-                    busho.achievementTotal += this._calcPlayerDomesticMerit(actualVal, val);
+                    PersonnelRules.addAchievement(busho, this._calcPlayerDomesticMerit(actualVal, val));
                     this.game.factionSystem.updateRecognition(busho, 10);
                 }
             }
@@ -1628,7 +1596,7 @@ class CommandSystem {
                     castle.morale = oldVal >= maxMorale ? oldVal : Math.min(maxMorale, oldVal + val); 
                     const actualVal = castle.morale - oldVal;
                     totalVal += actualVal; count++; actionName = "兵施し";
-                    busho.achievementTotal += this._calcPlayerDomesticMerit(actualVal, val);
+                    PersonnelRules.addAchievement(busho, this._calcPlayerDomesticMerit(actualVal, val));
                     this.game.factionSystem.updateRecognition(busho, 10);
                 }
             }
@@ -1673,29 +1641,6 @@ class CommandSystem {
         }
     }
 
-    executeInvestigate(bushoIds, targetId) {
-        const bushos = bushoIds.map(id => this.game.getBusho(id));
-        const target = this.game.getCastle(targetId);
-        const result = PersonnelRules.calcInvestigate(bushos, target);
-        let msg = "";
-        if (result.success) {
-            target.investigatedUntil = this.game.getCurrentTurnId() + 4; target.investigatedAccuracy = result.accuracy;
-            msg = `潜入に成功しました！\n情報を入手しました\n(情報の精度: ${result.accuracy}%)`;
-            bushos.forEach(b => {
-                b.achievementTotal += Math.floor(b.intelligence * 0.2) + 10;
-                this.game.factionSystem.updateRecognition(b, 20);
-            });
-        } else { 
-            msg = `潜入に失敗しました……\n情報は得られませんでした`; 
-            bushos.forEach(b => {
-                b.achievementTotal += 5; 
-                this.game.factionSystem.updateRecognition(b, 10);
-            });
-        }
-        bushos.forEach(b => b.isActionDone = true);
-        this.finishCommand(msg, true);
-    }
-
     executeEmploy(doerId, targetId) {
         // 担当武将は当月の自拠点で未行動、対象は現在も自領内の浪人であること。
         if (!this._validateLocalCommandActors([doerId])) return;
@@ -1720,7 +1665,7 @@ class CommandSystem {
             this.game.affiliationSystem.updateUI();
         } else { 
             msg = `${target.name}は登用に応じませんでした……`; 
-            doer.achievementTotal += 5; 
+            PersonnelRules.addAchievement(doer, 5); 
             this.game.factionSystem.updateRecognition(doer, 10); 
         }
         doer.isActionDone = true;
@@ -1960,11 +1905,6 @@ class CommandSystem {
             castle.rice -= amount; castle.gold += costOrGain; 
             castle.tradeLimit -= costOrGain;
             msg = `兵糧${amount}を売却しました\n(金+${costOrGain})`; 
-        } else if (type === 'buy_ammo') {
-            if(!this.checkResource(castle, costOrGain, 0)) return;
-            if((castle.ammo || 0) + amount > GameConfig.Limits.CastleStock) { this.game.ui.showDialog("これ以上矢弾は買えません", false); return; }
-            castle.gold -= costOrGain; castle.ammo = (castle.ammo || 0) + amount; 
-            msg = `矢弾${amount}を購入しました\n(金-${costOrGain})`; 
         } else if (type === 'buy_horses') {
             if(!this.checkResource(castle, costOrGain, 0)) return;
             if((castle.horses || 0) + amount > GameConfig.Limits.CastleStock) { this.game.ui.showDialog("これ以上軍馬は買えません", false); return; }
@@ -2030,7 +1970,7 @@ class CommandSystem {
         castle.soldiers += soldiers; 
         busho.isActionDone = true; 
         
-        busho.achievementTotal += 5;
+        PersonnelRules.addAchievement(busho, 5);
         this.game.factionSystem.updateRecognition(busho, 10);
         
         // ★ 結果のメッセージに、人口と民忠が減ったことも書き足しておきます
@@ -2071,7 +2011,7 @@ class CommandSystem {
             totalVal += val;
             count++;
 
-            busho.achievementTotal += Math.floor(val * 0.5);
+            PersonnelRules.addAchievement(busho, Math.floor(val * 0.5));
             this.game.factionSystem.updateRecognition(busho, 15);
             busho.isActionDone = true;
         });
@@ -2101,11 +2041,10 @@ class CommandSystem {
             case 'kunishu_subjugate': return "攻撃目標となる諸勢力がいる拠点を選択してください";
             case 'move': return "移動先を選択してください";
             case 'transport': return "輸送先を選択してください";
-            case 'investigate': return "調査対象の拠点を選択してください";
             case 'incite': return "民心撹乱を行う拠点を選択してください";
             case 'sabotage': return "破壊工作を行う拠点を選択してください";
             case 'rumor': return "離間計対象の居城を選択してください";
-            case 'headhunt': case 'headhunt_select_castle': return "引抜対象の居城を選択してください";
+            case 'headhunt': return "引抜対象の居城を選択してください";
             case 'assassinate': return "暗殺対象の居城を選択してください";
             case 'kuko': return "駆虎呑狼の標的となる一つ目の勢力を選択してください";
             case 'kuko_target_b': return "駆虎呑狼の標的となる二つ目の勢力を選択してください";
@@ -2279,15 +2218,13 @@ class CommandSystem {
             this.game.ui.openBushoSelector('move_deploy', targetCastle.id, null, onBackToMap);
         } else if (mode === 'transport') {
             this.game.ui.openBushoSelector('transport_deploy', targetCastle.id, null, onBackToMap);
-        } else if (mode === 'investigate') {
-            this.game.ui.openBushoSelector('investigate_deploy', targetCastle.id, null, onBackToMap);
         } else if (mode === 'incite') {
             this.game.ui.openBushoSelector('incite_doer', targetCastle.id, null, onBackToMap);
         } else if (mode === 'sabotage') {
             this.game.ui.openBushoSelector('sabotage_doer', targetCastle.id, null, onBackToMap);
         } else if (mode === 'rumor') {
             this.game.ui.openBushoSelector('rumor_target_busho', targetCastle.id, { allowDone: true }, onBackToMap);
-        } else if (mode === 'headhunt' || mode === 'headhunt_select_castle') {
+        } else if (mode === 'headhunt') {
             this.game.ui.openBushoSelector('headhunt_target', targetCastle.id, { allowDone: true }, onBackToMap);
         } else if (mode === 'assassinate') {
             this.game.ui.openBushoSelector('assassinate_target', targetCastle.id, { allowDone: true }, onBackToMap);

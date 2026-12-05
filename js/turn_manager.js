@@ -879,6 +879,8 @@ class TurnManager {
 
             // すべての月末イベントとメッセージが完全に終わってから、ようやく時間を進めます！
             this._initialNewGameTurn = false;
+            // 初回月初・ロード・月初再表示ではなく、確定した年月送りにだけ連動する。
+            game.bushos.forEach(busho => PersonnelRules.advanceClanTenure(busho));
             game.month++;
             if(game.month > 12) { game.month = 1; game.year++; }
             // この月送りだけは意図した変化。以後のエンディング待機は進めた先の年月を照合する。

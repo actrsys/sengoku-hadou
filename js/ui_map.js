@@ -2193,14 +2193,13 @@ Object.assign(UIManager.prototype, {
             ? (validTargetSet || new Set(this.game.validTargets))
             : null;
 
-        // ★追加：諸勢力コマンドや、出陣・援軍、調査などで城を選ぶ時は大名の名前シールを出さないようにします！
+        // ★追加：諸勢力コマンドや、出陣・援軍、計略などで城を選ぶ時は大名の名前シールを出さないようにします！
         const hiddenModes = [
-            'kunishu_goodwill', 'kunishu_subjugate', 'kunishu_headhunt',
+            'kunishu_goodwill', 'kunishu_subjugate',
             'war',
             'atk_self_reinforcement', 'atk_ally_reinforcement',
             'def_self_reinforcement', 'def_ally_reinforcement',
-            'investigate', 'info_investigate', 'investigation', // 調査コマンド用
-            'incite', 'rumor', 'headhunt', 'headhunt_select_castle', 'sabotage', 'assassinate' // 計略コマンド用
+            'incite', 'rumor', 'headhunt', 'sabotage', 'assassinate' // 計略コマンド用
         ];
         if (hiddenModes.includes(this.game.selectionMode)) return;
 

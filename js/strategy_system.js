@@ -710,10 +710,10 @@ class StrategySystem {
     // ★共通: 功績と派閥承認の更新
     applyCommonSuccessEffect(doer, isSuccess) {
         if (isSuccess) {
-            doer.achievementTotal = (doer.achievementTotal || 0) + Math.floor(doer.intelligence * 0.2) + 10;
+            PersonnelRules.addAchievement(doer, Math.floor(doer.intelligence * 0.2) + 10);
             if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 20);
         } else {
-            doer.achievementTotal = (doer.achievementTotal || 0) + 5;
+            PersonnelRules.addAchievement(doer, 5);
             if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
         }
     }
@@ -776,7 +776,7 @@ class StrategySystem {
             }
 
             const maxStat = Math.max(target.strength, target.intelligence, target.leadership, target.charm, target.diplomacy);
-            doer.achievementTotal = (doer.achievementTotal || 0) + Math.floor(maxStat * 0.3);
+            PersonnelRules.addAchievement(doer, Math.floor(maxStat * 0.3));
             if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 25);
             // 城主引抜は家臣・捕虜まで、通常家臣引抜は本人までの所属処遇を終え、
             // 同じ命令の功績・承認欲求も確定してから旧家と受入家を一度ずつ再編する。
@@ -788,7 +788,7 @@ class StrategySystem {
             }
             if (!isCastellanTransfer) this.game.affiliationSystem.updateUI();
         } else {
-            doer.achievementTotal = (doer.achievementTotal || 0) + 5;
+            PersonnelRules.addAchievement(doer, 5);
             if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
         }
         return captiveMsgs;
@@ -863,12 +863,12 @@ class StrategySystem {
             if (commandContext && !this.game.commandSystem._isCommandTurnCurrent(commandContext)) return;
             
             const maxStat = Math.max(target.strength, target.intelligence, target.leadership, target.charm, target.diplomacy);
-            doer.achievementTotal = (doer.achievementTotal || 0) + Math.floor(maxStat * 0.5);
+            PersonnelRules.addAchievement(doer, Math.floor(maxStat * 0.5));
             if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 30);
             
             msg = `${doer.name}の暗殺が成功！\n${target.name}を討ち取りました！${covertMsg}`;
         } else {
-            doer.achievementTotal = (doer.achievementTotal || 0) + 5;
+            PersonnelRules.addAchievement(doer, 5);
             if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
             
             msg = `${doer.name}の暗殺は失敗しました……\n${target.name}の警護が固く、手出しできませんでした。${covertMsg}`;

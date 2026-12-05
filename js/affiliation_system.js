@@ -80,6 +80,9 @@ class AffiliationSystem {
         }
         if (oldClanId === nextClanId) return;
         busho.clan = nextClanId;
+        // 別家への移籍・離脱で、旧家における在籍と未確定の端数を持ち越さない。
+        busho.clanTenureMonths = 0;
+        busho.achievementRemainder = 0;
         // GameManager の勢力別武将索引だけを無効化します。活動状態や生死は索引へ焼き込まないため、
         // それらの変更ではversion更新不要です。
         this.game.bushoAffiliationVersion = (this.game.bushoAffiliationVersion || 0) + 1;
@@ -134,6 +137,11 @@ class AffiliationSystem {
         }
         const wasUnborn = busho.status === S.UNBORN;
         busho.status = newStatus;
+        // 初登場は予定所属の期間を数えない。血縁の継承は実際の所属確定後にLifeSystemが行う。
+        if (wasUnborn) {
+            busho.clanTenureMonths = 0;
+            busho.achievementRemainder = 0;
+        }
         // 元服・初登場時はそれ以前の未登場期間を在城履歴へ含めない。
         // 再登用・出奔など通常の活動状態変更では着任月を維持する。
         if (wasUnborn && this.game && Number.isFinite(Number(this.game.year)) && Number.isFinite(Number(this.game.month))) {

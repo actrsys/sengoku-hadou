@@ -1015,7 +1015,7 @@ class KunishuSystem {
         const kunishuName = kunishu.getName(this.game);
         
         doer.isActionDone = true;
-        doer.achievementTotal += Math.floor(doer.diplomacy * 0.2) + 10;
+        PersonnelRules.addAchievement(doer, Math.floor(doer.diplomacy * 0.2) + 10);
         this.game.factionSystem.updateRecognition(doer, 15);
 
         this.game.ui.showResultModal(
@@ -1095,7 +1095,7 @@ class KunishuSystem {
             kunishu.soldiers = 0;
             // 同じ取込命令による功績・承認欲求も、城主・派閥選出前に確定する。
             // 派閥主候補資格と城主選考では功績を使うため、中間値で選び直さない。
-            doer.achievementTotal += Math.floor(doer.diplomacy * 0.3) + 30;
+            PersonnelRules.addAchievement(doer, Math.floor(doer.diplomacy * 0.3) + 30);
             this.game.factionSystem.updateRecognition(doer, 30);
             // 全員の仕官後にだけ城主と派閥を確定する。城主不在の拠点でも
             // 途中の仮城主を任命せず、取込に応じた全員を候補に含める。
@@ -1115,7 +1115,7 @@ class KunishuSystem {
         } else {
             const kunishuName = kunishu.getName(this.game);
             resultMsg = `${doer.name}は${kunishuName}に合流を提案しましたが、\n丁重に断られてしまいました……`;
-            doer.achievementTotal += 5;
+            PersonnelRules.addAchievement(doer, 5);
             this.game.factionSystem.updateRecognition(doer, 10);
         }
 

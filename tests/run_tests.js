@@ -19,9 +19,13 @@ global.GameMath = gameMathRuntime.window.GameMath;
 const configRuntime = { window: {} };
 vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js/config.js'), 'utf8'), configRuntime, { filename: 'js/config.js' });
 global.GameConfig = configRuntime.window.GameConfig;
+const meritRulesRuntime = { window: {}, GameConfig: global.GameConfig };
+vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js/personnel_rules.js'), 'utf8'), meritRulesRuntime);
+global.PersonnelRules = meritRulesRuntime.window.PersonnelRules;
 const bushoStatusRuntime = {window: {}};
 vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js/constants.js'), 'utf8'), bushoStatusRuntime, {filename: 'js/constants.js'});
 const productionBushoStatusRules = bushoStatusRuntime.window.BushoStatusRules;
+meritRulesRuntime.window.BushoStatusRules = productionBushoStatusRules;
 
 let passed = 0;
 let failed = 0;
@@ -74,7 +78,7 @@ function createContext(extra = {}) {
         JSON,
         Date,
         RegExp,
-        GameConfig: { Limits: { ...global.GameConfig.Limits }, Main: { Diplomacy: global.GameConfig.Main.Diplomacy } },
+        GameConfig: { Limits: { ...global.GameConfig.Limits }, Main: { Diplomacy: global.GameConfig.Main.Diplomacy, Merit: global.GameConfig.Main.Merit } },
         ...extra
     };
     context.window = context;
@@ -87,12 +91,19 @@ function loadScript(context, relativePath) {
     // 本番index.htmlではPersonnelRulesが継承担当より先に読み込まれる。
     // 単体VMでもその読み込み順を維持し、実装側へテスト専用fallbackを作らない。
     if (relativePath === 'js/personnel_rules.js' && context.__autoLoadedPersonnelRules === true) return;
-    if ((['js/life_system.js', 'js/kunishu_system.js', 'js/affiliation_system.js',
-         'js/event/common_events.js', 'js/event/historical_event.js', 'js/diplomacy.js'].includes(relativePath))
+    if ((['js/models.js', 'js/life_system.js', 'js/kunishu_system.js', 'js/affiliation_system.js',
+         'js/event/common_events.js', 'js/event/historical_event.js', 'js/diplomacy.js', 'js/ai.js', 'js/strategy_system.js',
+         'js/command_system.js', 'js/courtRank_system.js', 'js/faction_system.js', 'js/turn_manager.js'].includes(relativePath))
         && typeof context.PersonnelRules === 'undefined') {
         const dependency = path.join(ROOT, 'js/personnel_rules.js');
         vm.runInContext(fs.readFileSync(dependency, 'utf8'), context, { filename: dependency });
         context.__autoLoadedPersonnelRules = true;
+    }
+    // 功績・在籍の共通計算は本番Rulesを使用。個別試験で他の人事判定を固定している場合はそのfixtureを維持する。
+    if (context.PersonnelRules && typeof context.PersonnelRules.addAchievement !== 'function') {
+        for (const name of ['getClanTenureMonths', 'addAchievement', 'advanceClanTenure']) {
+            if (typeof context.PersonnelRules[name] !== 'function') context.PersonnelRules[name] = global.PersonnelRules[name];
+        }
     }
     // 本番の共通状態RulesはModel・各専門Systemより先にロードされる。
     if (['js/models.js','js/kunishu_system.js'].includes(relativePath)
@@ -1736,14 +1747,12 @@ test('武将の革新性は明示的な0を保持し、未設定時だけ50を�
 
 test('設定値はGameConfigを正本とし、戦闘・経済・外交にローカルfallbackを再導入しない', () => {
     const war = read('js/war.js');
-    const economy = read('js/economy_rules.js');
     const diplomacy = read('js/diplomacy.js');
     const config = read('js/config.js');
     assert.ok(!war.includes('BaseStat || 30'));
     ['SubGeneralFactor', 'DamageFluctuation', 'MoraleBase', 'StatsLdrWeight', 'StatsStrWeight', 'StatsIntWeight', 'MinDamage', 'CounterAtkPowerFactor'].forEach(key => {
         assert.ok(!new RegExp(`\\b(?:W|M)\\.${key}\\s*\\|\\|`).test(war), `WarSystemは${key}のローカルfallbackを持たない`);
     });
-    assert.ok(!/PriceAmmo[^\n]*\|\|\s*1/.test(economy));
     assert.ok(!diplomacy.includes('DiplomacyManager.PENALTIES'));
     assert.ok(config.includes('FailureSentiment:'));
     assert.ok(diplomacy.includes('MainParams.Diplomacy.FailureSentiment.Alliance'));
@@ -8666,6 +8675,18 @@ test('SaveManager は現行スキーマだけを復元前に受理し、旧形�
     assert.throws(() => checkSignedStructure({ ...valid, castles: [{ ...valid.castles[0], _allowAttack: 1 }] }), /委任・城攻め・武将移動設定/, '不正な真偽値を拒否');
     assert.strictEqual(isLoadableSigned({ ...valid, saveSchemaVersion: 2 }), false, 'r562までの保存は現行形式として誤受理しない');
     assert.strictEqual(checkSignedStructure(valid), true);
+    const withMeritState = (clanTenureMonths, achievementRemainder) => ({
+        ...valid, bushos: [{...valid.bushos[0], clanTenureMonths, achievementRemainder}]
+    });
+    for (const tenure of [0, 59, 60, 360]) {
+        assert.strictEqual(checkSignedStructure(withMeritState(tenure, 0.75)), true);
+    }
+    for (const invalid of [-1, 0.5, '60', null, Infinity]) {
+        assert.throws(() => checkSignedStructure(withMeritState(invalid, 0)), /clanTenureMonths/);
+    }
+    for (const invalid of [-0.1, 1, '0.5', null, Infinity]) {
+        assert.throws(() => checkSignedStructure(withMeritState(60, invalid)), /achievementRemainder/);
+    }
     // r671: 外部セーブの主要資源が非数値ならCastle復元でNaNになり月次に伝播する。
     // 通常ゲームが書き出す有限数値と、既存の未指定値の扱いは維持する。
     for (const field of ['gold', 'rice', 'soldiers', 'population', 'ammo', 'horses', 'guns']) {
@@ -11180,9 +11201,7 @@ test('UIInfoManagerの起動初期化で未定義変数を参照せず、covered
     // ゲーム起動時に UIInfoManager.constructor -> closeCommonModal() から呼ばれ、
     // selector-list が実在するブラウザだけ ReferenceError が発生して操作不能になった。
     const selectorList = {
-        _virtualScrollHandler: () => {},
-        _virtualScrollCleanup() { this.cleaned = true; },
-        removeEventListener(type) { assert.strictEqual(type, 'scroll'); this.unbound = true; }
+        _listRenderCleanup() { this.cleaned = true; this._listRenderCleanup = null; }
     };
     const selectorModal = { classList: new FakeClassList(['hidden']) };
     const ctx = createContext({
@@ -11198,7 +11217,7 @@ test('UIInfoManagerの起動初期化で未定義変数を参照せず、covered
     const ui = { resumeBackgroundUpdates() {} };
     const manager = new ctx.UIInfoManager(ui, { phase: 'title' });
     assert.ok(manager, '実DOMにselector-listがある場合もUIInfoManagerの起動が中断しない');
-    assert.ok(selectorList.unbound && selectorList.cleaned, '一覧の遅延処理を解放してから次へ進む');
+    assert.ok(selectorList.cleaned && selectorList._listRenderCleanup === null, '一覧の遅延処理を解放してから次へ進む');
     assert.strictEqual(manager._stopActiveListRendering(), undefined, '一覧解除はcoverの非同期戻り値を持たない');
     const simpleClose = manager.closeCommonModal();
     assert.ok(simpleClose && typeof simpleClose.then === 'function', '通常の終了でも待機可能なPromiseを返す');
@@ -13004,8 +13023,8 @@ test('コマンド候補ソートは DomesticRules と StrategySystem の現行A
 test('外部一門の当主・国主継承は通常所属移籍窓口で妻婚姻まで復帰する', () => {
     const life = read('js/life_system.js');
     assert.ok(life.includes('affiliation.transferClanRaw(successor, clanId, { syncSpouses: true });'));
-    assert.ok(life.includes('this._placeSuccessionSuccessor(successor, commander.clan, baseCastle, options);'));
-    assert.ok(life.includes('this._placeSuccessionSuccessor(successor, oldDaimyo.clan, baseCastle, options);'));
+    assert.ok(life.includes('this._placeSuccessionSuccessor(successor, commander.clan, baseCastle, options, commander);'));
+    assert.ok(life.includes('this._placeSuccessionSuccessor(successor, oldDaimyo.clan, baseCastle, options, oldDaimyo);'));
     assert.ok(!life.includes('this.game.affiliationSystem.setClanIdRaw(successor, commander.clan);'));
     assert.ok(!life.includes('this.game.affiliationSystem.setClanIdRaw(successor, oldDaimyo.clan);'));
 });
@@ -13740,15 +13759,16 @@ test('共通一覧は詳細遷移・終了時に仮想スクロールの参照�
     const stopBlock = info.slice(stopStart, stopStart + 1000);
     assert.ok(stopStart >= 0);
     assert.ok(stopBlock.includes('this._currentListRenderId = (this._currentListRenderId || 0) + 1;'));
-    assert.ok(stopBlock.includes("removeEventListener('scroll', listContainer._virtualScrollHandler)"));
-    assert.ok(stopBlock.includes('listContainer._virtualScrollCleanup();'));
+    assert.ok(stopBlock.includes('listContainer._listRenderCleanup();'));
+    assert.ok(info.includes("listContainer.removeEventListener('scroll', scrollHandler)"));
+    assert.ok(!info.includes('_virtualScrollHandler') && !selector.includes('_virtualScrollHandler'));
     const shellStart = info.indexOf('_openInfoShell(');
     const shellBlock = info.slice(shellStart, shellStart + 1100);
     assert.ok(shellBlock.includes('this._stopActiveListRendering();'));
     assert.ok(shellBlock.includes('this.selectorView.releaseListContent({ resetScroll: true });'));
     const releaseStart = selector.indexOf('releaseListContent(');
     const releaseBlock = selector.slice(releaseStart, releaseStart + 1800);
-    assert.ok(releaseBlock.includes("listContainer.removeEventListener('scroll', listContainer._virtualScrollHandler)"));
+    assert.ok(releaseBlock.includes('listContainer._listRenderCleanup();'));
     assert.ok(releaseBlock.includes("images[i].removeAttribute('src')"));
     assert.ok(releaseBlock.includes("listContainer.innerHTML = '';"));
     const closeStart = selector.indexOf('close(options = {}) {');
@@ -13763,14 +13783,21 @@ test('共通一覧の行クリックは古いWebView非対応のProxyを使わ�
     assert.ok(info.includes('item.onClick(this._createDelegatedListEvent(e, targetItem));'));
 });
 
-test('仮想スクロール終了時は保留中のrequestAnimationFrameもcancelする', () => {
+test('共通一覧終了時は全描画方式の保留フレームとtimerを解除する', () => {
     const info = read('js/ui_info.js');
-    const start = info.indexOf('let scrollRafId = null;');
-    const block = info.slice(start, start + 5200);
+    const start = info.indexOf('const pendingFrames = new Set();');
+    const end = info.indexOf('showPrincessList()', start);
+    const block = info.slice(start, end);
     assert.ok(start >= 0);
-    assert.ok(block.includes('let measureRafId = null;'));
-    assert.ok(block.includes('cancelAnimationFrame(scrollRafId)'));
-    assert.ok(block.includes('cancelAnimationFrame(measureRafId)'));
+    assert.ok(block.includes('pendingFrames.forEach(id => cancelAnimationFrame(id))'));
+    assert.ok(block.includes('pendingTimers.forEach(id => clearTimeout(id))'));
+    assert.ok(block.includes('pendingFrames.delete(id)') && block.includes('pendingTimers.delete(id)'));
+    assert.ok(block.includes('listContainer._listRenderCleanup = null;'));
+    assert.ok(block.includes('delete listContainer.dataset.lowMemoryResumePosition;'));
+    assert.ok(block.includes('scheduleListFrame(adjustTextFit)'));
+    assert.ok(block.includes('scheduleListFrame(renderNextChunk)'));
+    assert.strictEqual((block.match(/requestAnimationFrame\(/g) || []).length, 1);
+    assert.strictEqual((block.match(/setTimeout\(/g) || []).length, 1);
 });
 
 test('武将詳細へ入る前にDOM寄りキャッシュだけを解放し戻り用の軽い一覧条件は保持する', () => {
@@ -13812,6 +13839,70 @@ test('武将一覧はGameManagerの既存ID索引を再利用して再描画ご�
     assert.ok(!block.includes('const bushoMap = new Map()'));
     assert.ok(block.includes('skipTextFit: true'));
     assert.ok(block.includes("const lazyRowCacheLimit = document.body.classList.contains('is-pc') ? 240 : 96;"));
+});
+
+test('長い武将一覧の能力・俸禄ソートは余分な照会をせず詳細復帰で再計算しない', () => {
+    const ctx = createContext({ document: { body: { classList: { contains: () => true } } } });
+    for (const script of ['config', 'constants', 'models', 'stat_presenter', 'busho_list_sort_rules', 'ui_info', 'ui_info_busho']) {
+        loadScript(ctx, `js/${script}.js`);
+    }
+    const Manager = vm.runInContext('UIInfoManager', ctx);
+    const Busho = vm.runInContext('Busho', ctx);
+    for (const count of [200, 1000, 4000]) for (const sortKey of ['leadership', 'salary']) for (const asc of [false, true]) {
+        const calls = { castle: 0, turn: 0, salary: 0, roster: 0, gunshi: 0, daimyo: 0 };
+        const bushos = Array.from({length: count}, (_, i) => ({
+            id: i + 1, name: `武将${i}`, clan: i % 7 === 0 && i > 1 ? 0 : 1,
+            castleId: 1, status: i % 7 === 0 && i > 1 ? 'ronin' : 'active',
+            isDaimyo: i === 0, isCastellan: i % 17 === 0, birthYear: 1530,
+            familyIds: [i % 23], ambition: i % 100, achievementTotal: (i * 7919) % 1800,
+            leadership: i % 97 === 0 ? null : (i * 7919) % 121,
+            strength: 80, politics: 80, diplomacy: 80, intelligence: 80, charm: 80,
+            getSalary(daimyo) { calls.salary++; return Busho.prototype.getSalary.call(this, daimyo); }
+        }));
+        const clan = { id: 1, name: '自家', leaderId: 1 };
+        const castle = { id: 1, name: '城', investigatedUntil: 100, investigatedAccuracy: 20 };
+        const ui = Object.create(Manager.prototype);
+        ui.game = { bushos, playerClanId: 1, year: 1560, legions: [],
+            getClan: () => clan, getBusho: id => bushos[id - 1],
+            getCastle() { calls.castle++; return castle; }, getCurrentTurnId() { calls.turn++; return 10; },
+            getClanGunshi() { calls.gunshi++; return null; }, getClanDaimyo() { calls.daimyo++; return bushos[0]; },
+            commandSystem: { getBushoSelectorData() { calls.roster++; return {bushos, infoHtml: '', isMulti: false, spec: {}}; } }
+        };
+        ui.ui = { currentCastle: castle };
+        ui.bushoCurrentTab = sortKey === 'salary' ? 'status' : 'stats';
+        ui.bushoCurrentScope = 'all'; ui.bushoCurrentSortKey = sortKey; ui.bushoIsSortAsc = asc; ui.commonSelectedIds = [];
+        ui._acquireCommonModalAIGuardHide = () => {}; ui._updateBushoSelectorUI = () => {};
+        let list;
+        ui._renderListModal = spec => { list = spec; };
+        const render = pos => ui._renderBushoSelector('all_busho_list', null, null, null, pos);
+        const expected = bushos.slice().sort((a, b) => {
+            if (sortKey === 'leadership') {
+                if (a.leadership === null && b.leadership !== null) return 1;
+                if (b.leadership === null && a.leadership !== null) return -1;
+                return (a.leadership - b.leadership) * (asc ? 1 : -1);
+            }
+            const value = b => b.clan > 0 && !b.isDaimyo ? Busho.prototype.getSalary.call(b, bushos[0]) : 0;
+            return (value(a) - value(b)) * (asc ? 1 : -1);
+        });
+        render(0);
+        assert.deepStrictEqual(Array.from(ui.bushoSavedSortedBushos, b => b.id), expected.map(b => b.id));
+        assert.strictEqual(list.itemCount, count);
+        assert.strictEqual(calls.roster, 1);
+        assert.strictEqual(calls.castle, 0); assert.strictEqual(calls.turn, 0);
+        assert.strictEqual(calls.gunshi, 0); assert.strictEqual(calls.daimyo, 0);
+        assert.strictEqual(calls.salary, sortKey === 'salary' ? bushos.filter(b => b.clan > 0 && !b.isDaimyo).length : 0);
+        const before = list.getItem(count - 1).cells.join('');
+        const savedOrder = ui.bushoSavedSortedBushos;
+        ui._releaseBushoSelectorTransientStateForDetail();
+        const previousCalls = {...calls};
+        render(500);
+        assert.strictEqual(ui.bushoSavedSortedBushos, savedOrder, '戻り時は名簿順を再計算しない');
+        assert.deepStrictEqual(calls, previousCalls);
+        assert.strictEqual(list.scrollPos, 500);
+        assert.strictEqual(list.getItem(count - 1).cells.join(''), before);
+        if (sortKey === 'leadership') assert.strictEqual(calls.castle, 0, '能力行も所在・調査精度を照会しない');
+        assert.strictEqual(calls.turn, 0);
+    }
 });
 
 test('スマホ仮想スクロールは表示外DOMを抑えつつ数pxごとの全行再生成を避ける', () => {
@@ -15803,8 +15894,8 @@ test('全国武将一覧の身分順は正本Rulesの短命contextで軍団走�
     assert.ok(rules.includes('game.legions.some('), 'contextなしの互換fallbackは正本に残す');
 
     const rankAt = bushoUi.indexOf('let clanRankContext = null;');
-    const accAt = bushoUi.indexOf('let acc = null;', rankAt);
-    const rankBlock = bushoUi.slice(rankAt, accAt);
+    const selectionAt = bushoUi.indexOf('const selectedIdSet =', rankAt);
+    const rankBlock = bushoUi.slice(rankAt, selectionAt);
     assert.ok(rankAt >= 0, '全国一覧は同期描画中だけRules contextを保持する');
     assert.ok(rankBlock.includes('BushoListSortRules.createClanRankContext(this.game)'), '全国一覧も正本Rulesからcontextを得る');
     assert.ok(rankBlock.includes('BushoListSortRules.getClanRank(this.game, b, getClanRankContext())'), '身分の意味をUI側へ複製しない');
@@ -16433,7 +16524,7 @@ test('仮想一覧のカスタムスクロールはドラッグ中だけsnapを�
     assert.ok(scroll.includes('_suspendScrollSnapForDrag()'));
     assert.ok(scroll.includes("this.list.style.scrollSnapType = 'none';"), 'つまみドラッグ中だけmandatory snapを止める');
     assert.ok(scroll.includes('_restoreScrollSnapAfterDrag()'));
-    assert.ok(scroll.includes('raf(() => raf(() => {'), '仮想DOMが現在scrollTopへ追随してからsnapを戻す');
+    assert.ok(scroll.includes('this._snapRestoreFrameId = window.requestAnimationFrame(() => {'), '通常一覧のsnap復帰予約を取消可能にする');
     assert.ok(scroll.includes("document.addEventListener('touchend', this.onTouchEnd, true);"), 'touchendをcaptureで拾う');
     assert.ok(scroll.includes("document.addEventListener('touchcancel', this.onTouchEnd, true);"), '開始指のtouchcancelを終了扱いにする');
     assert.ok(scroll.includes("window.addEventListener('blur', this.onEnd, true);"), '画面フォーカス喪失も終了境界にする');
@@ -16443,19 +16534,23 @@ test('仮想一覧のカスタムスクロールはドラッグ中だけsnapを�
 });
 
 
-test('タッチ入力の仮想一覧はPCレイアウトのタブレットでもnative mandatory snapを使わない', () => {
+test('PC・タッチ入力の仮想一覧は実測行高で位置復元しnative mandatory snapを使わない', () => {
     const info = read('js/ui_info.js');
     const scroll = read('js/custom_scrollbar.js');
-    const at = info.indexOf('const useManagedMobileSnap = isTouchInput;');
-    const block = info.slice(at, at + 7200);
+    const at = info.indexOf('if (!config.disableVirtualization && totalItems > VIRTUALIZE_THRESHOLD)');
+    const block = info.slice(at, info.indexOf('let assumedItemHeight = 40;', at));
     assert.ok(at >= 0);
-    assert.ok(block.includes("listContainer.style.scrollSnapType = 'none';"), 'タッチ入力の仮想一覧はnative snapを無効化する');
+    assert.ok(block.includes("listContainer.style.scrollSnapType = 'none';"), '全仮想一覧ではnative snapを無効化する');
     assert.ok(block.includes("listContainer.dataset.virtualManagedSnap = 'true';"), 'CustomScrollbarへmanaged snap中であることを明示する');
     assert.ok(block.includes('const scheduleManagedRowSnap = (delay = 120) => {'));
     assert.ok(block.includes('Math.round(currentScrollTop / rowHeight) * rowHeight'), '停止後に最寄り行へ一回だけ補正する');
     assert.ok(block.includes('listContainer.scrollTop = snappedScrollTop;'), 'smooth連続移動ではなく即時1回で確定する');
-    assert.ok(block.includes('if (scrollbar && scrollbar.isDraggingY) return;'), 'つまみを掴んでいる間は行補正を割り込ませない');
-    assert.ok(block.includes('clearTimeout(managedSnapTimer)'), '一覧破棄時に補正timerを残さない');
+    assert.ok(block.includes('if ((scrollbar && scrollbar.isDraggingY) || listContainer._isContentDragging) return;'), 'つまみ・一覧本体のドラッグ中は行補正を割り込ませない');
+    assert.ok(block.indexOf('const rowHeight = measured > 0') < block.indexOf('const resumeScrollTop ='), '実測後に復元位置を決める');
+    assert.ok(block.indexOf('renderVisibleWindow(true, resumeScrollTop)') < block.indexOf('listContainer.scrollTop = resumeScrollTop'), '対象窓描画後に保存位置を設定する');
+    assert.ok(block.includes('if (currentScrollTop === lastScrollTop) return;'), '復元自身のscroll通知では再スナップしない');
+    assert.ok(!block.includes('let rowHeight = 40'), '仮行高による復元を残さない');
+    assert.ok(block.includes('cancelListTimeout(managedSnapTimer)'), '一覧破棄時に補正timerを残さない');
     assert.ok(block.includes('listContainer.style.scrollSnapType = previousInlineScrollSnapType;'), '仮想一覧を離れたら通常一覧のCSS snap契約へ戻す');
 
     const suspendAt = scroll.indexOf('_suspendScrollSnapForDrag()');
@@ -20102,19 +20197,34 @@ test('r452 姫誕生案内から旧シナリオの次勢力へ処理が流れな
 
 
 test('r453 数量確定入口は空欄や小数を各コマンドへ渡さない', () => {
-    const ctx=createContext();loadScript(ctx,'js/command_system.js');
+    const ctx=createContext();loadScript(ctx,'js/command_catalog.js');loadScript(ctx,'js/command_system.js');
     const Command=vm.runInContext('CommandSystem',ctx);
-    let called=0;const dialogs=[];
-    const command=new Command({getCurrentTurnCastle:()=>({}),ui:{showDialog:t=>dialogs.push(t)}});
-    command.executeWithEvent=()=>called++;
-    command.showAdviceAndExecute=()=>called++;
-    for (const raw of ['', '1.5', 'abc', '-3', 'Infinity']) {
-        command.handleQuantitySelection('buy_rice',{amount:{num:{value:raw}}},null,[]);
-        command.handleQuantitySelection('draft',{soldiers:{num:{value:raw}}},null,[1]);
+    const specs=vm.runInContext('COMMAND_SPECS',ctx);
+    const trades=Object.keys(specs).filter(id=>specs[id].startMode==='quantity_select');
+    for (const file of ['command_system','ui_slider','economy_rules','config']) {
+        assert.ok(!/\b(?:buy_ammo|PriceAmmo)\b/.test(read(`js/${file}.js`)), `旧矢弾購入の残留: ${file}`);
     }
-    assert.strictEqual(called,0);assert.strictEqual(dialogs.length,10);
-    command.handleQuantitySelection('buy_rice',{amount:{num:{value:'10'}}},null,[]);
-    assert.strictEqual(called,1,'有効な数量は従来どおり実行される');
+    const calls=[],dialogs=[];
+    const command=new Command({getCurrentTurnCastle:()=>({}),ui:{showDialog:t=>dialogs.push(t)}});
+    command.executeWithEvent=(type,fn)=>{calls.push(['event',type]);fn();};
+    command.executeTrade=(type,val)=>calls.push(['trade',type,val]);
+    command.showAdviceAndExecute=()=>calls.push(['advice']);
+    for (const type of [...trades,'draft']) {
+        const field=type==='draft'?'soldiers':'amount';
+        for (const raw of ['', '1.5', 'abc', '-3', 'Infinity','9007199254740992']) {
+            command.handleQuantitySelection(type,{[field]:{num:{value:raw}}},null,[1]);
+        }
+        command.handleQuantitySelection(type,{[field]:{num:{value:'0'}}},null,[1]);
+    }
+    assert.deepStrictEqual(calls,[]);assert.strictEqual(dialogs.length,(trades.length+1)*6);
+    for(const type of trades) {
+        for(const raw of ['1','10','0007','99999']) {
+            command.handleQuantitySelection(type,{amount:{num:{value:raw}}},null,[]);
+            assert.deepStrictEqual(calls.splice(0),[['event',type],['trade',type,Number(raw)]]);
+        }
+    }
+    command.handleQuantitySelection('draft',{soldiers:{num:{value:'10'}}},null,[1]);
+    assert.deepStrictEqual(calls,[['advice']]);
 });
 
 test('r453 数量画面は入力欄の不正値を確定前に検査する', () => {
@@ -23946,7 +24056,7 @@ test('r515 コマンド本体await中のロード後は事後イベントを発�
         eventManager: { processEvents: type => calls.push(type) }
     };
     const cmd = new Command(game);
-    const task = cmd.executeWithEvent('investigate', () => new Promise(resolve => {
+    const task = cmd.executeWithEvent('move', () => new Promise(resolve => {
         calls.push('command-start');
         resumeCommand = resolve;
     }));
@@ -25667,7 +25777,8 @@ test('r536 地図ドラッグ中断以外のblurは既存の慣性スクロー�
 
 // r537: 共通縦スクロールバーでも、通常マウス入力のボタン区別と解放を維持する。
 function createScrollbarInputHarness() {
-    const listeners = new Map();
+    const frames = new Map();
+    let nextFrame = 0;
     const docListeners = new Map();
     const winListeners = new Map();
     const makeElement = (kind = 'div') => {
@@ -25704,12 +25815,15 @@ function createScrollbarInputHarness() {
         },
         addEventListener(name, fn) { winListeners.set(name, fn); },
         removeEventListener(name) { winListeners.delete(name); },
-        requestAnimationFrame() { return 1; }
+        requestAnimationFrame(fn) { frames.set(++nextFrame, fn); return nextFrame; },
+        cancelAnimationFrame(id) { frames.delete(id); }
     });
     loadScript(ctx, 'js/custom_scrollbar.js');
     const bar = new ctx.CustomScrollbar(list);
+    list.customScrollbar = bar;
     bar.update();
-    return { bar, list, wrapper, docListeners, winListeners };
+    const tick = () => { const batch = [...frames.entries()]; for (const [id, fn] of batch) if (frames.delete(id)) fn(); };
+    return { bar, list, wrapper, docListeners, winListeners, frames, tick, ctx };
 }
 
 test('r537 カスタム縦スクロールバーは右ボタンでつまみドラッグを開始しない', () => {
@@ -25790,6 +25904,54 @@ test('r539 別指のtouchcancelでは停止せず、開始指の中断と画面�
     winListeners.get('blur')();
     assert.strictEqual(bar.isDraggingY, false, 'OS操作中断では入力を解除');
     bar.destroy();
+});
+
+test('一覧切替と破棄では旧つまみドラッグの復帰予約を取消し次画面へ持ち越さない', () => {
+    for (const action of ['切替', 'DOM解放', '破棄', '再ドラッグ', '通常終了']) {
+        for (const frameCount of [0, 1]) {
+            for (const managed of [false, true]) {
+                const {bar, list, frames, tick, ctx, docListeners} = createScrollbarInputHarness();
+                const begin = () => bar.onStartY({button:0, clientY:20, cancelable:true, preventDefault(){}});
+                list.style.scrollSnapType = managed ? 'none' : 'y mandatory';
+                if (managed) list.dataset.virtualManagedSnap = 'true';
+                const initial = list.style.scrollSnapType;
+                let snaps = 0;
+                if (managed) list._scheduleVirtualRowSnap = () => snaps++;
+                begin(); bar.onEnd();
+                for (let i=0;i<frameCount;i++) tick();
+                if (action === '切替') {
+                    loadScript(ctx, 'js/ui_info.js');
+                    const info = Object.create(vm.runInContext('UIInfoManager.prototype', ctx));
+                    info.ui = {selectorList:list};
+                    list._listRenderCleanup = () => { assert.strictEqual(list.style.scrollSnapType, initial); };
+                    info._stopActiveListRendering();
+                } else if (action === 'DOM解放') {
+                    loadScript(ctx, 'js/selector_modal_view.js');
+                    const view = Object.create(ctx.SelectorModalView.prototype);
+                    view.getElements = () => ({listContainer:list});
+                    view.resetListRowFit = () => {};
+                    list.querySelectorAll = () => [];
+                    view.releaseListContent();
+                } else if (action === '破棄') {
+                    bar.destroy();
+                    assert.strictEqual(frames.size, 0, '破棄後の全予約');
+                } else if (action === '再ドラッグ') {
+                    begin(); tick(); tick();
+                    assert.strictEqual(list.style.scrollSnapType, 'none');
+                    bar.onEnd(); tick(); tick();
+                } else { tick(); tick(); }
+                assert.strictEqual(list.style.scrollSnapType, initial, action);
+                list.style.scrollSnapType = 'none';
+                tick(); tick();
+                assert.strictEqual(list.style.scrollSnapType, 'none', action+' 旧予約の書換なし');
+                assert.strictEqual(bar.isDraggingY, false);
+                assert.strictEqual(docListeners.size, 0);
+                assert.strictEqual(snaps, managed ? (action === '再ドラッグ' ? 2 : 1) : 0);
+                bar.destroy();
+                assert.strictEqual(frames.size, 0);
+            }
+        }
+    }
 });
 
 // r538: PC native editing menus must not be suppressed by a second global listener.
@@ -27171,7 +27333,7 @@ test('r551 月末が翌月へ進めた後のエンディング待機中に年月
     const ctx=createContext();loadScript(ctx,'js/turn_manager.js');
     const TurnManager=vm.runInContext('TurnManager',ctx);
     let starts=0;
-    const game={year:1560,month:12,phase:'game',ui:{},writeSystemDiagnostic:()=>{},
+    const game={bushos: [],year:1560,month:12,phase:'game',ui:{},writeSystemDiagnostic:()=>{},
         updateClanDisplayNames:()=>{},
         endingSystem:{checkEnding:()=>new Promise(resolve=>resume=resolve)},
         startMonth:()=>{starts++;}};
@@ -32895,7 +33057,7 @@ test('r650 命令武将選択の同勢力現役・調略対象の資格判定を
     const actorActions = [
         'employ_doer', 'diplomacy_doer', 'tribute_doer', 'rumor_doer', 'incite_doer',
         'sabotage_doer', 'kuko_doer', 'kunishu_incorporate_doer', 'headhunt_doer',
-        'assassinate_doer', 'investigate_deploy', 'war_deploy'
+        'assassinate_doer', 'war_deploy'
     ];
     const intrigueActions = ['rumor_target_busho', 'headhunt_target', 'assassinate_target'];
     const deployActions = [
@@ -35269,7 +35431,7 @@ test('独自スクロールバーは入力方式の切替後でも登録済み�
     registered.set('touchmove', touchHandler); // 先にtouch端末として作成された監視。
     const scrollbar = Object.create(Scrollbar.prototype);
     Object.assign(scrollbar, {
-        _destroyed: false, _savedScrollSnapType: null, _scrollSnapRestoreToken: 0,
+        _destroyed: false, _savedScrollSnapType: null, _snapRestoreFrameId: null, _updateFrameId: null,
         list, onListTouchMove: touchHandler, _detachDragListeners() {}
     });
     list.customScrollbar = scrollbar;
@@ -43344,12 +43506,18 @@ test('r843 生前家督譲渡は旧派閥主を新大名として確定後に一
 // r844: 実際の拠点キュー終了窓口を複数回経由しても月送りを二重確定しない。
 test('月末待機中のprocessTurn再入は同月のイベントと月送りを一度だけ実行する', async () => {
     const ctx = createContext({setTimeout, clearTimeout, Promise});
+    loadScript(ctx, 'js/constants.js');
     loadScript(ctx, 'js/turn_manager.js');
     const TurnManager = vm.runInContext('TurnManager', ctx);
     let releaseBefore;
     const beforeGate = new Promise(resolve => { releaseBefore = resolve; });
     let beforeCount = 0, endingCount = 0;
-    const game = {
+    const active = {clan: 1, status: 'active', clanTenureMonths: 0};
+    const unborn = {clan: 1, status: 'unborn', clanTenureMonths: 60};
+    const ronin = {clan: 0, status: 'ronin', clanTenureMonths: 0};
+    const dead = {clan: 1, status: 'dead', clanTenureMonths: 60};
+    const kunishu = {clan: 0, status: 'active', belongKunishuId: 1, clanTenureMonths: 0};
+    const game = { bushos: [active, unborn, ronin, dead, kunishu],
         phase: 'game', year: 1560, month: 1, currentIndex: 1, turnQueue: [{id: 10}],
         isProcessingAI: false, selectionMode: null, warManager: {state: {active: false}},
         ui: {waitForDialogs: async () => {}}, writeSystemDiagnostic() {},
@@ -43369,13 +43537,14 @@ test('月末待機中のprocessTurn再入は同月のイベントと月送りを
     assert.strictEqual(beforeCount, 1, '月末前イベントは一度だけ実行する');
     assert.strictEqual(endingCount, 1, '終了判定を繰り返さない');
     assert.strictEqual(game.month, 2, '1月から2月へ一度だけ進める');
+    assert.deepStrictEqual(game.bushos.map(b => b.clanTenureMonths), [1,60,0,60,0], '実際の月送りで現役大名家武将だけ1ヶ月加算');
 });
 
 test('月末再入の所有権はシナリオ世代別に隔離し古いfinallyで新ロックを消さない', async () => {
     const ctx = createContext(); loadScript(ctx, 'js/turn_manager.js');
     const TurnManager = vm.runInContext('TurnManager', ctx);
     const releases = [];
-    const game = {
+    const game = { bushos: [],
         phase: 'game', year: 1560, month: 1, ui: {}, writeSystemDiagnostic() {},
         eventManager: {processEvents(stage) {
             if (stage !== 'endMonth_before') return Promise.resolve();
@@ -43403,7 +43572,7 @@ test('月末処理で例外が発生しても実行権を解放し次の呼び�
     const ctx = createContext(); loadScript(ctx, 'js/turn_manager.js');
     const TurnManager = vm.runInContext('TurnManager', ctx);
     let attempts = 0;
-    const game = {
+    const game = { bushos: [],
         phase: 'game', year: 1560, month: 1, ui: {}, writeSystemDiagnostic() {},
         eventManager: {async processEvents(stage) {
             if (stage === 'endMonth_before' && ++attempts === 1) throw new Error('検証用一時障害');
@@ -43427,7 +43596,7 @@ test('r862 別タブへ操作権が移った月末処理は通知遅延中も翌
     let owner = true;
     const stages = [];
     let endingCalls = 0;
-    const game = {
+    const game = { bushos: [],
         phase: 'game', year: 1560, month: 1,
         tabSession: {isOwner() { return owner; }},
         ui: {waitForDialogs: async () => {}},
@@ -43452,7 +43621,7 @@ test('r862 別タブへ操作権が移った月末処理は通知遅延中も翌
     await tm.endMonth();
     assert.deepStrictEqual(stages, ['endMonth_before'], '旧タブの再実行も停止する');
     // 元のタブが正当に権利を持ったままの正常処理は従来どおり続く。
-    const currentGame = {
+    const currentGame = { bushos: [],
         phase: 'game', year: 1560, month: 1,
         tabSession: {isOwner: () => true},
         ui: {waitForDialogs: async () => {}},
@@ -47235,6 +47404,7 @@ for (const [folder, year, bushoId, scenarioLabel] of [
             year, month: 1, bushos: [b], princesses: [], playerClanId: 99999,
             getCastle: id => Number(id) === castle.id ? castle : null,
             getClan: () => null,
+            getBusho: id => Number(id) === b.id ? b : null,
             ui: { log() {}, showDialogAsync: async () => {} },
             historySystem: { record() {} },
             turnManager: { captureTurnFlowGeneration: () => 1, isTurnFlowGenerationCurrent: gen => gen === 1 }
@@ -47246,6 +47416,7 @@ for (const [folder, year, bushoId, scenarioLabel] of [
         assert.strictEqual(b.status, 'unborn', '年初再計算中は未登場のまま');
         await game.lifeSystem.checkBirth([]);
         assert.ok(['active', 'ronin'].includes(b.status), '年初で正しく登場した');
+        assert.strictEqual(b.clanTenureMonths, 0, '親不在の初登場は予定所属の60ヶ月を持ち越さない');
         const expected = Math.max(1, Number(b.baseLeadership) - (5 + (20 - age)));
         assert.strictEqual(b._leadership, expected, '既存の12歳補正を登場当年にも適用する');
         assert.deepStrictEqual(castle.samuraiIds, [bushoId], '在城名簿の追加は従来どおり1回');
@@ -47307,9 +47478,11 @@ function createEarlySuccessionAgeFixture(folder, leaderId, successorId) {
 
 test('SH-BUG-009 1560実データ伊達晴宗の子・政景の早期家督継承で当年能力補正が欠けない', () => {
     const f = createEarlySuccessionAgeFixture('1560_okehazama', 1074004, 1074013);
+    f.parent.clanTenureMonths = 360;
     // 大名・国主共通の本番配置窓口。本人の所属・活動確定直後に検証する。
     f.game.lifeSystem._placeSuccessionSuccessor(f.child, f.parent.clan, f.castle);
     assert.strictEqual(f.child.status, 'active');
+    assert.strictEqual(f.child.clanTenureMonths, (f.game.year - f.child.birthYear) * 12, '早期元服は父の在籍を年齢上限で継承');
     assert.strictEqual(f.child._leadership, f.expected);
     assert.deepStrictEqual(f.castle.samuraiIds, [f.parent.id, f.child.id]);
 });
@@ -47317,10 +47490,12 @@ test('SH-BUG-009 1560実データ伊達晴宗の子・政景の早期家督継�
 test('SH-BUG-009 1570実データ赤松義祐→則房の早期国主継承は当年能力補正を反映する', async () => {
     const f = createEarlySuccessionAgeFixture('1570_anegawa', 1040003, 1040004);
     f.parent.isCommander = true;
+    f.parent.clanTenureMonths = 17;
     f.child.isNotBorn = true; // 年初同期前の出生済み派生フラグが残っていても再計算する
     await f.game.lifeSystem.handleCommanderDeath(f.parent);
     assert.strictEqual(f.game.legions[0].commanderId, f.child.id, '国主席を継承');
     assert.strictEqual(f.child.status, 'active');
+    assert.strictEqual(f.child.clanTenureMonths, 17, '国主の早期元服継承では父の短い在籍を維持');
     assert.strictEqual(f.child._leadership, f.expected, '同じ年齢式を早期元服にも適用');
     assert.strictEqual(f.child.isNotBorn, false, '生年に基づく出生済みフラグを同期');
 });
@@ -47346,9 +47521,13 @@ test('SH-BUG-009 1560実データ百地正永→正西の諸勢力頭領継承�
 test('SH-BUG-009 通常の現役武将の継承では現在の能力値を勝手に再計算しない', () => {
     const f = createEarlySuccessionAgeFixture('1560_okehazama', 1074004, 1074013);
     f.child.status = 'active';
+    f.child.clanTenureMonths = 23;
+    f.child.achievementRemainder = 0.4;
     f.child._leadership = 77;
     f.game.lifeSystem._placeSuccessionSuccessor(f.child, f.parent.clan, f.castle);
     assert.strictEqual(f.child._leadership, 77, '未登場者の早期元服以外は元の挙動を維持');
+    assert.strictEqual(f.child.clanTenureMonths, 23);
+    assert.strictEqual(f.child.achievementRemainder, 0.4);
 });
 
 // SH-BUG-010: プレイヤーが実際の家督譲渡確認から実行した場合、
@@ -47735,7 +47914,7 @@ test('新規開始月だけAI配置換え・居城移転・軍団新設を抑制
 test('開始月の月末イベント完了まで抑制し、年越し・次月に解除する', async () => {
     const ctx=createContext({setTimeout,clearTimeout});loadScript(ctx,'js/turn_manager.js');
     const TM=vm.runInContext('TurnManager',ctx),observed=[];
-    const game={phase:'game',year:1560,month:12,writeSystemDiagnostic(){},updateClanDisplayNames(){},
+    const game={bushos: [],phase:'game',year:1560,month:12,writeSystemDiagnostic(){},updateClanDisplayNames(){},
         eventManager:{async processEvents(type){observed.push([type,game.turnManager.isInitialNewGameTurn()]);}},
         endingSystem:{async checkEnding(){return false;}},async startMonth(){observed.push(['next',game.turnManager.isInitialNewGameTurn()]);}};
     const tm=game.turnManager=new TM(game);tm.beginNewGameFirstTurn();await tm.endMonth();
@@ -50671,7 +50850,7 @@ test('捕虜解放3経路から保存・復元・月初まで城主の整合性�
         const person = row => new Busho({birthYear:1530,startYear:1545,endYear:1600,status:'active',loyalty:100,...row});
         const p = person({id:10,name:'捕虜',clan:2,castleId:1,isDaimyo:route==='daimyo',isCommander:commander,
             isCastellan:false,loyalty:20,charm:100,leadership:100,strength:100,politics:100,diplomacy:100,intelligence:100,
-            arrivalTurn:current-12,stayHistory:[]});
+            arrivalTurn:current-12,stayHistory:[],clanTenureMonths:37,achievementRemainder:0.625});
         const incumbent = person({id:11,name:'現城主',clan:2,castleId:2,isCastellan:true});
         const victor = person({id:99,name:'勝者',clan:1,castleId:1,isDaimyo:true,isCastellan:true});
         const lord = p.isDaimyo ? p : person({id:98,name:'帰還先の当主',clan:2,castleId:3,isDaimyo:true,isCastellan:true});
@@ -50715,6 +50894,8 @@ test('捕虜解放3経路から保存・復元・月初まで城主の整合性�
         assert.strictEqual(p.arrivalTurn,current,label);
         assert.strictEqual(p.stayHistory.length,0,label);
         assert.deepStrictEqual(Array.from(dest.samuraiIds),occupied?[11,10]:[10],label);
+        assert.strictEqual(p.clanTenureMonths,37,label+' 捕虜帰還で在籍維持');
+        assert.strictEqual(p.achievementRemainder,0.625,label+' 捕虜帰還で端数維持');
         assert.strictEqual(draws,(route==='ai'?2:0)+1,label+' 乱数消費');
         // 実際の保存データ生成・照合・ファイル暗号化往復・復元を経由する。
         const manager=new ctx.SaveManager(game);
@@ -50730,6 +50911,8 @@ test('捕虜解放3経路から保存・復元・月初まで城主の整合性�
             }
             const previousBusho=game.getBusho(10), previousCastle=game.getCastle(2);
             assert.strictEqual(await manager._restoreSaveDataObj(decoded),true,label+' 復元完了');
+            assert.strictEqual(game.getBusho(10).clanTenureMonths,37,label+' 在籍の保存復元');
+            assert.strictEqual(game.getBusho(10).achievementRemainder,0.625,label+' 端数の保存復元');
             assert.notStrictEqual(game.getBusho(10),previousBusho,label+' 武将を実モデルへ再展開');
             assert.notStrictEqual(game.getCastle(2),previousCastle,label+' 拠点を実モデルへ再展開');
             assert.strictEqual(game.getCastle(2).castellanId,shouldAppoint?10:11,label+' 復元後城主ID');
@@ -51677,6 +51860,212 @@ test('r1135 褒美・一括褒美・追放波及・国主任命の人物資格�
         }
     }
     assert.strictEqual(count,960);
+});
+
+test('確定時の在城参加資格は内政・城主任命・移動・輸送で固有の警告と再検証順を保つ', () => {
+    const ctx=createContext({addEventListener() {}, COMMAND_SPECS:{move:{targetType:'ally_other'},transport:{targetType:'ally_other'}}});
+    loadScript(ctx,'js/constants.js');loadScript(ctx,'js/game.js');loadScript(ctx,'js/command_system.js');
+    const GM=vm.runInContext('GameManager',ctx), Command=vm.runInContext('CommandSystem',ctx);
+    const modes=['local','appoint','move','transport'];
+    const messages={local:'参加する武将が現在の拠点で命令を実行できません。',appoint:'参加する武将が現在の拠点で命令を実行できません。',move:'移動する武将が現在の拠点で行動できません。',transport:'輸送を担当する武将が現在の拠点で行動できません。'};
+    const destinations={move:'移動先が現在の通行・所属条件を満たしていません。',transport:'輸送先が現在の輸送条件を満たしていません。'};
+    const cases=[[8],[7,8],[8,7],[7,'7'],[7,99],[],null];
+    const fixture=(b,scenario='normal')=>{
+        const origin={id:1,ownerClan:1,provinceId:1},target={id:2,ownerClan:scenario==='foreign'?2:1,provinceId:2};
+        const a={id:7,clan:1,castleId:1,status:'active',isActionDone:false};
+        const game=Object.create(GM.prototype),dialogs=[],reads=[];
+        Object.assign(game,{playerClanId:1,bushos:b?[a,b]:[a],castles:[origin,target],
+            getCurrentTurnCastle:()=>scenario==='noOrigin'?null:origin,
+            getProvince:()=>({statusEffects:scenario==='snow'?['heavySnow']:[]}),
+            mapGraph:{getConnectedOwnIdsForMove:()=>new Set(scenario==='disconnected'?[1]:[1,2])},
+            ui:{showDialog:(...args)=>dialogs.push(args)},
+            getBusho(id){reads.push(id);return GM.prototype.getBusho.call(this,id);}});
+        if(scenario==='foreignOrigin')origin.ownerClan=2;
+        if(scenario==='noTarget')game.castles=[origin];
+        return {command:new Command(game),dialogs,reads};
+    };
+    const invoke=(s,mode,ids)=>mode==='local'||mode==='appoint'
+        ?s.command._validateLocalCommandActors(ids,{allowDone:mode==='appoint'})
+        :s.command._validateTravelOrder(mode,ids,2);
+    let count=0;
+    for(const status of ['active','ronin','dead','unborn',null])for(const clan of [1,'1',2])for(const castleId of [1,'1',2])for(const done of [false,true])for(const ids of cases)for(const mode of modes){
+        const b=status===null?null:{id:8,clan,castleId,status,isActionDone:done};
+        const s=fixture(b),validB=status==='active'&&Number(clan)===1&&Number(castleId)===1&&(!done||mode==='appoint');
+        const valid=ids===cases[0]||ids===cases[1]||ids===cases[2]?validB:false;
+        const expectedReads=ids===cases[0]?[8]:ids===cases[1]?[7,8]:ids===cases[2]?(validB?[8,7]:[8]):ids===cases[4]?[7,99]:[];
+        assert.strictEqual(invoke(s,mode,ids),valid,`${mode} ${status} ${clan} ${castleId} ${done} ${ids}`);
+        assert.deepStrictEqual(s.reads,expectedReads);
+        assert.deepStrictEqual(s.dialogs,valid?[]:[[messages[mode],false]]);
+        count++;
+    }
+    assert.strictEqual(count,2520);
+    // 経路・所有者が先に失効している場合は、参加者の照会より前に警告する。
+    for(const scenario of ['noOrigin','foreignOrigin','noTarget','foreign','snow','disconnected'])for(const mode of ['move','transport']){
+        const s=fixture(null,scenario);
+        assert.strictEqual(invoke(s,mode,[99]),false);
+        assert.deepStrictEqual(s.reads,[]);assert.deepStrictEqual(s.dialogs,[[destinations[mode],false]]);
+    }
+    for(const scenario of ['noOrigin','foreignOrigin'])for(const mode of ['local','appoint']){
+        const s=fixture(null,scenario);assert.strictEqual(invoke(s,mode,[99]),false);
+        assert.deepStrictEqual(s.reads,[]);assert.deepStrictEqual(s.dialogs,[[messages[mode],false]]);
+    }
+});
+
+// r1137: 外交の他家拠点走査を共通化しても各命令の候補と照会順は独立に維持する。
+test('r1137 外交地図候補・駆虎呑狼の固有条件と順序を維持', () => {
+    const ctx = createContext();
+    for (const f of ['js/constants.js','js/command_catalog.js','js/command_system.js']) loadScript(ctx,f);
+    const Command = vm.runInContext('CommandSystem',ctx);
+    const statuses = [null,'普通','友好','敵対','同盟','支配','従属','和睦'];
+    const types = ['goodwill','alliance','dominate','subordinate','vassalage','truce','court_truce','break_alliance','marriage','kuko','kuko_target_b'];
+    let count=0;
+    for (const status of statuses) for (const adjacent of [false,true]) for (const prestige of [499,500])
+        for (const hasPrincess of [false,true]) for (const leaderAtHome of [false,true]) for (const sentiment of [99,100]) {
+        const castles=[{id:21,ownerClan:2},{id:10,ownerClan:'1'},{id:20,ownerClan:2},{id:30,ownerClan:'3'},{id:40,ownerClan:4},{id:90,ownerClan:0},{id:91,ownerClan:'0'}];
+        const leaders={1:{id:100,clan:1,castleId:10,status:'active',familyIds:[100]},2:{id:200,clan:2,castleId:leaderAtHome?'20':21,status:'active',familyIds:[200],courtRankIds:[]},3:{id:300,clan:3,castleId:30,status:'active',familyIds:[300],courtRankIds:[1]}};
+        const clans={1:{leaderId:100,daimyoPrestige:100,princessIds:hasPrincess?[1]:[]},2:{leaderId:200,daimyoPrestige:prestige},3:{leaderId:300,daimyoPrestige:500},4:{leaderId:400,daimyoPrestige:1000}};
+        const relations=[], leaderReads=[];
+        ctx.MapGraphService={isAdjacent:(a,b)=>adjacent && Number(b.ownerClan)===2};
+        const game={playerClanId:1,castles,tempKukoData:{clanAId:2},getCurrentTurnCastle:()=>castles[1],
+            getClanCastles:id=>castles.filter(c=>Number(c.ownerClan)===Number(id)),
+            getClanDaimyo:id=>{leaderReads.push(id);return leaders[id]||null;},
+            getRelation:(a,b)=>{relations.push(b);return Number(b)===2?(status===null?null:{status,sentiment}):Number(b)===3?{status:'敵対',sentiment:20}:null;},
+            getClan:id=>clans[id]||null,getPrincess:()=>({status:'unmarried',familyIds:[100]}),
+            getBusho:id=>Object.values(leaders).find(b=>b.id===id)||null,
+            getClanBushos:id=>leaders[id]?[leaders[id]]:[]};
+        const command=new Command(game);
+        const home=leaderAtHome?20:21;
+        for (const type of types) {
+            relations.length=0;leaderReads.length=0;
+            let expected=[];
+            if(type==='goodwill') expected=[...(status===null||sentiment<100?[home]:[]),30];
+            if(type==='alliance') expected=[...(status!=='同盟'?[home]:[]),30];
+            if(type==='dominate') expected=adjacent&&status!=='支配'?[home]:[];
+            if(type==='subordinate') expected=adjacent&&status!=='従属'?[home]:[];
+            if(type==='vassalage') expected=adjacent&&prestige>=500?[home]:[];
+            if(type==='truce'||type==='court_truce') expected=[...(status==='敵対'?[home]:[]),30];
+            if(type==='break_alliance') expected=['同盟','支配','従属'].includes(status)?[home]:[];
+            if(type==='marriage') expected=hasPrincess?[home,30]:[];
+            if(type==='kuko') expected=[home,30];
+            if(type==='kuko_target_b') expected=[30];
+            assert.deepStrictEqual(Array.from(command.getValidTargets(type)),expected,`${type}/${status}/${adjacent}/${prestige}/${hasPrincess}/${leaderAtHome}/${sentiment}`);
+            // 数値0と自家は共通除外。文字列0は従来の厳密比較を維持する。
+            assert.ok(relations.every(id=>id!==0&&Number(id)!==1));
+            assert.ok(leaderReads.every(id=>id!==0));
+            if(type==='goodwill'||type==='alliance'||type==='kuko'||type==='break_alliance'||type==='truce'||type==='court_truce')
+                assert.deepStrictEqual(relations,[2,2,'3',4,'0']);
+            count++;
+        }
+    }
+    assert.strictEqual(count,2816);
+});
+
+// カタログが生成する地図対象種別とCommandSystemの分岐が双方向に対応すること。
+// 駆虎呑狼の二段目はカタログ外の専用経路、援軍はswitchより前の専用経路。
+test('地図対象種別は現行コマンドカタログと専用選択経路に対応する', () => {
+    const ctx = createContext();
+    loadScript(ctx, 'js/command_catalog.js');
+    const specs = vm.runInContext('COMMAND_SPECS', ctx);
+    const source = fs.readFileSync(path.join(ROOT, 'js/command_system.js'), 'utf8');
+    const start = source.indexOf('    getValidTargets(type) {');
+    const end = source.indexOf('    startCommand(', start);
+    assert.ok(start >= 0 && end > start);
+    const method = source.slice(start, end);
+    const cases = Array.from(method.matchAll(/case '([^']+)':/g), m => m[1]);
+    const expected = new Set(Object.values(specs).filter(s => s.targetType).map(s => s.targetType));
+    assert.ok(Object.values(specs).filter(s => s.startMode === 'map_select').every(s => s.targetType));
+    assert.ok(method.includes("targetType = 'kuko_target_b'"));
+    assert.ok(source.includes("this.enterMapSelection('kuko_target_b')"));
+    expected.add('kuko_target_b');
+    assert.deepStrictEqual(cases.slice().sort(), Array.from(expected).sort());
+
+    // 地図ガイドと大名ラベル抑制も、現行命令または専用経路から到達できるモードだけを扱う。
+    const mapModes = new Set(Object.entries(specs).filter(([, spec]) => spec.startMode === 'map_select').map(([id]) => id));
+    for (const mode of ['kuko_target_b', 'atk_self_reinforcement', 'atk_ally_reinforcement',
+        'def_self_reinforcement', 'def_ally_reinforcement']) mapModes.add(mode);
+    const guide = source.slice(source.indexOf('    getSelectionGuideMessage() {'), source.indexOf('    resolveMapSelection('));
+    assert.deepStrictEqual(Array.from(guide.matchAll(/case '([^']+)':/g), m => m[1]).sort(), Array.from(mapModes).sort());
+    const map = read('js/ui_map.js');
+    const hiddenModes = map.match(/const hiddenModes = \[([\s\S]*?)\];/);
+    assert.ok(hiddenModes);
+    for (const [, mode] of hiddenModes[1].matchAll(/'([^']+)'/g)) {
+        assert.ok(mapModes.has(mode), `大名ラベル抑制の未使用モード: ${mode}`);
+    }
+});
+
+test('功績獲得補正は在籍と累積功績の両方を適用し役職だけ二乗する', () => {
+    const ctx = createContext();
+    loadScript(ctx, 'js/config.js'); loadScript(ctx, 'js/constants.js'); loadScript(ctx, 'js/personnel_rules.js');
+    const rules = ctx.PersonnelRules;
+    for (const tenure of [0, 12, 30, 59, 60, 120])
+        for (const total of [0, 999, 1000, 1250, 1500, 2000, 3000, 5000, 10000])
+            for (const base of [1, 3, 5, 7, 26, 44])
+                for (const role of [false, true]) {
+                    const b = {clan: 1, clanTenureMonths: tenure, achievementTotal: total, achievementRemainder: 0};
+                    const expected = base * (0.5 + Math.min(tenure, 60) / 120) * (500 / (500 + Math.max(0, total - 1000))) ** (role ? 2 : 1);
+                    const gained = rules.addAchievement(b, base, role);
+                    assert.strictEqual(b.achievementTotal, total + gained);
+                    assert.ok(Number.isInteger(gained) && gained >= 0);
+                    assert.ok(b.achievementRemainder >= 0 && b.achievementRemainder < 1);
+                    assert.ok(Math.abs(gained + b.achievementRemainder - expected) < 1e-8);
+                }
+    const b = {clan: 1, clanTenureMonths: 0, achievementTotal: 0, achievementRemainder: 0};
+    assert.strictEqual(rules.addAchievement(b, 1), 0);
+    assert.strictEqual(b.achievementRemainder, 0.5);
+    assert.strictEqual(rules.addAchievement(b, 1), 1);
+    assert.strictEqual(b.achievementRemainder, 0);
+    assert.strictEqual(rules.addAchievement(b, 0), 0);
+    const other = {clan: 0, belongKunishuId: 1, clanTenureMonths: 0, achievementTotal: 0};
+    assert.strictEqual(rules.addAchievement(other, 3), 3, '大名家に属さない人物には在籍補正をかけない');
+    const lord = {clan: 1, clanTenureMonths: 60, achievementTotal: 10000, isCastellan: true, isDaimyo: true};
+    for (let m = 0; m < 240; m++) rules.applyMonthlyRoleProgress(lord, false);
+    assert.ok(lord.achievementTotal > 10000 && lord.achievementTotal < 10010, '小数の役職功績も積み上がるが無条件の最低1を与えない');
+});
+
+test('在籍月数と功績端数は旧保存の初期値・所属変更・通常元服・年齢上限で正しく処理する', async () => {
+    const ctx = createContext({setTimeout});
+    for (const file of ['config','constants','personnel_rules','models','affiliation_system','life_system','save_manager']) loadScript(ctx, `js/${file}.js`);
+    const [Busho, Affiliation, Life] = vm.runInContext('[Busho, AffiliationSystem, LifeSystem]', ctx);
+    const make = (id, extra={}) => new Busho({id, name:`武将${id}`, clan:1, castleId:1, status:'active',
+        birthYear:1540, startYear:1555, endYear:1650, familyIds:[1], affinity:50, ...extra});
+    const old = make(1);
+    assert.strictEqual(old.clanTenureMonths,60); assert.strictEqual(old.achievementRemainder,0);
+    const father = make(2,{birthYear:1510,clanTenureMonths:240,achievementRemainder:0.75});
+    const relative = make(3,{clanTenureMonths:7,affinity:50});
+    const child = make(4,{birthYear:1555,startYear:1570,status:'unborn',realFatherId:2,affinity:50});
+    // 既存の元服先選択は年齢が近い一門を選ぶが、在籍は同家の実父を優先する。
+    father.familyIds = relative.familyIds = child.familyIds = [1];
+    const castle = {id:1,ownerClan:1,samuraiIds:[father.id,relative.id]};
+    const game={year:1570,month:1,bushos:[father,relative,child],princesses:[],playerClanId:99,
+        getBusho:id=>game.bushos.find(b=>b.id===Number(id)),getCastle:id=>Number(id)===1?castle:null,getClan:()=>null,
+        ui:{log(){},showDialogAsync:async()=>{}},historySystem:{record(){}}};
+    game.affiliationSystem = new Affiliation(game); game.lifeSystem = new Life(game);
+    await game.lifeSystem.checkBirth([]);
+    assert.strictEqual(child.clanTenureMonths,180,'元服は父の在籍を子の年齢上限まで引き継ぐ');
+    assert.strictEqual(child.achievementRemainder,0,'父の功績端数は継承しない');
+    game.affiliationSystem.setClanIdRaw(father,'1');
+    assert.strictEqual(father.clanTenureMonths,240); assert.strictEqual(father.achievementRemainder,0.75);
+    game.affiliationSystem.setClanIdRaw(father,2);
+    assert.strictEqual(father.clanTenureMonths,0); assert.strictEqual(father.achievementRemainder,0);
+    const manager = new ctx.SaveManager(game);
+    const saved = JSON.parse(JSON.stringify(manager._serializePersonForSave(child)));
+    const restored = new Busho(saved);
+    assert.strictEqual(restored.clanTenureMonths,180); assert.strictEqual(restored.achievementRemainder,0);
+    const fresh = make(5,{clanTenureMonths:0,achievementRemainder:0.5});
+    assert.strictEqual(new Busho(manager._serializePersonForSave(fresh)).clanTenureMonths,0);
+    assert.strictEqual(new Busho(manager._serializePersonForSave(fresh)).achievementRemainder,0.5);
+});
+
+// 功績獲得の正本を迂回する実加算を再導入しない。既存の相続と仮選挙補正は獲得ではない。
+test('功績の直接加算は相続・一時派閥評価・共通加算窓口に限定する', () => {
+    const paths = fs.readdirSync(path.join(ROOT,'js')).filter(f=>f.endsWith('.js')&&!f.endsWith('.min.js')).map(f=>'js/'+f);
+    paths.push(...fs.readdirSync(path.join(ROOT,'js/event')).filter(f=>f.endsWith('.js')).map(f=>'js/event/'+f));
+    const matches = paths.flatMap(file=>read(file).split('\n').filter(line=>/\bachievementTotal\s*(?:\+=|\+\+|=\s*[^;]+\+[^;]+;)/.test(line)).map(line=>[file,line.trim()]));
+    assert.deepStrictEqual(matches.sort(), [
+        ['js/independence_system.js','b.achievementTotal = (b.achievementTotal || 0) + 3000;'],
+        ['js/life_system.js','successor.achievementTotal = (successor.achievementTotal || 0) + meritTransfer;'],
+        ['js/personnel_rules.js','busho.achievementTotal = total + gain;']
+    ].sort());
 });
 
 Promise.all(pendingTests).then(() => {

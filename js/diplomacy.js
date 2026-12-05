@@ -2373,12 +2373,12 @@ class DiplomacyManager {
                 
                 msg = `${doer.name}の働きにより、${targetClanName}との関係が改善しました！`;
                 logMsg = `${doerClanName}が${targetClanName}に親善を行いました`;
-                doer.achievementTotal += Math.floor(doer.diplomacy * 0.2) + 10;
+                PersonnelRules.addAchievement(doer, Math.floor(doer.diplomacy * 0.2) + 10);
                 this.game.factionSystem.updateRecognition(doer, 15);
             } else {
                 msg = `${this.game.getClan(targetClanId).name}に親善の品を突き返されました……`;
                 this._recordDiplomacyHistory(`【外交】${doerClanName}の${targetClanName}への親善は受け入れられませんでした。`, [doer.clan, targetClanId]);
-                doer.achievementTotal += 5;
+                PersonnelRules.addAchievement(doer, 5);
                 this.game.factionSystem.updateRecognition(doer, 5);
             }
 
@@ -2412,7 +2412,7 @@ class DiplomacyManager {
                         ? `${doerClanName}が${targetClanName}との主従関係を解き、同盟を結びました`
                         : `${doerClanName}が${targetClanName}と同盟を結びました`;
                 }
-                doer.achievementTotal += Math.floor(doer.diplomacy * 0.2) + 10;
+                PersonnelRules.addAchievement(doer, Math.floor(doer.diplomacy * 0.2) + 10);
                 this.game.factionSystem.updateRecognition(doer, 30);
             } else {
                 this.updateSentiment(doer.clan, targetClanId, window.MainParams.Diplomacy.FailureSentiment.Alliance);
@@ -2425,7 +2425,7 @@ class DiplomacyManager {
                         : `【外交】${doerClanName}の${targetClanName}への同盟提案は成立しませんでした。`,
                     [doer.clan, targetClanId]
                 );
-                doer.achievementTotal += 5;
+                PersonnelRules.addAchievement(doer, 5);
                 this.game.factionSystem.updateRecognition(doer, 10);
             }
 
@@ -2494,7 +2494,7 @@ class DiplomacyManager {
                 );
                 if (!isPlayerInvolved) aiMsg = agreementHistory;
                 else logMsg = agreementHistory;
-                doer.achievementTotal += Math.floor(doer.diplomacy * 0.2) + 10;
+                PersonnelRules.addAchievement(doer, Math.floor(doer.diplomacy * 0.2) + 10);
                 this.game.factionSystem.updateRecognition(doer, 30);
 
                 doer.isActionDone = true;
@@ -2508,7 +2508,7 @@ class DiplomacyManager {
                     ? `条件が折り合わず、${this.game.getClan(targetClanId).name}への従属を断念しました。`
                     : `${this.game.getClan(targetClanId).name}に従属の願いを受け入れてもらえませんでした。`;
                 this._recordDiplomacyHistory(`【外交】${doerClanName}の${targetClanName}への従属願は成立しませんでした。`, [doer.clan, targetClanId]);
-                doer.achievementTotal += 5;
+                PersonnelRules.addAchievement(doer, 5);
                 this.game.factionSystem.updateRecognition(doer, 10);
                 
                 doer.isActionDone = true;
@@ -2567,7 +2567,7 @@ class DiplomacyManager {
                 if (!isPlayerInvolved) aiMsg = agreementHistory;
                 else logMsg = agreementHistory;
                 
-                doer.achievementTotal += Math.floor(doer.diplomacy * 0.2) + 10;
+                PersonnelRules.addAchievement(doer, Math.floor(doer.diplomacy * 0.2) + 10);
                 this.game.factionSystem.updateRecognition(doer, 30);
 
                 doer.isActionDone = true;
@@ -2581,7 +2581,7 @@ class DiplomacyManager {
                     ? `条件が折り合わず、${this.game.getClan(targetClanId).name}との和睦は決裂しました。`
                     : `${this.game.getClan(targetClanId).name}に和睦を拒まれました。`;
                 this._recordDiplomacyHistory(`【外交】${doerClanName}と${targetClanName}の和睦交渉は成立しませんでした。`, [doer.clan, targetClanId]);
-                doer.achievementTotal += 5;
+                PersonnelRules.addAchievement(doer, 5);
                 this.game.factionSystem.updateRecognition(doer, 10);
                 
                 doer.isActionDone = true;
@@ -2626,13 +2626,13 @@ class DiplomacyManager {
                 msg = `${this.game.getClan(targetClanId).name}を支配下に置くことに成功しました！`;
                 if (!isPlayerInvolved) aiMsg = `${doerClanName}が${targetClanName}を支配下に置きました！`;
                 else logMsg = `${doerClanName}が${targetClanName}を支配下に置きました`;
-                doer.achievementTotal += Math.floor(doer.diplomacy * 0.2) + 20;
+                PersonnelRules.addAchievement(doer, Math.floor(doer.diplomacy * 0.2) + 20);
                 this.game.factionSystem.updateRecognition(doer, 40);
             } else {
                 this.updateSentiment(doer.clan, targetClanId, window.MainParams.Diplomacy.FailureSentiment.Dominate);
                 msg = `支配の要求は拒否されました……`;
                 this._recordDiplomacyHistory(`【外交】${doerClanName}の${targetClanName}への降伏勧告は拒否されました。`, [doer.clan, targetClanId]);
-                doer.achievementTotal += 5;
+                PersonnelRules.addAchievement(doer, 5);
                 this.game.factionSystem.updateRecognition(doer, 10);
             }
         } else if (type === 'court_truce') {
@@ -3050,7 +3050,7 @@ class DiplomacyManager {
             if (isPlayer) this.applyMarriageData(princessId, targetBushoId, targetClanId, true);
             else this.applyMarriageLinkData(princessId, targetBushoId, doer.clan, targetClanId, { isMainWife: true, boostSentiment: true });
             doer.isActionDone = true;
-            doer.achievementTotal += Math.floor(doer.diplomacy * 0.2) + 20;
+            PersonnelRules.addAchievement(doer, Math.floor(doer.diplomacy * 0.2) + 20);
             this.game.factionSystem.updateRecognition(doer, 30);
             const msg = `${targetClan.name}と婚姻関係を結びました！\n${princess.name}は${targetBusho.name}の正室として迎えられました。`;
             const logMsg = `${doerClan.name}が${targetClan.name}と婚姻関係を結びました`;
@@ -3059,7 +3059,7 @@ class DiplomacyManager {
         } else {
             this.updateSentiment(doer.clan, targetClanId, window.MainParams.Diplomacy.FailureSentiment.Alliance);
             doer.isActionDone = true;
-            doer.achievementTotal += 5;
+            PersonnelRules.addAchievement(doer, 5);
             this.game.factionSystem.updateRecognition(doer, 10);
             const msg = `${targetClan.name}との婚姻交渉に失敗しました……`;
             this._recordDiplomacyHistory(`【外交】${doerClan.name}と${targetClan.name}の婚姻交渉は成立しませんでした。`, [doer.clan, targetClanId]);
