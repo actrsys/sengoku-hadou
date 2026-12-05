@@ -76,18 +76,9 @@ class CourtRankSystem {
         return this.ranks.find(r => r.id === id);
     }
 
-    // 武将が持っている官位の「威信ボーナス」の合計を計算して返します
+    // 威信は保有する最高官位1件だけを反映する。順位・同格の選択は共通窓口に委ねる。
     getBushoRankBonus(busho) {
-        if (!busho || !busho.courtRankIds) return 0;
-        
-        let bonus = 0;
-        busho.courtRankIds.forEach(id => {
-            const rank = this.getRankData(id);
-            if (rank) {
-                bonus += rank.gainPrestige;
-            }
-        });
-        return bonus;
+        return this.getHighestRankData(busho)?.gainPrestige ?? 0;
     }
 
     // 武将が持っている官位の中で、一番偉い（rankNoが小さい）官位データを返します。
@@ -207,8 +198,45 @@ class CourtRankSystem {
         return preferredRankIds;
     }
 
+    // 同家の大名、または所属軍団の現役国主が持つ下位官位だけを候補にする。
+    // 軍団番号は勢力内番号。拠点に同居しているだけの他家武将へは渡さない。
+    _collectTransferSources(busho, leader, getCastle) {
+        const sources = new Map();
+        const addDonor = donor => {
+            if (!donor || donor.id === busho.id || !window.BushoStatusRules.isActiveClanMember(donor, busho.clan)) return;
+            const highest = this.getHighestRankData(donor);
+            if (!highest) return;
+            for (const id of donor.courtRankIds) {
+                const rank = this.getRankData(id);
+                if (rank && rank.rankNo > highest.rankNo && id !== this.RANK_ID_SHOGUN && !this.RANK_IDS_CANDIDATE.includes(id)) {
+                    sources.set(id, donor);
+                }
+            }
+        };
+        addDonor(leader);
+        // 国主への譲渡は大名からのみ。一門・一般家臣は所属軍団の国主からも受けられる。
+        if (!busho.isCommander && this.game.getLegionByClanNo) {
+            const castle = getCastle();
+            if (castle && Number(castle.ownerClan) === Number(busho.clan) && Number(castle.legionId) > 0) {
+                const legion = this.game.getLegionByClanNo(busho.clan, castle.legionId);
+                const commander = legion && this.game.getBusho(legion.commanderId);
+                if (commander && commander.id !== leader.id) addDonor(commander);
+            }
+        }
+        return sources;
+    }
+
+    // 保有IDを一度に移動する。朝廷在庫の返還・消費は発生させない。
+    _transferRank(donor, recipient, rankId) {
+        const index = donor.courtRankIds.indexOf(rankId);
+        if (index < 0 || recipient.courtRankIds.includes(rankId) || this.availableRanks.includes(rankId)) return false;
+        donor.courtRankIds.splice(index, 1);
+        recipient.courtRankIds.push(rankId);
+        return true;
+    }
+
     // ★候補官位の中から領地などを考えて1つ選んで授与する共通の魔法
-    selectAndGrantRank(busho, candidates, ownedProvinces, messages) {
+    selectAndGrantRank(busho, candidates, ownedProvinces, messages, transferSources = null) {
         if (!candidates || candidates.length === 0) return null;
 
         // 候補の中で「一番偉い（rankNoが一番小さい）ランク」を見つけます
@@ -240,8 +268,11 @@ class CourtRankSystem {
 
         // 優先官位が選ばれなかった場合は、通常通りの選び方をします
         if (!selectedRank) {
+            // 史実優先を守り、同格では在庫を使わない再叙任を優先する。
+            const transferable = transferSources ? finalCandidates.filter(r => transferSources.has(r.id)) : [];
+            const selectable = transferable.length ? transferable : finalCandidates;
             // 領地と一致する「◯◯守」「◯◯介」を優先候補として探します
-            const priorityRanks = finalCandidates.filter(r => {
+            const priorityRanks = selectable.filter(r => {
                 const name = r.rankName2;
                 if (!name || name === "隠岐守" || name === "秋田城介") return false;
                 
@@ -255,15 +286,17 @@ class CourtRankSystem {
             if (priorityRanks.length > 0) {
                 selectedRank = priorityRanks[Math.floor(Math.random() * priorityRanks.length)];
             } else {
-                selectedRank = finalCandidates[Math.floor(Math.random() * finalCandidates.length)];
+                selectedRank = selectable[Math.floor(Math.random() * selectable.length)];
             }
         }
 
         // いよいよ官位を授与します！
-        if (this.grantRank(busho, selectedRank.id)) {
+        const donor = transferSources?.get(selectedRank.id);
+        const granted = donor ? this._transferRank(donor, busho, selectedRank.id) : this.grantRank(busho, selectedRank.id);
+        if (granted) {
             const rankFullName = selectedRank.rankName1 ? `${selectedRank.rankName1} ${selectedRank.rankName2}` : selectedRank.rankName2;
             
-            const msg = `朝廷より、${bushoName}が${rankFullName}に叙されました。`;
+            const msg = donor ? `${donor.fullName}の推挙により、${bushoName}が${rankFullName}に叙されました。` : `朝廷より、${bushoName}が${rankFullName}に叙されました。`;
             messages.push(msg);
             this.game.ui.log(`【叙任】${msg}`, { clanIds: Number(busho.clan) > 0 ? [busho.clan] : [], category: 'court', inferCurrentTurn: false });
             
@@ -274,7 +307,7 @@ class CourtRankSystem {
 
     // 大名・家臣の月次叙任候補を同じ条件で抽出する。
     // 在庫は直前の授与・返還で変わるため、資格を満たす官位がある抽出時だけSetを作る。
-    _collectPromotionCandidates(busho, currentRankNo, basePrestige, contribution, daimyoRankNo = null, meritMultiplier = GameConfig.Main.Court.CommanderFamilyMeritMultiplier) {
+    _collectPromotionCandidates(busho, currentRankNo, basePrestige, contribution, daimyoRankNo = null, meritMultiplier = GameConfig.Main.Court.CommanderFamilyMeritMultiplier, getTransferSources = null) {
         let available = null;
         const preferredRankIds = this.getPreferredRankIds(busho);
         return this.ranks.filter(r => {
@@ -287,7 +320,7 @@ class CourtRankSystem {
             }
             if (!(basePrestige >= r.necessaryPrestige && contribution >= (r.necessaryPrestige * GameConfig.Main.Court.ContributionRequirementMultiplier))) return false;
             if (!available) available = new Set(this.availableRanks);
-            return available.has(r.id);
+            return available.has(r.id) || (getTransferSources !== null && getTransferSources().has(r.id));
         });
     }
 
@@ -369,11 +402,22 @@ class CourtRankSystem {
                     group.sort((a, b) => (b.achievementTotal || 0) - (a.achievementTotal || 0));
                     for (const busho of group) {
                         const currentRank = this.getHighestRankData(busho)?.rankNo ?? 20;
-                        const candidates = this._collectPromotionCandidates(busho, currentRank, basePrestige, contribution, currentMaxRankNo, multiplier);
+                        // 資格を満たす在庫外候補があるときだけ譲渡元を調べる。選択まで同じ局所結果を使う。
+                        let castle;
+                        const getCastle = () => {
+                            if (castle === undefined) castle = (this.game.castles ? this.game.getCastle(busho.castleId) : null) || null;
+                            return castle;
+                        };
+                        let transferSources = null;
+                        const getTransferSources = () => {
+                            if (transferSources === null) transferSources = this._collectTransferSources(busho, leader, getCastle);
+                            return transferSources;
+                        };
+                        const candidates = this._collectPromotionCandidates(busho, currentRank, basePrestige, contribution, currentMaxRankNo, multiplier, getTransferSources);
                         if (candidates.length === 0) continue;
-                        const castle = this.game.castles ? this.game.getCastle(busho.castleId) : null;
-                        const provinces = castle?.province ? [castle.province.replace(/国$/, '')] : [];
-                        this.selectAndGrantRank(busho, candidates, provinces, messages);
+                        const province = getCastle()?.province;
+                        const provinces = province ? [province.replace(/国$/, '')] : [];
+                        this.selectAndGrantRank(busho, candidates, provinces, messages, transferSources);
                     }
                 });
             }

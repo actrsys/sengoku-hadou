@@ -1,3 +1,7 @@
+- [r1152 武田信玄・上杉謙信の顔画像差し替え](./r1152_shingen_kenshin_faceicons_2026-12-06.md)
+- [r1151 復元時の現行威信再計算・外交評価の独立監査](./r1151_restore_current_prestige_2026-12-06.md)
+- [r1150 最高官位のみの威信ボーナス・再叙任継続監査](./r1150_highest_court_rank_prestige_2026-12-06.md)
+- [r1149 下位官位の推挙・再叙任](./r1149_court_rank_reappointment_2026-12-06.md)
 - [r1148 官位授与対象拡大・朝廷貢献度の連続補正](./r1148_court_rank_and_contribution_2026-12-06.md)
 - [r1147 AI国主任命の最低基礎適性と解散後再任命](./r1147_ai_commander_minimum_ability_2026-12-06.md)
 - [r1146 国主死亡時の継承適性・軍団解散](./r1146_commander_succession_2026-12-06.md)

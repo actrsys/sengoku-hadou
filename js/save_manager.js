@@ -871,6 +871,9 @@ class SaveManager {
         if (!isRestoreFlowLatest()) return false;
         const courtRanks = commonData.courtRanks.map(row => new CourtRank(row));
         this.game.courtRankSystem.setRankData(courtRanks);
+        // 威信は保存値ではなく、復元済みの領国・当主・現行官位規則から再確定する。
+        // 旧計算の派生値をロード直後の臣従・外交判定へ持ち込まない。
+        this.game.updateAllClanPrestige();
 
         this.game.ui.showGameSurface();
         

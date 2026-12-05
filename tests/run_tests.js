@@ -6300,7 +6300,7 @@ test('指南書は公開・体感・非公開の境界を守り、命令口調�
     assert.ok(guide.includes('人口：金収入や徴兵できる兵のもとになる'));
     assert.ok(guide.includes('低い拠点では一揆が起こることもある'));
     assert.ok(guide.includes('人数の多い派閥は家中で存在感を持ちやすく'));
-    assert.ok(guide.includes('領国の規模や兵力、蓄え、当主の官位などを反映した勢力の存在感の目安'));
+    assert.ok(guide.includes('領国の規模や兵力、蓄え、当主が持つ最上位の官位などを反映した勢力の存在感の目安'));
     assert.ok(guide.includes('すべてを率直に話すとは限りません'));
     ['野望', '義理', '承認欲求', 'achievementTotal', 'LoyaltyChangeThreshold', 'Recognition'].forEach(hiddenWord => {
         assert.ok(!guide.includes(hiddenWord), `指南書に非公開情報 ${hiddenWord} を露出しない`);
@@ -50847,7 +50847,7 @@ test('捕虜解放3経路から保存・復元・月初まで城主の整合性�
     const ctx = createContext({WarManager: class WarManager {}, Math: math, TextEncoder, TextDecoder, Uint8Array,
         addEventListener(){}, setTimeout: callback => {timers.add(callback); return callback;}, clearTimeout: callback => timers.delete(callback)});
     for (const file of ['config','constants','models','family_system','data_manager','game','affiliation_system','faction_system',
-        'life_system','turn_manager','history_system','ai_operation','kunishu_system','courtRank_system','event_manager','save_manager','war_effort']) loadScript(ctx, `js/${file}.js`);
+        'life_system','turn_manager','history_system','ai_operation','kunishu_system','courtRank_system','event_manager','save_manager','war_effort','economy_rules','diplomacy']) loadScript(ctx, `js/${file}.js`);
     const {common,index} = getRuntimeData('1570_anegawa');
     ctx.ScenarioDefinitions.push(...index.scenarios);
     // ブラウザの画像・地図I/Oだけを隔離。保存照合・モデル展開・全城主更新・年齢更新・ターン寿命は実処理。
@@ -50893,6 +50893,7 @@ test('捕虜解放3経路から保存・復元・月初まで城主の整合性�
         game.aiOperationManager=new Operation(game);
         game.kunishuSystem=new Kunishu(game);
         game.courtRankSystem=new CourtRank(game);
+        game.diplomacyManager=new (vm.runInContext('DiplomacyManager',ctx))(game);
         war.game=game;war.state={oldDefLegionId:dest.legionId,defender:old};
         war._prisonerPhaseFlow={finishing:false};war._prisonerPhaseContext={skipWarCleanup:true,deferFactionUpdate:true};
         war._isPrisonerPhaseCurrent=()=>true;war._guardPrisonerPhaseCallback=f=>f;
@@ -52284,6 +52285,194 @@ test('朝廷の月次官位は国主・一門・一般家臣の倍率と順序�
     assert.deepStrictEqual(oldRank.courtRankIds,[90]);assert.strictEqual(court.availableRanks.includes(50),true);
     assert.strictEqual(new Set(bushos.flatMap(b=>b.courtRankIds)).size,bushos.flatMap(b=>b.courtRankIds).length);
     court.returnRank(60);clan.courtContribution=674;assert.strictEqual(court.processMonthlyPromotions().length,0);
+});
+
+
+// 再叙任は通常の月初審査を通し、在庫・保有者・軍団の正本を確認する。
+test('月次再叙任は大名→国主→同軍団家臣の連鎖を許し、功績・官位差・最高位・在庫を維持する',()=>{
+    const ctx=createContext();loadScript(ctx,'js/constants.js');loadScript(ctx,'js/courtRank_system.js');
+    const Court=vm.runInContext('CourtRankSystem',ctx);
+    const mk=(id,merit,extra={})=>({id,clan:2,status:'active',courtRankIds:[],achievementTotal:merit,fullName:'武将'+id,castleId:1,...extra});
+    const lord=mk(1,0,{isDaimyo:true,familyIds:[10],courtRankIds:[10,11,12,19,98]});
+    const commander=mk(2,200,{isCommander:true,castleId:2,courtRankIds:[16,18,99]});
+    const family=mk(3,30,{familyIds:[10]});
+    const direct=mk(4,1000), wrongLegion=mk(5,1000,{castleId:3}), otherClan=mk(6,1000,{clan:3,castleId:2});
+    const weak=mk(7,249,{castleId:2}), veteran=mk(8,250,{castleId:2}), second=mk(9,150,{castleId:2});
+    const unborn=mk(10,10000,{status:'unborn',castleId:2});
+    const foreignCastle=mk(11,10000,{castleId:4});
+    const bushos=[lord,commander,family,direct,wrongLegion,otherClan,weak,veteran,second,unborn,foreignCastle];
+    const castles=[{id:1,ownerClan:2,legionId:0},{id:2,ownerClan:2,legionId:1},{id:3,ownerClan:2,legionId:2},{id:4,ownerClan:3,legionId:1}];
+    const legions=[{id:91,clanId:2,legionNo:1,commanderId:2},{id:92,clanId:3,legionNo:1,commanderId:6}];
+    const clan={id:2,leaderId:1,basePrestige:100,courtContribution:450};
+    const game={clans:[clan],bushos,castles,getBusho:id=>bushos.find(b=>b.id===id),getClanBushos:()=>bushos,getCastle:id=>castles.find(c=>c.id===id),getLegionByClanNo:(c,n)=>legions.find(l=>l.clanId===c&&l.legionNo===n),ui:{log(){}}};
+    const rank=(id,rankNo,p)=>({id,rankNo,necessaryPrestige:p,rankName2:'官位'+id,gainPrestige:rankNo});
+    const court=new Court(game);court.setRankData([rank(10,10,100),rank(11,11,30),rank(12,12,100),rank(16,16,50),rank(18,18,30),rank(19,19,30),rank(98,19,0),rank(99,19,0)]);
+    const stock=Array.from(court.availableRanks);const owned=bushos.flatMap(b=>b.courtRankIds).sort((a,b)=>a-b);
+    const msgs=court.processMonthlyPromotions();
+    assert.strictEqual(msgs.length,4);
+    assert.deepStrictEqual(lord.courtRankIds,[10,11,98]); // 2段階差と特殊官位を維持
+    assert.deepStrictEqual(commander.courtRankIds,[99,12]); // 新官位を維持、旧官位2件を配下へ
+    assert.deepStrictEqual(family.courtRankIds,[19]);
+    assert.deepStrictEqual(veteran.courtRankIds,[16]);assert.deepStrictEqual(weak.courtRankIds,[18]);
+    for(const b of [direct,wrongLegion,otherClan,second,unborn,foreignCastle])assert.strictEqual(b.courtRankIds.length,0);
+    assert.ok(msgs.every(m=>m.includes('推挙により')));assert.deepStrictEqual(Array.from(court.availableRanks),stock);
+    assert.deepStrictEqual(bushos.flatMap(b=>b.courtRankIds).sort((a,b)=>a-b),owned);
+    assert.strictEqual(court.processMonthlyPromotions().length,0);
+    // 譲渡後の死亡返還は新保有者のIDだけを空きへ戻す。
+    for(const id of veteran.courtRankIds)court.returnRank(id);veteran.courtRankIds=[];veteran.status='dead';
+    assert.ok(court.availableRanks.includes(16));assert.ok(!commander.courtRankIds.includes(16));
+    // 功績249は官位16の閾値250未満。死者からの返還で資格を迂回しない。
+    for (const b of [direct,wrongLegion,foreignCastle]) b.achievementTotal=0;
+    assert.strictEqual(court.processMonthlyPromotions().length,0);
+    weak.achievementTotal=250;
+    assert.strictEqual(court.processMonthlyPromotions().length,1);
+    assert.deepStrictEqual(weak.courtRankIds,[18,16]);
+    assert.ok(!court.availableRanks.includes(16));
+});
+
+test('再叙任と在庫の同格競合では史実優先、再叙任、領国優先の順に選ぶ',()=>{
+    const ctx=createContext();loadScript(ctx,'js/constants.js');loadScript(ctx,'js/courtRank_system.js');
+    const Court=vm.runInContext('CourtRankSystem',ctx);
+    for(const preferred of [false,true]){
+        const lord={id:1,clan:2,isDaimyo:true,status:'active',courtRankIds:[10,12],fullName:'当主'};
+        const cmd={id:1401002,clan:2,isCommander:true,status:'active',courtRankIds:[],achievementTotal:100,castleId:1,fullName:'秀吉'};
+        const rank=(id,rankNo,name)=>({id,rankNo,necessaryPrestige:10,rankName2:name});
+        const castle={id:1,ownerClan:2,legionId:1,province:'筑前国'};
+        const game={bushos:[lord,cmd],clans:[{id:2,leaderId:1,basePrestige:10,courtContribution:45}],castles:[castle],getBusho:id=>id===1?lord:cmd,getClanBushos:()=>[lord,cmd],getCastle:()=>castle,ui:{log(){}}};
+        const court=new Court(game);court.setRankData([rank(10,10,'当主'),rank(12,12,'再叙任'),rank(preferred?169:170,12,'筑前守')]);
+        assert.strictEqual(court.processMonthlyPromotions().length,1);
+        assert.deepStrictEqual(cmd.courtRankIds,[preferred?169:12]);
+        assert.deepStrictEqual(lord.courtRankIds,preferred?[10,12]:[10]);
+        assert.deepStrictEqual(Array.from(court.availableRanks),preferred?[]:[170]);
+    }
+});
+
+test('再叙任でも最高位・同格・必要威信・貢献度・功績・現役国主席を迂回しない',()=>{
+    const ctx=createContext();loadScript(ctx,'js/constants.js');loadScript(ctx,'js/courtRank_system.js');
+    const Court=vm.runInContext('CourtRankSystem',ctx);
+    for(const [prestige,contribution,merit,seat,status,expected] of [[100,450,500,true,'active',true],[99,450,500,true,'active',false],[100,449,500,true,'active',false],[100,450,499,true,'active',false],[100,450,500,false,'active',false],[100,450,500,true,'dead',false]]){
+        const lord={id:1,clan:2,isDaimyo:true,status:'active',courtRankIds:[10],fullName:'当主'};
+        const cmd={id:2,clan:2,isCommander:true,status,courtRankIds:[12,13,14],achievementTotal:0,castleId:1,fullName:'国主'};
+        const b={id:3,clan:2,status:'active',courtRankIds:[],achievementTotal:merit,castleId:1,fullName:'家臣'};
+        const castle={id:1,ownerClan:2,legionId:1};const bushos=[lord,cmd,b];
+        const game={bushos,clans:[{id:2,leaderId:1,basePrestige:prestige,courtContribution:contribution}],castles:[castle],getBusho:id=>bushos.find(x=>x.id===id),getClanBushos:()=>bushos,getCastle:()=>castle,getLegionByClanNo:()=>seat?{commanderId:2}:undefined,ui:{log(){}}};
+        const court=new Court(game);court.setRankData([{id:10,rankNo:10,necessaryPrestige:100},{id:12,rankNo:12,necessaryPrestige:100},{id:13,rankNo:12,necessaryPrestige:100},{id:14,rankNo:14,necessaryPrestige:100}]);
+        // 死亡者の官位は正規死亡処理なら返還されるが、ここでは全在庫を別保持者が占めている状況を模擬。
+        if(status==='dead')court.availableRanks=[];
+        assert.strictEqual(court.processMonthlyPromotions().length,expected?1:0);
+        assert.deepStrictEqual(b.courtRankIds,expected?[14]:[]);
+        assert.deepStrictEqual(cmd.courtRankIds,expected?[12,13]:[12,13,14]);
+    }
+});
+
+// 官位威信は既存の最高官位照会に従い、下位再叙任で変動しない。
+test('官位威信は最高官位1件のみ・同格の選択と無官位は既存最高官位照会に従う',()=>{
+    const ctx=createContext();loadScript(ctx,'js/courtRank_system.js');
+    const Court=vm.runInContext('CourtRankSystem',ctx);
+    const court=new Court({});
+    const common=JSON.parse(zlib.inflateSync(fs.readFileSync(path.join(ROOT,'data/common.bin'))));
+    court.setRankData(common.courtRanks);
+    assert.strictEqual(court.getBushoRankBonus(null),0);
+    assert.strictEqual(court.getBushoRankBonus({courtRankIds:[]}),0);
+    for(const highest of common.courtRanks){
+        const lower=common.courtRanks.filter(r=>r.rankNo>highest.rankNo).map(r=>r.id);
+        const busho={courtRankIds:[...lower,highest.id]};
+        assert.strictEqual(court.getBushoRankBonus(busho),highest.gainPrestige);
+        busho.courtRankIds=[highest.id];
+        assert.strictEqual(court.getBushoRankBonus(busho),highest.gainPrestige);
+    }
+    // 同順位で異なる威信値の実マスター（左兵衛佐と参議）。
+    assert.strictEqual(court.getBushoRankBonus({courtRankIds:[63,25]}),390);
+    assert.strictEqual(court.getBushoRankBonus({courtRankIds:[25,63]}),520);
+    assert.strictEqual(court.getBushoRankBonus({courtRankIds:[63,1,25]}),3000);
+});
+
+test('月次再叙任の前後で大名家の威信は最高官位のみ・基礎威信は不変',()=>{
+    const ctx=createContext({addEventListener(){},EconomyRules:{calcExpectedGoldIncome:()=>0,calcBaseRiceIncome:()=>0,calcClanTradeIncome:()=>0}});
+    loadScript(ctx,'js/constants.js');loadScript(ctx,'js/courtRank_system.js');loadScript(ctx,'js/game.js');
+    const Court=vm.runInContext('CourtRankSystem',ctx), Game=vm.runInContext('GameManager',ctx);
+    const lord={id:1,clan:2,status:'active',isDaimyo:true,courtRankIds:[10,12],fullName:'大名'};
+    const retainer={id:2,clan:2,status:'active',achievementTotal:500,courtRankIds:[],fullName:'家臣'};
+    const clan={id:2,leaderId:1,courtContribution:450};
+    const castle={population:20000,soldiers:0,kokudaka:0,gold:0,rice:0};
+    const game=Object.create(Game.prototype);
+    Object.assign(game,{bushos:[lord,retainer],clans:[clan],getClan:()=>clan,getBusho:id=>id===1?lord:retainer,getClanCastles:()=>[castle],getClanBushos:()=>[lord,retainer],ui:{log(){}}});
+    const court=game.courtRankSystem=new Court(game);
+    court.setRankData([{id:10,rankNo:10,necessaryPrestige:100,gainPrestige:330},{id:12,rankNo:12,necessaryPrestige:100,gainPrestige:270}]);
+    game.updateClanPrestige(2);assert.strictEqual(clan.basePrestige,100);assert.strictEqual(clan.daimyoPrestige,430);
+    assert.strictEqual(court.processMonthlyPromotions().length,1);
+    assert.deepStrictEqual(lord.courtRankIds,[10]);assert.deepStrictEqual(retainer.courtRankIds,[12]);
+    game.updateClanPrestige(2);assert.strictEqual(clan.basePrestige,100);assert.strictEqual(clan.daimyoPrestige,430);
+    assert.strictEqual(court.availableRanks.length,0);
+    clan.leaderId=2;game.updateClanPrestige(2);assert.strictEqual(clan.daimyoPrestige,370);
+});
+
+// 現行保存形式4はゲーム版をまたいで復元される。旧官位合計の派生値を入力可能な状態へ公開しない。
+test('現行形式の復元は旧官位合計の威信を公開前に再計算し臣従・AI評価を一致させる', async () => {
+    const timers=new Set();
+    const ctx=createContext({TextEncoder,TextDecoder,Uint8Array,addEventListener(){},
+        setTimeout:callback=>{timers.add(callback);return callback;},clearTimeout:callback=>timers.delete(callback)});
+    for(const file of ['config','constants','models','family_system','data_manager','game','affiliation_system','faction_system',
+        'life_system','turn_manager','history_system','ai_operation','kunishu_system','courtRank_system','event_manager',
+        'save_manager','map_graph','economy_rules','diplomacy','ai','command_catalog']) loadScript(ctx,`js/${file}.js`);
+    const {common,index}=getRuntimeData('1570_anegawa');
+    ctx.ScenarioDefinitions.push(...index.scenarios);
+    // 地図・画像・タイマーだけを隔離し、モデル・保存照合・経済と威信・外交判定は製品を使用する。
+    ctx.DataManager.loadScenarioDefinitions=async()=>ctx.ScenarioDefinitions;
+    ctx.DataManager.getBaseMapDimensions=async()=>({width:1200,height:800});
+    ctx.DataManager.loadCastleSeedPoints=async()=>{};ctx.DataManager.loadProvinceMap=async()=>{};
+    ctx.DataManager.buildCastleTerritoryMap=async()=>{};ctx.DataManager.loadCommonData=async()=>common;
+    const [Manager,Busho,Castle,Clan,Affiliation,Faction,Life,Turn,History,Operation,Kunishu,Court,DM,AI,canVassalage]=vm.runInContext(
+        '[GameManager,Busho,Castle,Clan,AffiliationSystem,FactionSystem,LifeSystem,TurnManager,HistorySystem,AIOperationManager,KunishuSystem,CourtRankSystem,DiplomacyManager,AIEngine,CAN_EXECUTE_RULES.canVassalage]',ctx);
+    const high=common.courtRanks.find(r=>r.id===25),low=common.courtRanks.find(r=>r.id===249);
+    assert.ok(high.rankNo<low.rankNo);
+    // 5倍の手動臣従願、12倍のAI主従維持、それぞれの旧計算だけで越える境界と正常側。
+    for(const [ownBase,targetBase,expected5,expected12] of [[1000,4350,false,false],[400,4200,true,false],[1000,4500,true,false],[400,4350,true,true]]) {
+        for(const source of ['old','current','single','none']) {
+            const ids=source==='single'?[high.id]:source==='none'?[]:[high.id,low.id];
+            const people=[1,2,3].map(id=>new Busho({id,name:`武将${id}`,clan:id,castleId:id,isDaimyo:true,isCastellan:true,
+                birthYear:1530,startYear:1545,endYear:1600,status:'active',loyalty:100,courtRankIds:id===2?ids:[]}));
+            const castles=[1,2,3].map((id,i)=>new Castle({id,name:`拠点${id}`,ownerClan:id,legionId:0,castellanId:id,
+                population:[ownBase,targetBase,100][i]*200,adjacentCastleIds:id===1?[2]:id===2?[1]:[],samuraiIds:[id]}));
+            const clans=[1,2,3].map(id=>new Clan({id,leaderId:id,homeCastleId:id,courtContribution:1234.25}));
+            const expected=targetBase+(ids.length?high.gainPrestige:0);
+            const game=Object.assign(Object.create(Manager.prototype),{year:1570,month:6,gameStartYear:1570,gameStartMonth:5,
+                phase:'game',scenarioFolder:'1570_anegawa',playerClanId:1,bushos:people,castles,clans,princesses:[],provinces:[],legions:[],
+                mapWidth:1200,mapHeight:800,turnQueue:castles.slice(),currentIndex:0,flags:{},prepareGameAssets:async()=>{},processTurn(){},
+                ui:{showDialog(){},log(){},renderMap(){},updateLoadingProgress(){},clearWarLog(){},hideLoadingScreen(){},showCutin(){},
+                    showGameSurface(){assert.strictEqual(game.getClan(2).daimyoPrestige,expected,'画面公開前の威信');}}});
+            Busho.configureRuntime({getClanDaimyo:id=>game.getClanDaimyo(id)});
+            game.affiliationSystem=new Affiliation(game);game.factionSystem=new Faction(game);game.lifeSystem=new Life(game);
+            game.turnManager=new Turn(game);game.historySystem=new History(game);game.aiOperationManager=new Operation(game);
+            game.kunishuSystem=new Kunishu(game);game.courtRankSystem=new Court(game);game.diplomacyManager=new DM(game);game.aiEngine=new AI(game);
+            game.courtRankSystem.setRankData(common.courtRanks);
+            Object.assign(game.getRelation(1,2),{status:'従属',sentiment:100,subordinateMonths:20});
+            Object.assign(game.getRelation(2,1),{status:'支配',sentiment:100,subordinateMonths:20});
+            game.updateAllClanPrestige();
+            assert.strictEqual(clans[1].daimyoPrestige,expected);
+            // r1149の保有官位加算式で保存された派生値を再現し、通常の保存・暗号化・復元を通す。
+            if(source==='old') clans[1].daimyoPrestige=targetBase+ids.reduce((sum,id)=>sum+game.courtRankSystem.getRankData(id).gainPrestige,0);
+            const manager=new ctx.SaveManager(game),saved=await manager._createSaveDataObj({includeThumbnail:false});
+            assert.strictEqual(manager._validateSaveDataStructure(saved),true);
+            const decoded=manager._decryptData(manager._encryptData(saved));
+            assert.strictEqual(await manager._restoreSaveDataObj(decoded),true);
+            assert.strictEqual(game.getClan(2).basePrestige,targetBase);
+            assert.strictEqual(game.getClan(2).daimyoPrestige,expected);
+            const can5=ids.length?expected5:targetBase>=ownBase*5;
+            const can12=ids.length?expected12:targetBase>=ownBase*12;
+            assert.strictEqual(canVassalage(game),can5);
+            assert.strictEqual(ctx.DiplomacyRules.getVassalageProgress(game.getRelation(1,2),game.getClan(1).daimyoPrestige,game.getClan(2).daimyoPrestige),can12?20:null);
+            assert.strictEqual(game.diplomacyManager.getAIVassalageRestraint(1,2),can12?24:0);
+            assert.strictEqual(game.diplomacyManager.getAIVassalageRestraint(2,1),can12?24:0);
+            assert.strictEqual(game.aiEngine.getClanPrestige(2),expected);
+            assert.deepStrictEqual(Array.from(game.getBusho(2).courtRankIds),ids);
+            assert.strictEqual(game.getClan(2).courtContribution,1234.25);
+            assert.strictEqual(game.getCastle(2).population,targetBase*200);
+            assert.strictEqual(game.getCastle(2).gold,0);
+            for(const id of ids) assert.ok(!game.courtRankSystem.availableRanks.includes(id));
+            for(const callback of timers){timers.delete(callback);callback();}
+        }
+    }
 });
 
 Promise.all(pendingTests).then(() => {
