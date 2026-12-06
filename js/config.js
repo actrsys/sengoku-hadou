@@ -10,7 +10,7 @@
  */
 window.GameConfig = {
     Meta: {
-        Version: 'r1161'
+        Version: 'r1165'
     },
 
     Ending: {
@@ -269,10 +269,7 @@ window.GameConfig = {
             MaxTrainingNormal: 100,
             // 拠点UIの訓練ゲージを満タンとして扱う基準。数値表示自体は実値（最大120）を表示する。
             MaxTrainingGauge: 100,
-            WarMaxRounds: 15,
-            DamageSoldierPower: 0.05,
-            WallDefenseEffect: 0.5,
-            DamageFluctuation: 0.2
+            WarMaxRounds: 15
         },
         TroopAllocation: {
             // 1武将が率いる1部隊の兵数上限。出撃軍全体は選択武将数×この値まで。
@@ -318,20 +315,7 @@ window.GameConfig = {
             RicePerSoldier: 1
         },
         War: {
-            ChargeMultiplier: 1.5,
-            ChargeRisk: 1.8,
-            ChargeSoldierDmgRate: 1.0,
-            ChargeWallDmgRate: 0.1,
-            BowMultiplier: 0.6,
-            BowRisk: 0.5,
             SiegeSoldierScaling: { Threshold: 3000, Exponent: 0.35 },
-            SiegeMultiplier: 1.0,
-            SiegeWallRate: 0.5,
-            SiegeRisk: 10.0,
-            DefChargeMultiplier: 1.2,
-            DefChargeRisk: 2.0,
-            DefBowMultiplier: 0.5,
-            CounterAtkPowerFactor: 0.05,
             FireSuccessBase: 0.25,
             FireDamageFactor: 0.8,
             ShortWarTurnLimit: 5,
@@ -345,11 +329,6 @@ window.GameConfig = {
             RiceConsumptionAtk: 0.05,
             BaseStat: 30,
             SubGeneralFactor: 0.2,
-            MinDamage: 50,
-            StatsLdrWeight: 1.2,
-            StatsStrWeight: 0.3,
-            StatsIntWeight: 0.5,
-            MoraleBase: 50,
             WinStatIncrease: 5,
             CaptureChanceBase: 0.7,
             CaptureStrFactor: 0.002,

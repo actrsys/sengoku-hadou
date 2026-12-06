@@ -6,6 +6,15 @@
 
 
 class WarSystem {
+    // AI防衛の迎撃判断・他勢力援軍の評価で使用する智謀誤差幅。
+    // 評価者選出・乱数消費・誤差の適用方法はそれぞれ従来の担当に残す。
+    static calcDefenseEstimateErrorRange(intelligence) {
+        if (intelligence >= 95) return 0.01;
+        if (intelligence >= 50) return 0.15 - ((intelligence - 50) * (0.14 / 45));
+        if (intelligence > 5) return 0.60 - ((intelligence - 5) * 0.01);
+        return 0.60;
+    }
+
     // 攻城戦の兵数項。攻守・本隊・援軍で共通、各部隊の現在兵数を使用する。
     static calcSiegeSoldierPower(soldiers) {
         const { Threshold, Exponent } = window.WarParams.War.SiegeSoldierScaling;
@@ -28,7 +37,7 @@ class WarSystem {
     }
 
     static calcUnitStats(bushos) { 
-        const W = window.WarParams.War; const M = window.WarParams.Military; const baseStat = W.BaseStat;
+        const W = window.WarParams.War; const baseStat = W.BaseStat;
         if (!bushos || bushos.length === 0) return { ldr:baseStat, str:baseStat, int:baseStat, charm:baseStat, loyaltyBonus:0 }; 
         const leader = bushos[0]; const subs = bushos.slice(1); 
         let totalLdr = leader.leadership; let totalStr = leader.strength; let totalInt = leader.intelligence; 
@@ -45,42 +54,6 @@ class WarSystem {
             charm: leader.charm,
             loyaltyBonus: WarSystem.calcGroupLoyaltyBattleBonus(leader, subs, subFactor)
         }; 
-    }
-
-    static calcWarDamage(atkStats, defStats, atkSoldiers, defSoldiers, defWall, atkMorale, defTraining, type) {
-        const M = window.WarParams.Military; const W = window.WarParams.War;
-        const fluctuation = M.DamageFluctuation;
-        const rand = 1.0 - fluctuation + (Math.random() * fluctuation * 2);
-        const moraleBonus = (atkMorale - W.MoraleBase) / 100; 
-        const trainingBonus = (defTraining - W.MoraleBase) / 100;
-        
-        const atkPower = ((atkStats.ldr * W.StatsLdrWeight) + (atkStats.str * W.StatsStrWeight) + (atkStats.loyaltyBonus || 0) + (atkSoldiers * M.DamageSoldierPower)) * (1.0 + moraleBonus);
-        const defPower = ((defStats.ldr * 1.0) + (defStats.int * W.StatsIntWeight) + (defStats.loyaltyBonus || 0) + (defWall * M.WallDefenseEffect) + (defSoldiers * M.DamageSoldierPower)) * (1.0 + trainingBonus);
-        
-        let multiplier = 1.0, soldierRate = 1.0, wallRate = 0.0, counterRisk = 1.0;
-        switch(type) {
-            case 'bow': multiplier = W.BowMultiplier; wallRate = 0.0; counterRisk = W.BowRisk; break;
-            case 'siege': multiplier = W.SiegeMultiplier; soldierRate = 0.05; wallRate = W.SiegeWallRate; counterRisk = W.SiegeRisk; break;
-            case 'charge': multiplier = W.ChargeMultiplier; soldierRate = W.ChargeSoldierDmgRate; wallRate = W.ChargeWallDmgRate; counterRisk = W.ChargeRisk; break;
-            case 'def_bow': multiplier = W.DefBowMultiplier; wallRate = 0.0; break;
-            case 'def_attack': multiplier = 0.0; wallRate = 0.0; break; 
-            case 'def_charge': multiplier = W.DefChargeMultiplier; wallRate = 0.0; counterRisk = W.DefChargeRisk; break; 
-        }
-        
-        const ratio = atkPower / (atkPower + defPower);
-        let baseDmg = Math.max(W.MinDamage, atkPower * ratio * multiplier * rand);
-        
-        let counterDmg = 0;
-        if (counterRisk > 0 && type !== 'def_attack') {
-            const opponentPower = type.startsWith('def_') ? atkPower : defPower;
-            counterDmg = Math.floor(opponentPower * W.CounterAtkPowerFactor * counterRisk);
-        }
-        
-        return { 
-            soldierDmg: Math.floor(baseDmg * soldierRate), 
-            wallDmg: Math.floor(baseDmg * wallRate * 0.5), 
-            counterDmg: counterDmg 
-        };
     }
 
     static calcFire(atkBusho, defBusho) {

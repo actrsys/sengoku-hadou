@@ -372,14 +372,7 @@ class AIEngine {
             }
 
             // ★追加：城主の智謀によって、城の状況を「十分足りている」と高めに見誤る魔法です！
-            let maxErrorEmg = 0;
-            if (castellan.intelligence <= 50) {
-                maxErrorEmg = 0.3; // 智謀50以下で最大30%の誤差
-            } else if (castellan.intelligence >= 95) {
-                maxErrorEmg = 0;   // 智謀95以上で誤差なし
-            } else {
-                maxErrorEmg = 0.3 * (95 - castellan.intelligence) / 45; // 51〜94の間は線形で減らす
-            }
+            const maxErrorEmg = GameMath.calcOfficerEstimateErrorRange(castellan.intelligence, 0.3);
             
             // サイコロを振って「勘違いして高く見積もる」分を計算します
             const errDefenseEmg = castle.maxDefense * (Math.random() * maxErrorEmg);
@@ -802,8 +795,8 @@ class AIEngine {
                 const trueEnemyPower = this.getClanPrestige(clanId);
                 
                 // ★智謀によって敵の威信を見誤る魔法（智謀95以上ならほぼ正確！）
-                const errorRange = this._getAttackEstimateErrorRange(evaluatorInt);
-                const errorRate = 1.0 + (Math.random() - 0.5) * 2 * errorRange;
+                const errorRange = GameMath.calcStrategicEstimateErrorRange(evaluatorInt);
+                const errorRate = GameMath.calcEstimateErrorRate(Math.random(), errorRange);
                 const perceivedEnemyPower = trueEnemyPower * errorRate;
                 
                 // 見積もった威信で倍率を計算します
@@ -903,8 +896,8 @@ class AIEngine {
                 // 対象拠点ごとの乱数呼び出し回数・順序は従来の全国走査と同じままにする。
                 myClanCastles.forEach(c => {
                     if (c.ownerClan === myCastle.ownerClan && c.id !== myCastle.id && c.soldiers >= 1000) {
-                        const errorRange = this._getAttackEstimateErrorRange(myGeneral.intelligence);
-                        const errorRate = 1.0 + (Math.random() - 0.5) * 2 * errorRange;
+                        const errorRange = GameMath.calcStrategicEstimateErrorRange(myGeneral.intelligence);
+                        const errorRate = GameMath.calcEstimateErrorRate(Math.random(), errorRange);
                         myReinfPower += (c.soldiers * window.WarParams.Reinforcement.SelfSoldierRatio) * errorRate;
                     }
                 });
@@ -991,8 +984,8 @@ class AIEngine {
             
             // 知略が低いほど、敵の数を見誤る（誤差が出る）計算
             const int = myGeneral.intelligence;
-            const errorRange = this._getAttackEstimateErrorRange(int);
-            const errorRate = 1.0 + (Math.random() - 0.5) * 2 * errorRange;
+            const errorRange = GameMath.calcStrategicEstimateErrorRange(int);
+            const errorRate = GameMath.calcEstimateErrorRate(Math.random(), errorRange);
 
             // =========================================================================
             // ★新規追加：自分と相手、それぞれの「呼べそうな援軍の数」を見積もります！
@@ -1376,11 +1369,6 @@ class AIEngine {
         return prob * diffMulti;
     }
 
-    // 攻撃候補・周辺威信の概算だけに使う誤差幅。乱数は各呼出元で従来どおり消費する。
-    _getAttackEstimateErrorRange(intelligence) {
-        return Math.min(0.3, Math.max(0, (100 - intelligence) / 100 * 0.3));
-    }
-
     // 攻撃評価上の概算資格。実際の援軍承諾・出撃資格とは別の判断である。
     _canEstimateAlliedReinforcement(sideRelation, opponentRelation) {
         if (!sideRelation || !this.game.diplomacyManager.isNonAggression(sideRelation.status) || !(sideRelation.sentiment >= 50)) return false;
@@ -1391,19 +1379,10 @@ class AIEngine {
     }
 
     // 通常出陣・諸勢力鎮圧で同じAI武将評価、足切り、航海士選定を使う。
-    // 個別の開戦準備・指名総大将・兵数正規化は呼出元の従来経路に残す。
+    // 指名総大将と出撃資源の確定は共通の出撃準備へ、個別の開戦は各呼出元へ委ねる。
     _selectAttackBushos(bushos, general, checkSeaRoute) {
         // 1. 城主(general)の智謀によって、どれくらい戦闘力を見誤るか（誤差）を決めます
-        let evaluatorInt = general.intelligence;
-        let maxError = 0;
-        if (evaluatorInt <= 50) {
-            maxError = 0.2; // 智謀50以下なら最大2割（±20%）見誤る
-        } else if (evaluatorInt >= 95) {
-            maxError = 0;   // 智謀95以上なら正確（誤差なし）
-        } else {
-            // 智謀51〜94の間は、グラフの一直線のように少しずつ誤差が減っていきます
-            maxError = 0.2 * (95 - evaluatorInt) / 45;
-        }
+        const maxError = GameMath.calcOfficerEstimateErrorRange(general.intelligence, 0.2);
 
         // 2. 各武将の戦闘力を見積もります
         const evaluatedBushos = bushos.map(b => {
@@ -1416,7 +1395,7 @@ class AIEngine {
             // 評価者本人には誤差を適用しない。
             if (b.id !== general.id) {
                 // 誤差のサイコロを振ります（1.0を中心に、-maxError から +maxError まで揺れます）
-                const errorRate = 1.0 + (Math.random() - 0.5) * 2 * maxError;
+                const errorRate = GameMath.calcEstimateErrorRate(Math.random(), maxError);
                 // 城主が「このくらい強いだろう」と思い込んでいる戦闘力
                 perceivedPower = truePower * errorRate;
             }
@@ -1469,80 +1448,56 @@ class AIEngine {
         return sorted.slice(0, 5);
     }
 
-    // ★変更：一番最後に「operation = null」を追加して、作戦のメモを受け取れるようにします
-    executeAttack(source, target, general, sendSoldiers, sendRice, operation = null) {
+    // 通常出陣・諸勢力鎮圧の出撃時点の武将・兵数・兵糧・装備を一度だけ確定する。
+    // 史実指名は通常出陣だけが渡し、海路照会は武将評価後の既存順序を維持する。
+    _prepareAttackDispatch(source, general, sendSoldiers, sendRice, checkSeaRoute, designatedCommanderId = null) {
         if (sendSoldiers <= 0 || sendRice <= 0) {
             this.game.finishTurn();
-            return;
+            return null;
         }
-        
-        // 城にいる武将（自勢力で活動中の武将）を集めます
-        const bushos = this._getAttackEligibleBushos(source);
-        
-        let sorted = this._selectAttackBushos(bushos, general, () =>
-            MapGraphService.isSeaRoute(this.game, source, target, source.ownerClan));
 
-        // ★追加：イベント作戦で「絶対にこの人を大将にする！」と指名されていたら、一番前にねじ込みます
-        if (operation && operation.designatedCommanderId) {
-            const commander = bushos.find(b => b.id === operation.designatedCommanderId);
+        const bushos = this._getAttackEligibleBushos(source);
+        let sorted = this._selectAttackBushos(bushos, general, checkSeaRoute);
+        if (designatedCommanderId) {
+            const commander = bushos.find(b => b.id === designatedCommanderId);
             if (commander) {
-                // すでにリストに入っていれば一度取り除いてから、先頭（0番目）に割り込ませます
-                sorted = sorted.filter(b => b.id !== operation.designatedCommanderId);
+                sorted = sorted.filter(b => b.id !== designatedCommanderId);
                 sorted.unshift(commander);
-                
-                // もし割り込ませた結果、5人を超えてしまったら最後尾の人を外します
-                if (sorted.length > 5) {
-                    sorted = sorted.slice(0, 5);
-                }
+                sorted = sorted.slice(0, 5);
             }
         }
 
-        // 選んだ武将数で実際に率いられる兵数へ正規化する。上限値は共通Serviceだけを見る。
+        // 作戦立案後の援軍派遣・資源消費を反映し、配分上限は既存Serviceへ委譲する。
         sendSoldiers = TroopAllocationService.clampArmySoldiers(sendSoldiers, sorted, source.soldiers);
         sendRice = this._clampDispatchRice(sendRice, source);
-        // 作戦策定から実行までに出撃元の兵が援軍などで減る場合がある。
-        // 在庫再正規化で0人となった軍勢を開戦準備へ渡さず、AIターンを正常に終了する。
         if (sendSoldiers <= 0 || sendRice <= 0) {
             this.game.finishTurn();
-            return;
+            return null;
         }
 
-        // 援軍を探す処理へバトンタッチします
         const sendHorses = (source.horses || 0) < sendSoldiers * 0.2 ? 0 : (source.horses || 0);
         const sendGuns = (source.guns || 0) < sendSoldiers * 0.2 ? 0 : (source.guns || 0);
-        this.game.warPreparationController.checkReinforcementAndStartWar(source, target.id, sorted, sendSoldiers, sendRice, sendHorses, sendGuns);
-        
-        // （「待つ魔法」は消しました！あとはwar.jsが最後までやってくれます）
+        return { sorted, sendSoldiers, sendRice, sendHorses, sendGuns };
+    }
+
+    executeAttack(source, target, general, sendSoldiers, sendRice, operation = null) {
+        const dispatch = this._prepareAttackDispatch(source, general, sendSoldiers, sendRice, () =>
+            MapGraphService.isSeaRoute(this.game, source, target, source.ownerClan), operation?.designatedCommanderId);
+        if (!dispatch) return;
+        this.game.warPreparationController.checkReinforcementAndStartWar(source, target.id, dispatch.sorted,
+            dispatch.sendSoldiers, dispatch.sendRice, dispatch.sendHorses, dispatch.sendGuns);
     }
 
     executeKunishuSubjugateAI(sourceCastle, kunishu, general, sendSoldiers, sendRice) {
-        if (sendSoldiers <= 0 || sendRice <= 0) {
-            this.game.finishTurn();
-            return;
-        }
-        
-        const bushos = this._getAttackEligibleBushos(sourceCastle);
-        
-        const sorted = this._selectAttackBushos(bushos, general, () => {
+        const dispatch = this._prepareAttackDispatch(sourceCastle, general, sendSoldiers, sendRice, () => {
             const targetCastle = this.game.getCastle(kunishu.castleId);
             return targetCastle ? MapGraphService.isSeaRoute(this.game, sourceCastle, targetCastle, sourceCastle.ownerClan) : false;
         });
-        sendSoldiers = TroopAllocationService.clampArmySoldiers(sendSoldiers, sorted, sourceCastle.soldiers);
-        sendRice = this._clampDispatchRice(sendRice, sourceCastle);
-        // 諸勢力鎮圧も通常出陣と同じ出撃時点の兵力上限を使う。
-        // 0人軍の鎮圧開始を避け、現在のAIターンをそこで終了する。
-        if (sendSoldiers <= 0 || sendRice <= 0) {
-            this.game.finishTurn();
-            return;
-        }
-
-        const sendHorses = (sourceCastle.horses || 0) < sendSoldiers * 0.2 ? 0 : (sourceCastle.horses || 0);
-        const sendGuns = (sourceCastle.guns || 0) < sendSoldiers * 0.2 ? 0 : (sourceCastle.guns || 0);
-        
-        // ★ kunishuSystem（諸勢力の専門部署）の executeKunishuSubjugate を呼び出します！
-        this.game.kunishuSystem.executeKunishuSubjugate(sourceCastle, Number(kunishu.castleId), sorted.map(b => b.id), sendSoldiers, sendRice, sendHorses, sendGuns, kunishu);
+        if (!dispatch) return;
+        this.game.kunishuSystem.executeKunishuSubjugate(sourceCastle, Number(kunishu.castleId), dispatch.sorted.map(b => b.id),
+            dispatch.sendSoldiers, dispatch.sendRice, dispatch.sendHorses, dispatch.sendGuns, kunishu);
     }
-    
+
     getInternalActionLimit(castle, maxActions) {
         // 委任を含む自家は常に従来どおり。観戦時は自家がないため全勢力が対象。
         if (Number(castle.ownerClan) === Number(this.game.playerClanId) || maxActions <= 0) return maxActions;
@@ -1738,14 +1693,7 @@ class AIEngine {
             const canTrade = tradeCount < 5;
 
             // ★追加：城主の智謀によって、城の状況を「十分足りている」と高めに見誤る魔法です！
-            let maxError = 0;
-            if (castellan.intelligence <= 50) {
-                maxError = 0.3; // 智謀50以下で最大30%の誤差
-            } else if (castellan.intelligence >= 95) {
-                maxError = 0;   // 智謀95以上で誤差なし
-            } else {
-                maxError = 0.3 * (95 - castellan.intelligence) / 45; // 51〜94の間は線形で減らす
-            }
+            const maxError = GameMath.calcOfficerEstimateErrorRange(castellan.intelligence, 0.3);
             
             // サイコロを振って「勘違いして高く見積もる」分を計算します
             const errDefense = castle.maxDefense * (Math.random() * maxError);
@@ -2456,16 +2404,7 @@ class AIEngine {
                         }
 
                         // ★追加：リーダーの智謀による「見誤り」の最大誤差を決めます
-                        let evaluatorInt = leader.intelligence;
-                        let maxError = 0;
-                        if (evaluatorInt <= 50) {
-                            maxError = 0.3; // 智謀50以下なら最大3割（±30%）見誤る
-                        } else if (evaluatorInt >= 95) {
-                            maxError = 0;   // 智謀95以上なら正確（誤差なし）
-                        } else {
-                            // 智謀51〜94の間は、少しずつ誤差が減っていきます
-                            maxError = 0.3 * (95 - evaluatorInt) / 45;
-                        }
+                        const maxError = GameMath.calcOfficerEstimateErrorRange(leader.intelligence, 0.3);
                         
                         if (this.game.writeAIDiagnostic) this.game.writeAIDiagnostic(castle, `internal:strategy_scan:${enemyBushos.length}`);
 
@@ -2479,8 +2418,8 @@ class AIEngine {
                             let targetPriority = 0;
 
                             // 誤差のサイコロを振ります（1.0を中心に、-maxError から +maxError まで揺れます）
-                            const errorRateLoyalty = 1.0 + (Math.random() - 0.5) * 2 * maxError;
-                            const errorRateDuty = 1.0 + (Math.random() - 0.5) * 2 * maxError;
+                            const errorRateLoyalty = GameMath.calcEstimateErrorRate(Math.random(), maxError);
+                            const errorRateDuty = GameMath.calcEstimateErrorRate(Math.random(), maxError);
                             
                             // 智謀によって見誤った（思い込んでいる）忠誠度と義理を計算します
                             const perceivedLoyalty = targetBusho.loyalty * errorRateLoyalty;

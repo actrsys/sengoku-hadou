@@ -1266,16 +1266,7 @@ Object.assign(WarManager.prototype, {
                         }
 
                         // 智謀による見誤り率（最大エラー率）の計算
-                        let maxError = 0;
-                        if (evaluatorInt >= 95) {
-                            maxError = 0.01;
-                        } else if (evaluatorInt >= 50) {
-                            maxError = 0.15 - ((evaluatorInt - 50) * (0.14 / 45));
-                        } else if (evaluatorInt > 5) {
-                            maxError = 0.60 - ((evaluatorInt - 5) * 0.01);
-                        } else {
-                            maxError = 0.60;
-                        }
+                        const maxError = WarSystem.calcDefenseEstimateErrorRange(evaluatorInt);
 
                         // 乱数で見積もりをブレさせる関数
                         const getPerceived = (val) => {
@@ -1378,7 +1369,7 @@ Object.assign(WarManager.prototype, {
                                 const truePower = (b.leadership + b.strength + b.intelligence) / 2;
                                 let perceivedPower = truePower;
                                 if (b.id !== evaluatorId) {
-                                    const errorRate = 1.0 + (Math.random() - 0.5) * 2 * maxError;
+                                    const errorRate = GameMath.calcEstimateErrorRate(Math.random(), maxError);
                                     perceivedPower = truePower * errorRate;
                                 }
                                 return { busho: b, perceivedPower: perceivedPower };
@@ -3544,16 +3535,7 @@ Object.assign(WarManager.prototype, {
             const castellan = this.game.getBusho(defCastle.castellanId);
             if (castellan) evaluatorInt = castellan.intelligence;
             
-            let maxError = 0;
-            if (evaluatorInt >= 95) {
-                maxError = 0.01;
-            } else if (evaluatorInt >= 50) {
-                maxError = 0.15 - ((evaluatorInt - 50) * (0.14 / 45));
-            } else if (evaluatorInt > 5) {
-                maxError = 0.60 - ((evaluatorInt - 5) * 0.01);
-            } else {
-                maxError = 0.60;
-            }
+            const maxError = WarSystem.calcDefenseEstimateErrorRange(evaluatorInt);
 
             // 全候補を元の順に評価し、最高点の最初の候補だけ保持する。
             let best = null;

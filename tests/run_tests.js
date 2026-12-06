@@ -1756,7 +1756,7 @@ test('設定値はGameConfigを正本とし、戦闘・経済・外交にロー�
     const diplomacy = read('js/diplomacy.js');
     const config = read('js/config.js');
     assert.ok(!war.includes('BaseStat || 30'));
-    ['SubGeneralFactor', 'DamageFluctuation', 'MoraleBase', 'StatsLdrWeight', 'StatsStrWeight', 'StatsIntWeight', 'MinDamage', 'CounterAtkPowerFactor'].forEach(key => {
+    ['SubGeneralFactor', 'FireSuccessBase', 'FireDamageFactor', 'LoyaltyBonusFactor'].forEach(key => {
         assert.ok(!new RegExp(`\\b(?:W|M)\\.${key}\\s*\\|\\|`).test(war), `WarSystemは${key}のローカルfallbackを持たない`);
     });
     assert.ok(!diplomacy.includes('DiplomacyManager.PENALTIES'));
@@ -14904,7 +14904,7 @@ test('AI援軍見積もりは全国城走査を避けつつ元の勢力内順と
     assert.ok(block.includes('for (const c of enemyReinforcementCastles) {'));
     assert.ok(block.includes('if (c.id === target.id) continue;'), '目標城は候補別に除外する');
     assert.ok(block.includes('c.ownerClan === myCastle.ownerClan'), '諸勢力向け乱数対象の旧厳密条件を維持する');
-    assert.ok(block.includes('const errorRate = 1.0 + (Math.random() - 0.5) * 2 * errorRange;'), '諸勢力向けの拠点別乱数は維持する');
+    assert.ok(block.includes('const errorRate = GameMath.calcEstimateErrorRate(Math.random(), errorRange);'), '諸勢力向けの拠点別乱数は維持する');
     assert.ok(!block.includes('this.game.castles.forEach(c => {'), '攻撃候補ごとの全国拠点走査を残さない');
 });
 
@@ -26140,6 +26140,17 @@ test('AI出陣武将評価は通常戦と鎮圧戦で共通の順位・乱数順
     engine.executeAttack(source,target,bushos[0],99999,9000);
     engine.executeKunishuSubjugateAI(source,{id:20,castleId:11},bushos[0],99999,9000);
     assert.strictEqual(orders.length,0);assert.strictEqual(finished,2);
+    // 予定値が0なら武将・経路の評価を行わない。確定後の兵糧0とは区別する。
+    source.rice=2400;
+    for (const [n,r] of [[0,1000],[1000,0]]) {
+        for (const subjugate of [false,true]) {
+            draws=0; trace.length=0;
+            if(subjugate) engine.executeKunishuSubjugateAI(source,{id:20,castleId:11},bushos[0],n,r);
+            else engine.executeAttack(source,target,bushos[0],n,r);
+            assert.strictEqual(draws,0);assert.deepStrictEqual(trace,[]);
+        }
+    }
+    assert.strictEqual(orders.length,0);assert.strictEqual(finished,6);
 });
 
 // 在城名簿を正本に、所属・活動資格と評価後の選出を別々に検証する。
@@ -26216,8 +26227,55 @@ test('AI攻撃候補の共通補正は性格の加算順・難易度・智謀誤
         }
     }
     for (const [intelligence, expected] of [[-1, 0.3], [0, 0.3], [50, 0.15], [95, 0.015], [100, 0], [101, 0]]) {
-        assert.strictEqual(ai._getAttackEstimateErrorRange(intelligence), expected);
+        assert.strictEqual(ctx.GameMath.calcStrategicEstimateErrorRange(intelligence), expected);
     }
+    assert.strictEqual((read('js/ai.js').match(/GameMath\.calcStrategicEstimateErrorRange\(/g)||[]).length, 3);
+    assert.strictEqual((read('js/ai_operation.js').match(/GameMath\.calcStrategicEstimateErrorRange\(/g)||[]).length, 1);
+});
+
+test('AI内政・武将評価の智謀誤差曲線は最大誤差の差と演算順・境界を維持する', () => {
+    const math = Object.create(Math);
+    math.random = () => { throw new Error('誤差幅の計算は乱数を消費しない'); };
+    const ctx = createContext({Math: math});
+    for (const maximum of [0.2, 0.3]) {
+        for (let intelligence = -10; intelligence <= 120; intelligence += 0.25) {
+            const expected = intelligence <= 50 ? maximum : intelligence >= 95 ? 0 : maximum * (95 - intelligence) / 45;
+            assert.strictEqual(ctx.GameMath.calcOfficerEstimateErrorRange(intelligence, maximum), expected);
+        }
+    }
+    const ai = read('js/ai.js');
+    assert.strictEqual((ai.match(/GameMath\.calcOfficerEstimateErrorRange\(/g) || []).length, 4);
+    assert.ok(ai.includes('calcOfficerEstimateErrorRange(general.intelligence, 0.2)'));
+    assert.ok(ai.includes('calcOfficerEstimateErrorRange(leader.intelligence, 0.3)'));
+    assert.strictEqual((ai.match(/calcOfficerEstimateErrorRange\(castellan\.intelligence, 0\.3\)/g) || []).length, 2);
+});
+
+test('AI見積もりの対称誤差倍率は旧演算順を維持し抽選を呼出元に残す', () => {
+    const math = Object.create(Math);
+    math.random = () => { throw new Error('共通倍率は乱数を消費しない'); };
+    const ctx = createContext({Math: math});
+    const rolls = [0, Number.EPSILON, 0.1, 0.49999999999999994, 0.5, 0.5000000000000001, 0.9, 1 - Number.EPSILON];
+    for (const roll of rolls) for (const range of [0, 0.01, 0.15, 0.2, 0.3, 0.6, NaN]) {
+        assert.strictEqual(ctx.GameMath.calcEstimateErrorRate(roll, range), 1.0 + (roll - 0.5) * 2 * range);
+    }
+    for (const [file, count] of [['ai.js', 6], ['ai_operation.js', 1], ['war_effort.js', 1]]) {
+        const source = read(`js/${file}`);
+        assert.strictEqual((source.match(/GameMath\.calcEstimateErrorRate\(Math\.random\(\), /g) || []).length, count);
+        assert.ok(!source.includes('1.0 + (Math.random() - 0.5) * 2 *'));
+    }
+});
+
+test('AI防衛の智謀誤差幅は迎撃判断・援軍要請で共通化しても全境界を維持する', () => {
+    const ctx = createContext({Math: Object.create(Math)});
+    ctx.Math.random = () => { throw new Error('誤差幅の計算は乱数を消費しない'); };
+    loadScript(ctx, 'js/war.js');
+    const W = vm.runInContext('WarSystem', ctx);
+    for (const [intelligence, expected] of [[0,0.60],[5,0.60],[6,0.59],[25,0.39999999999999997],[49,0.15999999999999998],
+        [50,0.15],[72.5,0.15-(22.5*(0.14/45))],[94,0.15-(44*(0.14/45))],[95,0.01],[100,0.01]]) {
+        assert.strictEqual(W.calcDefenseEstimateErrorRange(intelligence), expected);
+    }
+    const src = read('js/war_effort.js');
+    assert.strictEqual((src.match(/WarSystem\.calcDefenseEstimateErrorRange\(evaluatorInt\)/g)||[]).length, 2);
 });
 
 test('AI周辺威信の集計は警戒対象だけを対象とし候補別の評価・乱数順を維持する', () => {

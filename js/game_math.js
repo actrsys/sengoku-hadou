@@ -27,6 +27,25 @@ class GameMath {
         return best;
     }
 
+    // 攻撃候補・外交計画の戦略的な戦力見積もりで使う共通の智謀誤差幅。
+    // 乱数消費と適用対象は呼出元が管理し、迎撃・武将評価の別式と混同しない。
+    static calcStrategicEstimateErrorRange(intelligence) {
+        return Math.min(0.3, Math.max(0, (100 - intelligence) / 100 * 0.3));
+    }
+
+    // AIの内政状態・武将評価・調略対象の見積もりに共通する50〜95の誤差曲線。
+    // 最大誤差の違い（20% / 30%）と乱数の適用は各判断の仕様として呼出元に残す。
+    static calcOfficerEstimateErrorRange(intelligence, maximumError) {
+        if (intelligence <= 50) return maximumError;
+        if (intelligence >= 95) return 0;
+        return maximumError * (95 - intelligence) / 45;
+    }
+
+    // 見積もりの対称誤差倍率。抽選の有無・回数・順序は各判断側で決める。
+    static calcEstimateErrorRate(randomValue, errorRange) {
+        return 1.0 + (randomValue - 0.5) * 2 * errorRange;
+    }
+
     static applyVariance(val, fluctuation) {
         if (!fluctuation || fluctuation === 0) return Math.floor(val);
         const min = 1.0 - fluctuation; const max = 1.0 + fluctuation;

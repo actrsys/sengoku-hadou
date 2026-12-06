@@ -1,3 +1,7 @@
+- [r1165 AI見積もり誤差倍率の一元化](./r1165_ai_estimate_rate_cleanup_2026-12-06.md)
+- [r1164 AI内政・武将評価の智謀誤差曲線一元化](./r1164_ai_officer_estimate_curve_cleanup_2026-12-06.md)
+- [r1163 AI戦略・防衛見積もり誤差幅の一元化](./r1163_ai_estimate_error_cleanup_2026-12-06.md)
+- [r1162 AI出撃準備の一元化・廃止済み攻城計算の撤去](./r1162_ai_dispatch_and_obsolete_siege_cleanup_2026-12-06.md)
 - [r1161 攻城戦の籠城軽減・城壁実損害修正](./r1161_siege_guard_wall_damage_2026-12-06.md)
 - [r1160 攻城戦の大規模兵数補正と連続攻略比較](./r1160_siege_soldier_power_2026-12-06.md)
 - [r1159 軍団解散・空席再新設時の評定方針初期化と謀反外交計画監査](./r1159_legion_seat_policy_lifetime_2026-12-06.md)
