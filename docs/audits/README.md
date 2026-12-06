@@ -1,3 +1,7 @@
+- [r1161 攻城戦の籠城軽減・城壁実損害修正](./r1161_siege_guard_wall_damage_2026-12-06.md)
+- [r1160 攻城戦の大規模兵数補正と連続攻略比較](./r1160_siege_soldier_power_2026-12-06.md)
+- [r1159 軍団解散・空席再新設時の評定方針初期化と謀反外交計画監査](./r1159_legion_seat_policy_lifetime_2026-12-06.md)
+- [r1158 謀反政権交代時の作戦白紙化・軍団解散後の再立案](./r1158_coup_clan_planning_invalidation_2026-12-06.md)
 - [r1157 ユーザー更新両シナリオ・本願寺拠点軍備同期](./r1157_user_honganji_scenario_sync_2026-12-06.md)
 - [r1156 大聖寺城配置独立監査・謀反後の新当主確定と城主選出順序](./r1156_coup_new_daimyo_castellan_2026-12-06.md)
 - [r1155 ユーザー更新共通・両シナリオの同期と大聖寺城配置](./r1155_user_master_scenario_sync_2026-12-06.md)

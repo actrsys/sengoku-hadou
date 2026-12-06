@@ -156,6 +156,8 @@ class CastleManager {
         const establishedTurnId = this.game.getCurrentTurnId();
         const legion = this.game.getLegionByClanNo(clanId, legionNo);
         if (legion) {
+            // 空席の再新設は新規軍団として扱う。同じ保存形式の旧版に残った空席方針もここで破棄する。
+            if (Number(legion.commanderId) === 0) this.game.legionPolicySystem?.setPolicy(clanId, legionNo, null);
             legion.commanderId = Number(commanderId);
             legion.establishedTurnId = establishedTurnId;
             return legion;
@@ -186,6 +188,8 @@ class CastleManager {
         legion.status = 'wait';
         legion.targetId = 0;
         legion.route = [];
+        // 解散した軍団への評定命令は失効する。既定値の決定は評定専門部署へ委譲する。
+        this.game.legionPolicySystem?.setPolicy(clanId, legionNo, null);
 
         // 現行AI作戦管理の正規APIへ解散を通知します。旧形式の直接削除フォールバックは持ちません。
         if (this.game.aiOperationManager?.clearLegionPlanning) {

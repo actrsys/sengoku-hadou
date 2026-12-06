@@ -4,6 +4,13 @@
   "description": "現行マニュアルの主要規則を識別する索引。規則本文は複製せず、本文中の RULE タグを参照する。",
   "rules": [
     {
+      "id": "RULE-SIEGE-SOLDIER-POWER",
+      "area": "戦争・攻城戦",
+      "owner": "WarSystem",
+      "anchor": "攻城戦の兵数由来の攻防力加算は",
+      "status": "current"
+    },
+    {
       "id": "AUDIT-LATEST",
       "area": "監査・改修方針",
       "owner": "制作・監査担当",

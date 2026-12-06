@@ -6,6 +6,12 @@
 
 
 class WarSystem {
+    // 攻城戦の兵数項。攻守・本隊・援軍で共通、各部隊の現在兵数を使用する。
+    static calcSiegeSoldierPower(soldiers) {
+        const { Threshold, Exponent } = window.WarParams.War.SiegeSoldierScaling;
+        return Math.sqrt(soldiers) * Math.pow(Math.max(1, soldiers / Threshold), Exponent);
+    }
+
     // 大名家に所属する武将の「主家のために働く力」を戦争へ反映する共通補正。
     // 能力値そのものは変更せず、内政と同じ √忠誠 × 係数 を攻防能力へ1回だけ加える。
     // 諸勢力・浪人など大名家に属さない武将には主君忠誠の戦争補正を与えない。
@@ -426,13 +432,24 @@ class WarManager {
         return damage;
     }
 
+    // 籠城は当ラウンドに選択した守備部隊自身だけを保護する。
+    getSiegeDamageDivisor(role) {
+        return role.startsWith('defender') && this.state.plannedActions?.[role]?.type === 'def_attack' ? 2 : 1;
+    }
+
+    // 城壁防御の実減少量を履歴と通知の正本にする。
+    applySiegeWallDamage(requestedDamage) {
+        const s = this.state;
+        const actualDamage = Math.min(s.defender.defense, requestedDamage);
+        s.defender.defense -= actualDamage;
+        s.wallDamageHistory = s.wallDamageHistory || [0];
+        s.wallDamageHistory[s.wallDamageHistory.length - 1] += actualDamage;
+        return actualDamage;
+    }
+
     distributeDamage(isTargetDefSide, totalDamage) {
         const s = this.state;
         let targetArmies = [];
-        const W = window.WarParams.War;
-        
-        s.plannedActions = s.plannedActions || {};
-        
         // 生きている部隊だけをリストアップし、「役割（role）」の名前も一緒に覚えます！
         if (isTargetDefSide) {
             if (s.defender.soldiers > 0) targetArmies.push({ army: s.defender, role: 'defender' });
@@ -445,69 +462,44 @@ class WarManager {
         }
 
         let actualTotalDmg = 0;
-        let damageDetails = {}; 
-        
-        const applyDamageToArmy = (army, role, dmgToTake) => {
-            const actualDamage = this.applyWarArmyCasualties(army, dmgToTake);
+        let damageDetails = {};
+
+        // 軽減前の損害を均等配分し、籠城で防いだ分は他部隊へ転嫁しない。
+        // 端数は分割配分中だけ保持し、部隊ごとの合計を半減して切り捨てる。
+        targetArmies.forEach(target => {
+            target.divisor = this.getSiegeDamageDivisor(target.role);
+            target.remainder = 0;
+            damageDetails[target.role] = 0;
+        });
+        const applyDamageToArmy = (target, requested) => {
+            const capacity = target.army.soldiers * target.divisor - target.remainder;
+            const assigned = Math.min(capacity, requested);
+            const raw = assigned + target.remainder;
+            target.remainder = raw % target.divisor;
+            const actualDamage = this.applyWarArmyCasualties(target.army, Math.floor(raw / target.divisor));
             actualTotalDmg += actualDamage;
-            damageDetails[role] += actualDamage;
+            damageDetails[target.role] += actualDamage;
+            return assigned;
         };
 
         if (targetArmies.length > 0) {
-            // 割り勘の基本ダメージ
-            let dmgPerArmy = Math.floor(totalDamage / targetArmies.length);
-            let unassignedDmg = 0; 
-            
+            const dmgPerArmy = Math.floor(totalDamage / targetArmies.length);
+            let unassignedDmg = totalDamage % targetArmies.length;
             targetArmies.forEach(target => {
-                let army = target.army;
-                let role = target.role;
-                damageDetails[role] = 0; 
-                
-                let finalDmg = dmgPerArmy;
-
-                if (army.soldiers >= finalDmg) {
-                    applyDamageToArmy(army, role, finalDmg);
-                } else {
-                    let took = army.soldiers;
-                    applyDamageToArmy(army, role, took);
-                    unassignedDmg += (dmgPerArmy - took); 
-                }
+                unassignedDmg += dmgPerArmy - applyDamageToArmy(target, dmgPerArmy);
             });
-            
-            // 割り切れなかった余りのダメージも足します
-            unassignedDmg += (totalDamage % targetArmies.length);
             let aliveArmies = targetArmies.filter(a => a.army.soldiers > 0);
-            
-            // はみ出したダメージを、まだ生きている部隊に順番に配ります
+            // 全滅で受け切れない割当だけを残存部隊へ再配分する。
             while (unassignedDmg > 0 && aliveArmies.length > 0) {
-                let dmgSlice = Math.ceil(unassignedDmg / aliveArmies.length);
-                let newlyDead = false;
-                
+                const dmgSlice = Math.ceil(unassignedDmg / aliveArmies.length);
                 aliveArmies.forEach(target => {
                     if (unassignedDmg <= 0) return;
-                    let army = target.army;
-                    let role = target.role;
-                    
-                    let sliceToApply = Math.min(dmgSlice, unassignedDmg);
-                    let finalSlice = sliceToApply;
-                    
-                    if (army.soldiers >= finalSlice) {
-                        applyDamageToArmy(army, role, finalSlice);
-                        unassignedDmg -= sliceToApply; 
-                    } else {
-                        let took = army.soldiers;
-                        applyDamageToArmy(army, role, took);
-                        // 部隊が損害の割当量を受け切れない場合、実際に減った兵数だけ
-                        // 未配分量から引く。余剰は残存部隊へ引き継ぐ。
-                        unassignedDmg -= took;
-                        newlyDead = true;
-                    }
+                    unassignedDmg -= applyDamageToArmy(target, Math.min(dmgSlice, unassignedDmg));
                 });
-                
-                if (newlyDead) aliveArmies = targetArmies.filter(a => a.army.soldiers > 0);
+                aliveArmies = aliveArmies.filter(a => a.army.soldiers > 0);
             }
         }
-        
+
         // 最後に、負傷兵の箱にダメージ分を入れます
         if (isTargetDefSide) s.deadSoldiers.defender += actualTotalDmg;
         else s.deadSoldiers.attacker += actualTotalDmg;
@@ -1394,18 +1386,16 @@ class WarManager {
                 const autoRate = window.WarParams.War.AutoWarDamageRate;
                 let calcDamage = Math.floor(s.isPlayerInvolved ? baseDamage : baseDamage * autoRate);
                 
-                s.defender.defense = Math.max(0, s.defender.defense - calcDamage);
+                const actualWallDmg = this.applySiegeWallDamage(calcDamage);
                 
                 // ★今回追加：火計が成功したという記憶（警戒フラグ）を守備側に刻み込みます！
                 s.fireSufferedCount = (s.fireSufferedCount || 0) + 1;
                 
                 // ★今ターン（最後尾）のメモにダメージを足し算します！
                 s.defDamageHistory = s.defDamageHistory || [0];
-                s.wallDamageHistory = s.wallDamageHistory || [0];
-                s.wallDamageHistory[s.wallDamageHistory.length - 1] += (calcDamage || 0);
                 
-                pushMsg({ type: 'damage', target: 'defender', wallDmg: calcDamage, se: 'fire001.mp3', currentStats: getCurrentStats() });
-                pushMsg({ text: `火計が成功し、敵城壁に${calcDamage}の損害を与えました。`, log: `${activeArmyName} 火計成功！ 敵城壁に${calcDamage}の被害`});
+                pushMsg({ type: 'damage', target: 'defender', wallDmg: actualWallDmg, se: 'fire001.mp3', currentStats: getCurrentStats() });
+                pushMsg({ text: `火計が成功し、敵城壁に${actualWallDmg}の損害を与えました。`, log: `${activeArmyName} 火計成功！ 敵城壁に${actualWallDmg}の被害`});
                 checkDefeatAndPushMsg();
             } else {
                 pushMsg({ text: `火計は失敗に終わりました。`, log: `${activeArmyName} 火計失敗……`, se: 'miss.ogg' });
@@ -1440,11 +1430,11 @@ class WarManager {
             });
 
             const soldierFactor = soldiers / (soldiers + 150);
-            const sqrtSol = Math.sqrt(soldiers);
+            const soldierPower = WarSystem.calcSiegeSoldierPower(soldiers);
 
             const loyaltyBonus = WarSystem.calcGroupLoyaltyBattleBonus(leader, subs, 0.05);
-            const baseAtk = sqrtSol + ((leader.leadership + subLdrSum * 0.05) * 1.5 + (leader.strength + subStrSum * 0.05) + loyaltyBonus) * soldierFactor;
-            const baseDef = sqrtSol + ((leader.leadership + subLdrSum * 0.05) * 1.5 + (leader.intelligence + subIntSum * 0.05) + loyaltyBonus) * soldierFactor;
+            const baseAtk = soldierPower + ((leader.leadership + subLdrSum * 0.05) * 1.5 + (leader.strength + subStrSum * 0.05) + loyaltyBonus) * soldierFactor;
+            const baseDef = soldierPower + ((leader.leadership + subLdrSum * 0.05) * 1.5 + (leader.intelligence + subIntSum * 0.05) + loyaltyBonus) * soldierFactor;
 
             let factionBonus = 1.0;
             const activeBushosList = [leader].concat(subs);
@@ -1596,6 +1586,7 @@ class WarManager {
         }
 
         let totalSoldierDmg = 0;
+        let wallDamageBasis = 0;
         let totalCounterDmg = 0;
         let counterDmgDetails = {}; // ★追加：各部隊がどれくらい反撃したかをメモする箱
 
@@ -1634,13 +1625,11 @@ class WarManager {
 
         targetList.forEach(t => {
             let castleMod = isAtkTurnGroup ? (0.5 + (s.defender.defense / 1000)) : 1.0;
-            let isRojo = (!isAtkTurnGroup && s.plannedActions[t.role] && s.plannedActions[t.role].type === 'def_attack');
-            let rojoMod = isRojo ? 0.5 : 1.0;
 
             let targetDefPower = t.defPower * defMultiplier;
 
             let dmgRatio = distAtkPower / (distAtkPower + targetDefPower * castleMod);
-            let dmg = distAtkPower * dmgRatio * rojoMod;
+            let dmg = distAtkPower * dmgRatio;
 
             // ターゲット部隊の攻城戦適性による被ダメージ軽減倍率
             let targetDefMod = 1.0;
@@ -1699,6 +1688,8 @@ class WarManager {
             counter = counter * (counterSkillAtkMod * targetUnderdogResult.atkMult) * totalCounterDefMod;
 
             totalSoldierDmg += dmg;
+            // 城壁の通常損害は従来意図どおり軽減後の攻撃力を基準にする。
+            if (isAtkTurnGroup && wallDmgRate > 0) wallDamageBasis += dmg / this.getSiegeDamageDivisor(t.role);
             totalCounterDmg += counter;
             counterDmgDetails[t.role] = counter;
         });
@@ -1708,7 +1699,7 @@ class WarManager {
         let calculatedWallDmg = 0;
         
         if (isAtkTurnGroup && wallDmgRate > 0) {
-            calculatedWallDmg = Math.floor(calculatedSoldierDmg * wallDmgRate);
+            calculatedWallDmg = Math.floor(Math.floor(wallDamageBasis) * wallDmgRate);
         }
 
         if (!s.isPlayerInvolved) {
@@ -1740,14 +1731,13 @@ class WarManager {
             moraleDiffs[s.turn] += Math.round(Math.sqrt(actualSoldierDmg) / 2);
         }
         
-        if (isAtkTurnGroup) { 
-            s.defender.defense = Math.max(0, s.defender.defense - calculatedWallDmg); 
+        let actualWallDmg = 0;
+        if (isAtkTurnGroup) {
+            actualWallDmg = this.applySiegeWallDamage(calculatedWallDmg); 
             
             // ★今ターン（最後尾）のメモにダメージを足し算します！
             s.defDamageHistory = s.defDamageHistory || [0];
-            s.wallDamageHistory = s.wallDamageHistory || [0];
             s.defDamageHistory[s.defDamageHistory.length - 1] += (dmgResult.details['defender'] || 0);
-            s.wallDamageHistory[s.wallDamageHistory.length - 1] += (calculatedWallDmg || 0);
         } 
         
         let actualCounterDmg = 0;
@@ -1803,7 +1793,7 @@ class WarManager {
             type: 'damage',
             target: isAtkTurnGroup ? 'defender' : 'attacker',
             soldierDmgDetails: dmgResult.details,
-            wallDmg: calculatedWallDmg,
+            wallDmg: actualWallDmg,
             se: actionSe,
             currentStats: getCurrentStats()
         };
@@ -1825,8 +1815,8 @@ class WarManager {
             resultMsg += `<br>反撃により、${activeArmyName}も${actualCounterDmg}人の損害を受けました。`;
         }
 
-        if (calculatedWallDmg > 0) {
-            resultMsg += `<br>城壁にも${calculatedWallDmg}の損害を与えました。`;
+        if (actualWallDmg > 0) {
+            resultMsg += `<br>城壁にも${actualWallDmg}の損害を与えました。`;
         }
         
         // ★ <br> を使って画面に表示しつつ、横長の記録（ログ）には改行をスペースに変えて書き込みます

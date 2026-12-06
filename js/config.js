@@ -10,7 +10,7 @@
  */
 window.GameConfig = {
     Meta: {
-        Version: 'r1157'
+        Version: 'r1161'
     },
 
     Ending: {
@@ -324,6 +324,7 @@ window.GameConfig = {
             ChargeWallDmgRate: 0.1,
             BowMultiplier: 0.6,
             BowRisk: 0.5,
+            SiegeSoldierScaling: { Threshold: 3000, Exponent: 0.35 },
             SiegeMultiplier: 1.0,
             SiegeWallRate: 0.5,
             SiegeRisk: 10.0,

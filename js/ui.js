@@ -4879,7 +4879,7 @@ class UIManager {
             options = [
                 { label: "突撃", type: "def_charge", desc: "突撃します。敵兵士を減らします。" },
                 { label: "斉射", type: "def_bow", desc: "遠距離から射撃を行います。反撃を受けにくい攻撃です。" }, 
-                { label: "籠城", type: "def_attack", desc: "守りを固めます。このターン、敵から受けるダメージを半分にします。" },
+                { label: "籠城", type: "def_attack", desc: "守りを固めます。このターン、自部隊が敵から受ける兵士の損害を半分にします。" },
                 { label: "挑発", type: "provoke", desc: "敵を挑発します。成功すると敵の「突撃」を誘い、反撃で与える被害が増えます。" }, 
                 { label: "鼓舞", type: "def_inspire", desc: "味方を鼓舞して、部隊の士気を高めます。" }
             ];

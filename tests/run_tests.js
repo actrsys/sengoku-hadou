@@ -88,6 +88,11 @@ function createContext(extra = {}) {
 }
 
 function loadScript(context, relativePath) {
+    // 攻城戦の個別fixtureでも今回追加した兵数補正の設定は本番正本を参照する。
+    if (relativePath === 'js/war.js' && context.WarParams?.War && !context.WarParams.War.SiegeSoldierScaling) {
+        context.WarParams.War.SiegeSoldierScaling = global.GameConfig.War.War.SiegeSoldierScaling;
+    }
+
     // 本番index.htmlではPersonnelRulesが継承担当より先に読み込まれる。
     // 単体VMでもその読み込み順を維持し、実装側へテスト専用fallbackを作らない。
     if (relativePath === 'js/personnel_rules.js' && context.__autoLoadedPersonnelRules === true) return;
@@ -4530,7 +4535,7 @@ test('攻城戦はラウンド開始時点で決着済みでも終了理由を�
     assert.ok(war.includes("`${activeArmyName}は火計を仕掛けました。`"));
     assert.ok(war.includes("`${activeArmyName}は突撃を仕掛けました。`"));
     assert.ok(war.includes("`${targetSideLabel}に${actualSoldierDmg}人の損害を与えました。`"));
-    assert.ok(war.includes("城壁にも${calculatedWallDmg}の損害を与えました。"));
+    assert.ok(war.includes("城壁にも${actualWallDmg}の損害を与えました。"));
     assert.ok(war.includes("return `${factionName}・${bushoName}軍`;"));
     assert.ok(war.includes("攻撃軍の兵糧が尽きました。\\n攻撃軍は撤退します。"));
     assert.ok(!war.includes("`${activeArmyName} の${actionName}！`"));
@@ -52510,10 +52515,10 @@ test('現行形式の復元は旧官位合計の威信を公開前に再計算�
 });
 
 // r1153: 謀反の討死のみ当主死亡の貢献度減少を通し、通常相続は起動しない。
-test('r1153 再叙任後の謀反勝敗・当主死亡・官位返還と貢献度・威信の連続検証', async () => {
+test('r1153/r1158 再叙任後の謀反勝敗・当主死亡・官位・威信・作戦白紙化と再立案', async () => {
 const c=vm.createContext({console,TextEncoder,TextDecoder,addEventListener(){},setTimeout});c.window=c;
-for(const f of ['config','constants','game_math','personnel_rules','models','courtRank_system','affiliation_system','castle_manager','independence_system','game','economy_rules','diplomacy','life_system','family_system','faction_system'])vm.runInContext(fs.readFileSync(`${ROOT}/js/${f}.js`,'utf8'),c,{filename:f});
-const {Clan,Busho,Castle,Legion,CourtRankSystem,AffiliationSystem,CastleManager,IndependenceSystem,GameManager,DiplomacyManager,LifeSystem,FactionSystem}=vm.runInContext('({Clan,Busho,Castle,Legion,CourtRankSystem,AffiliationSystem,CastleManager,IndependenceSystem,GameManager,DiplomacyManager,LifeSystem,FactionSystem})',c);
+for(const f of ['config','constants','game_math','personnel_rules','models','courtRank_system','affiliation_system','castle_manager','independence_system','game','economy_rules','diplomacy','life_system','family_system','faction_system','ai_operation','legion_policy_system'])vm.runInContext(fs.readFileSync(`${ROOT}/js/${f}.js`,'utf8'),c,{filename:f});
+const {Clan,Busho,Castle,Legion,CourtRankSystem,AffiliationSystem,CastleManager,IndependenceSystem,GameManager,DiplomacyManager,LifeSystem,FactionSystem,AIOperationManager,LegionPolicySystem}=vm.runInContext('({Clan,Busho,Castle,Legion,CourtRankSystem,AffiliationSystem,CastleManager,IndependenceSystem,GameManager,DiplomacyManager,LifeSystem,FactionSystem,AIOperationManager,LegionPolicySystem})',c);
 const ranks=JSON.parse(zlib.inflateSync(fs.readFileSync(ROOT+'/data/common.bin'))).courtRanks;const find=n=>ranks.find(r=>r.rankNo===n&&![1,98,99].includes(r.id));const high=find(12),middle=find(15),low=find(19),foreignHigh=find(13);
 function fixture(mult){const lord=new Busho({birthYear:1530,startYear:1545,endYear:1600,id:1,name:'旧当主',clan:2,castleId:1,status:'active',isDaimyo:true,isCastellan:true,courtRankIds:[high.id,middle.id],achievementTotal:1500});const commander=new Busho({birthYear:1530,startYear:1545,endYear:1600,id:2,name:'国主',clan:2,castleId:2,status:'active',isCommander:true,isCastellan:true,courtRankIds:[low.id],achievementTotal:middle.necessaryPrestige});const veteran=new Busho({birthYear:1530,startYear:1545,endYear:1600,id:3,name:'家臣',clan:2,castleId:3,status:'active',isCastellan:true,achievementTotal:low.necessaryPrestige*5*mult});const target=new Busho({birthYear:1530,startYear:1545,endYear:1600,id:4,name:'受入家',clan:3,castleId:4,status:'active',isDaimyo:true,isCastellan:true,courtRankIds:[foreignHigh.id],achievementTotal:1500});const foreignCommander=new Busho({birthYear:1530,startYear:1545,endYear:1600,id:5,name:"別家国主",clan:3,castleId:5,status:"active",isCommander:true,isCastellan:true,achievementTotal:0});const people=[lord,commander,veteran,target,foreignCommander];for(const b of people){b.familyIds=[];b.nemesisIds=[];b.nemesisList=[];b.wifeIds=[];b.factionId=0;}
 const castles=[1,2,3,4,5].map((id,i)=>new Castle({id,name:`城${id}`,ownerClan:id>=4?3:2,legionId:id===2||id===3||id===5?1:0,castellanId:id,samuraiIds:[id],population:800000+i*20000,soldiers:0,kokudaka:0,gold:0,rice:0,commerce:0,peoplesLoyalty:50,province:'尾張国'}));
@@ -52523,9 +52528,54 @@ function invariant(g){const owned=g.bushos.flatMap(b=>Array.from(b.courtRankIds)
 for(const type of ['death','exile','daimyo_win','draw'])for(const contribution of [5000.25,35000.25,99999]){
 const {g,lord,commander,veteran,target,castles,clans}=fixture(2); const court=g.courtRankSystem;
 g.lifeSystem=new LifeSystem(g);g.factionSystem=new FactionSystem(g); lord.factionId=9;commander.factionId=5;commander.isFactionLeader=true;veteran.factionId=5;commander.personality='aggressive';lord.originalEndYear=type==='death'?1570:1600;lord.deathFlag=type==='death';clans[0].courtContribution=contribution; castles[0].soldiers=1000;castles[1].soldiers=1000;castles[2].soldiers=1000;
+// 旧当主の指揮下で準備済みの作戦・方針・徴兵拠点と別家の同番号軍団を記録。
+// 旧作戦の出撃元から相手領へ通じる接続も設定する。
+castles[0].adjacentCastleIds=[2,4];castles[1].adjacentCastleIds=[1,3];castles[2].adjacentCastleIds=[2,4];castles[3].adjacentCastleIds=[1,3,5];castles[4].adjacentCastleIds=[4];
+const ops=g.aiOperationManager=new AIOperationManager(g);
+const policy=g.legionPolicySystem=new LegionPolicySystem(g);
+policy.setPolicy(2,1,{allowOffense:false,allowNewHostility:false});policy.setPolicy(3,1,{allowOffense:false,allowNewHostility:true});
+clans[0].currentDiplomacyTarget={targetId:3,action:'goodwill',gold:100,reason:''};clans[1].currentDiplomacyTarget={targetId:2,action:'alliance',gold:0,reason:''};
+const attack=(stagingBase,targetId)=>({type:'攻撃',targetId,isKunishuTarget:false,stagingBase,requiredForce:500,requiredRice:500,turnsRemaining:3,maxTurns:6,status:'準備中',assignedUnits:[],sabotageTargets:[]});
+const internal=()=>({type:'内政',turnsRemaining:1,maxTurns:2,status:'準備中'});
+const objective=(targetClanId,prevMyCastleCount)=>({type:'大名攻略',targetClanId,prevMyCastleCount,turnCount:24,historyTargetCount:[2]});
+const oldDirect=attack(1,4),oldLegion=attack(2,4),foreignDirect=internal(),foreignLegion=internal();
+ops.operations={2:{0:oldDirect,1:oldLegion},3:{0:foreignDirect,1:foreignLegion}};
+ops.grandObjectives={2:{0:objective(3,3),1:objective(3,3)}};
+ops.draftBases={2:{0:1,1:3},3:{0:null,1:5}};
+ops.historyOwnedCastles={2:[[1,2,3]],3:[[4,5]]};
+const oldHistory=JSON.stringify(ops.historyOwnedCastles),foreignDraft=ops.draftBases[3];
 const sys=new IndependenceSystem(g);sys.executeSecretFieldWar=async()=>({result:type==='death'||type==='exile'?'rebel_win':type,deadAttacker:100,deadDefender:100});
 sys.resolveSubordinates=async()=>[];sys.resolveFactionWideRebellion=async()=>{};sys.resolveDistantFactionMembers=()=>{};sys.generateDistinctColor=()=> '#888888';sys.calcNewLoyalty=()=>90;
 await sys.planCoupDetatOrRebellion(castles[1],commander,lord,'coup');
+// 勝利した政権交代だけは通常相続と同じ作戦白紙化を実行する。
+if(type==='death'||type==='exile'){
+ assert.equal(g.legions.find(l=>l.id===91).commanderId,0);
+ assert.equal(policy.getPolicy(2,1).allowOffense,true);assert.equal(policy.getPolicy(2,1).allowNewHostility,true);
+ assert.equal(policy.getPolicy(3,1).allowOffense,false);assert.equal(policy.getPolicy(3,1).allowNewHostility,true);
+ assert.equal(clans[0].currentDiplomacyTarget,null);assert.equal(clans[1].currentDiplomacyTarget,null);
+ assert.equal(ops.draftBases[2][1],undefined,'解散した国主の徴兵拠点を破棄');
+ assert.equal(ops.draftBases[2][0],1,'通常の当主交代と同じく直轄徴兵拠点は維持');
+ assert.equal(ops.operations[2],undefined,'政権交代時は旧当主の作戦を白紙化');
+ assert.equal(ops.grandObjectives[2],undefined,'政権交代時は旧当主の大目標を白紙化');
+ assert.equal(ops.operations[3][0],foreignDirect);assert.equal(ops.operations[3][1],foreignLegion);
+ assert.equal(ops.draftBases[3],foreignDraft);assert.equal(JSON.stringify(ops.historyOwnedCastles),oldHistory);
+ // AI保存辞書のJSON往復後、月初の実作戦生成と徴兵選定を行う。
+ const restored=g.aiOperationManager=new AIOperationManager(g);restored.load(JSON.parse(JSON.stringify(ops.save())));
+ assert.equal(restored.operations[2],undefined);assert.equal(restored.grandObjectives[2],undefined);
+ // 外交思考・諸勢力と敵の攻撃評価はこの試験の対象外。領土と軍団の資格を保ったまま内政作戦を選ばせる。
+ restored.decreaseSentimentForHighTension=()=>[];restored.thinkMonthlyDiplomacy=()=>{};
+ g.kunishuSystem.getKunishusInCastle=()=>[];g.aiEngine={decideAttackTarget:()=>null};
+ g.gameStartYear=1560;g.gameStartMonth=1;g.month++;
+ await restored.processMonthlyOperations();
+ for(const store of [restored.operations,restored.grandObjectives,restored.draftBases])assert.equal(store[2]?.[1],undefined,'解散軍団は月次再立案で復活しない');
+ assert.equal(restored.operations[2][0].type,'内政');assert.equal(restored.operations[2][0].maxTurns,1);
+ assert.equal(restored.draftBases[2][0],3,'直轄化した拠点を含めて徴兵拠点を再選定');
+ assert.equal(restored.operations[3][1].status,'実行中');assert.equal(restored.operations[3][1].maxTurns,1);
+ assert.deepEqual(Array.from(restored.historyOwnedCastles[2][0]),[1,2,3]);
+} else {
+ assert.equal(ops.operations[2][0],oldDirect,'失敗した謀反で旧当主の直轄作戦まで白紙にしない');
+ assert.equal(ops.grandObjectives[2][0].type,'大名攻略');
+}
 invariant(g);assert.deepEqual(Array.from(commander.courtRankIds),[middle.id]);assert.deepEqual(Array.from(veteran.courtRankIds),[low.id]);
 if(type==='death'||type==='exile'){assert.equal(clans[0].leaderId,commander.id);assert.equal(lord.status,type==='death'?'dead':'ronin');assert.equal(court.availableRanks.includes(high.id),type==='death');assert.equal(lord.courtRankIds.includes(high.id),type==='exile');if(type==='death')assert.equal(clans[0].courtContribution,Math.floor(contribution/5));else assert.equal(clans[0].courtContribution,contribution);}else{assert.equal(clans[0].leaderId,lord.id);assert.equal(g.getClan(commander.clan).leaderId,commander.id);assert.equal(clans[0].courtContribution,contribution);}
 
@@ -52561,6 +52611,152 @@ for(const n of [0,1,2])for(const mode of ['none','outbound','inbound','both']){
  assert.equal(inbound.clan, ['inbound','both'].includes(mode)?0:6);
  }
 
+});
+
+// r1159: 評定は解散した軍団から新設軍団へ持ち越さない。旧版の空席保存も新設時に同じ初期化を通す。
+test('r1159 国主解任・空席再利用と保存復元では旧評定を継承しない', () => {
+    const ctx=createContext({addEventListener(){}});
+    for(const f of ['config','constants','models','game','command_catalog','command_system','affiliation_system','castle_manager','legion_policy_system','ai_operation','ai_staffing','save_manager','diplomacy']) loadScript(ctx,`js/${f}.js`);
+    const {Legion,Clan,CommandSystem,AffiliationSystem,CastleManager,LegionPolicySystem,AIOperationManager,AIStaffing,SaveManager,DiplomacyManager}=vm.runInContext('({Legion,Clan,CommandSystem,AffiliationSystem,CastleManager,LegionPolicySystem,AIOperationManager,AIStaffing,SaveManager,DiplomacyManager})',ctx);
+    for(const mode of ['manual','ai']) for(const saved of ['live','restored','old-vacancy']) for(const [offense,hostility] of [[false,false],[true,false],[false,true],[true,true]]){
+        const people=[{id:1,clan:4,castleId:1,status:'active',isDaimyo:true,isCastellan:true,name:'大名'},
+            {id:2,clan:4,castleId:2,status:'active',isCommander:true,isCastellan:true,name:'旧国主'},
+            {id:3,clan:4,castleId:2,status:'active',name:'新国主'},
+            {id:4,clan:5,castleId:3,status:'active',isCommander:true,isCastellan:true,name:'別家国主'},
+            {id:5,clan:4,castleId:4,status:'active',isCommander:true,isCastellan:true,name:'存続国主'}];
+        const castles=[{id:1,ownerClan:4,legionId:0,castellanId:1,samuraiIds:[1]}, {id:2,ownerClan:4,legionId:1,castellanId:2,samuraiIds:[2,3],isDelegated:true}, {id:3,ownerClan:5,legionId:1,castellanId:4,samuraiIds:[4],isDelegated:true}, {id:4,ownerClan:4,legionId:2,castellanId:5,samuraiIds:[5],isDelegated:true}];
+        const game={playerClanId:4,phase:'game',flags:{},legions:[new Legion({id:91,clanId:4,legionNo:1,commanderId:2}),new Legion({id:92,clanId:5,legionNo:1,commanderId:4}),new Legion({id:93,clanId:4,legionNo:2,commanderId:5})],bushos:people,castles,
+            getBusho:id=>people.find(b=>b.id===Number(id)),getCastle:id=>castles.find(c=>c.id===Number(id)),getClan:()=>({name:'試験家'}),getDaimyoHomeCastle:()=>castles[0],getCurrentTurnId:()=>100,
+            getLegionByClanNo:(id,no)=>game.legions.find(l=>l.clanId===Number(id)&&l.legionNo===Number(no)),getRelation:()=>({status:'普通'})};
+        game.castleManager=new CastleManager(game);game.affiliationSystem=new AffiliationSystem(game);game.legionPolicySystem=new LegionPolicySystem(game);game.aiOperationManager=new AIOperationManager(game);game.aiStaffing=new AIStaffing(game);
+        const pol=game.legionPolicySystem,ops=game.aiOperationManager,cmd=new CommandSystem(game);cmd.finishCommand=()=>{};
+        pol.setPolicy(4,1,{allowOffense:offense,allowNewHostility:hostility});pol.setPolicy(4,2,{allowOffense:false,allowNewHostility:false});pol.setPolicy(5,1,{allowOffense:false,allowNewHostility:false});
+        assert(pol.beginCouncil(4));
+        ops.operations={4:{1:{type:'内政'},2:{type:'内政'}},5:{1:{type:'内政'}}};ops.draftBases={4:{1:2,2:4},5:{1:3}};ops.grandObjectives={4:{1:{type:'国内平定'},2:{type:'国内平定'}},5:{1:{type:'国内平定'}}};
+        const seat=game.legions[0];cmd.executeDismissLegionLeader(1,seat,2);assert.equal(seat.commanderId,0);assert.equal(people[1].isCommander,false);assert.equal(castles[1].legionId,0);
+        for(const store of [ops.operations,ops.draftBases,ops.grandObjectives]){assert.equal(store[4][1],undefined);assert.notEqual(store[4][2],undefined);assert.notEqual(store[5][1],undefined);}
+        // 現行形式の保存に残っている旧版の空席方針を再現。ロード時に現役軍団を書き換えない。
+        if(saved==='old-vacancy') seat.policy={allowOffense:offense,allowNewHostility:hostility};
+        else {assert.equal(pol.getPolicy(4,1).allowOffense,true,'解散した軍団の攻勢方針が残留');assert.equal(pol.getPolicy(4,1).allowNewHostility,true);}
+        if(saved!=='live'){game.legions=JSON.parse(JSON.stringify(game.legions)).map(l=>new Legion(l));ops.load(JSON.parse(JSON.stringify(ops.save())));}
+        if(mode==='manual')cmd.executeAppointLegionLeader(3,1,2);
+        else {game.playerClanId=99;assert.equal(game.aiStaffing.assignNewLegion(4,3),1);game.playerClanId=4;}
+        const newSeat=game.getLegionByClanNo(4,1);assert.equal(newSeat.id,91);assert.equal(newSeat.commanderId,3);assert.equal(newSeat.establishedTurnId,100);
+        assert.equal(pol.getPolicy(4,1).allowOffense,true,'再新設した軍団に旧攻勢方針が残留');assert.equal(pol.getPolicy(4,1).allowNewHostility,true,'再新設した軍団に旧交戦方針が残留');assert.equal(pol.canAttackClan(4,1,5),true);
+        assert.equal(pol.getPolicy(4,2).allowOffense,false);assert.equal(pol.getPolicy(5,1).allowOffense,false);assert(pol.hasHeldCouncilThisMonth(4));assert.equal(pol.canHoldCouncil(4),false);
+        pol.setPolicy(4,1,{allowOffense:false,allowNewHostility:false});assert.equal(game.aiStaffing.assignNewLegion(4,3),1);assert.equal(pol.getPolicy(4,1).allowOffense,false,'現職の再照会で方針をリセットしない');
+        game.legions=JSON.parse(JSON.stringify(game.legions)).map(l=>new Legion(l));assert.equal(pol.getPolicy(4,1).allowOffense,false,'現役の保存方針は維持');
+    }
+    // 外交再編は新旧当事者間の計画のみを消し、無関係な家の計画は残す。復元も再抽選しない。
+    for(const action of ['goodwill','alliance','dominate','truce','court_truce','marriage']){
+        const clans=[1,2,3,4].map(id=>new Clan({id,leaderId:id}));const game={clans,princesses:[],playerClanId:99,getClan:id=>clans.find(c=>c.id===Number(id))};
+        const dm=new DiplomacyManager(game);dm.changeStatus(1,2,'同盟');dm.setSentimentAbsolute(1,2,80);
+        const plan=targetId=>({targetId,action,gold:100,reason:'',...(action==='truce'?{score:100}:{})});
+        clans[0].currentDiplomacyTarget=plan(2);clans[1].currentDiplomacyTarget=plan(1);clans[2].currentDiplomacyTarget=plan(4);clans[3].currentDiplomacyTarget=plan(3);
+        assert(dm.reorganizeRelationsAfterRebellion(1,1));assert.equal(clans[0].currentDiplomacyTarget,null);assert.equal(clans[1].currentDiplomacyTarget,null);assert.equal(clans[2].currentDiplomacyTarget.targetId,4);assert.equal(clans[3].currentDiplomacyTarget.targetId,3);
+        const rows=JSON.parse(JSON.stringify(clans));game.clans=rows.map(r=>new Clan(r));new SaveManager(game)._restoreSavedDiplomacyPlans(rows);assert.equal(game.clans[0].currentDiplomacyTarget,null);assert.equal(game.clans[1].currentDiplomacyTarget,null);assert.equal(game.clans[2].currentDiplomacyTarget.action,action);assert.equal(game.clans[3].currentDiplomacyTarget.action,action);
+    }
+});
+
+test('r1160 攻城戦の兵数項は小規模戦と連続境界を維持し大軍の攻防力を増加させる', () => {
+    const ctx = createContext({ WarParams: global.GameConfig.War });
+    loadScript(ctx, 'js/war.js');
+    const W = vm.runInContext('WarSystem', ctx);
+    const config = global.GameConfig.War.War.SiegeSoldierScaling;
+    assert.strictEqual(config.Threshold, 3000);
+    assert.strictEqual(config.Exponent, 0.35);
+    for (const n of [0,1,150,1000,2999,3000]) assert.strictEqual(W.calcSiegeSoldierPower(n), Math.sqrt(n));
+    for (const n of [3001,5000,10000,20000,30000,50000,99999]) {
+        const expected = Math.pow(n, 0.85) / Math.pow(3000, 0.35);
+        assert.ok(Math.abs(W.calcSiegeSoldierPower(n) - expected) < 1e-9);
+        assert.ok(W.calcSiegeSoldierPower(n) > Math.sqrt(n));
+        assert.ok(W.calcSiegeSoldierPower(n) > W.calcSiegeSoldierPower(n-1));
+    }
+    assert.ok(W.calcSiegeSoldierPower(3001)-W.calcSiegeSoldierPower(3000) < 0.02);
+    assert.strictEqual((read('js/war.js').match(/WarSystem.calcSiegeSoldierPower\(soldiers\)/g)||[]).length,1);
+    assert.ok(!read('js/field_war.js').includes('calcSiegeSoldierPower'));
+});
+
+
+
+// 実コマンド処理を隔離実行し、部隊別の兵損害・城壁の確定値を検査する。
+const siegeRegressionRoles=['attacker','attacker_self_reinf','attacker_ally_reinf','defender','defender_self_reinf','defender_ally_reinf'];
+function runSiegeGuardRegression({n=30000,m=10000,wall=1600,role='attacker',action='siege',reinfs=false,player=true,highInt=false,guards=[],random=0}={}){
+ const ctx={console,Math:Object.assign(Object.create(Math),{random:()=>random})};ctx.window=ctx;vm.createContext(ctx);
+ for(const file of ['config.js','constants.js','game_math.js','skill_manager.js','war.js']) vm.runInContext(read('js/'+file),ctx);
+ const W=vm.runInContext('WarManager',ctx); const b=(id,clan,int=70)=>({id,name:'武将'+id,clan,status:'active',belongKunishuId:0,leadership:70,strength:70,intelligence:int,loyalty:90,factionId:0,skills:[],aptitudes:{}});
+ const ab=b(1,1,highInt?100:70),db=b(2,2,highInt?30:70);const abGroup=[ab,b(101,1,ab.intelligence),b(102,1,ab.intelligence)],dbGroup=[db,b(201,2,db.intelligence),b(202,2,db.intelligence)]; const castle=(id,ownerClan)=>({id,ownerClan,provinceId:id,legionId:0});const src=castle(1,1),dst=castle(2,2);
+ const army=(soldiers,ownerClan)=>({soldiers,ownerClan,morale:80,training:80,rice:soldiers*2,horses:Math.floor(soldiers*.3),guns:Math.floor(soldiers*.1)});
+ Object.assign(dst,army(m,2),{defense:wall});let msgs=[],logs=[],result=null;
+ const game={playerClanId:1,getClan:id=>({name:'家'+id}),getCastle:id=>id===1?src:dst,getProvince:()=>null,getCastleBushos:()=>dbGroup,getClanDaimyo:()=>null,ui:{addWarDetailLog:x=>logs.push(x),showWarActionMessage:(x,cb)=>{msgs=x;cb();}},bushos:[...abGroup,...dbGroup]};
+ const w=new W(game);w.state={active:true,phase:'action',turn:role,isPlayerInvolved:player,attacker:army(n,1),sourceCastle:src,defender:dst,atkBushos:abGroup,defBusho:db,deadSoldiers:{attacker:0,defender:0},plannedActions:Object.fromEntries(siegeRegressionRoles.map(r=>[r,{type:r===role?action:guards.includes(r)?'def_attack':'charge'}]))};
+ if(reinfs){for(const [key,owner,id,count] of [['selfReinforcement',1,3,n],['reinforcement',3,4,n],['defSelfReinforcement',2,5,m],['defReinforcement',4,6,m]])w.state[key]={...army(count,owner),castle:castle(id,owner),bushos:[b(id,owner),b(id+300,owner),b(id+400,owner)]};}
+ w.advanceWarTurn=()=>{};w.endWar=win=>{result=win};
+ for(const guard of guards){w.state.turn=guard;w.resolveWarAction('def_attack');} w.state.turn=role; w.resolveWarAction(action);const damage=msgs.find(x=>x.type==='damage');return {messages:msgs,remaining:w.state.defender.defense,wallHistory:w.state.wallDamageHistory?.at(-1)||0,damage:damage?{wall:damage.wallDmg,remaining:damage.currentStats.wallDefense,soldier:damage.soldierDmgDetails,counter:damage.counterDmg||0}:null,dead:w.state.deadSoldiers,result,logs};
+}
+
+
+test('r1161 籠城は本隊・自家援軍・他家援軍それぞれ自身の兵士損害だけを半減する', () => {
+    const defenders = siegeRegressionRoles.slice(3);
+    for (const player of [true,false]) for (const action of ['charge','bow','siege']) {
+        const ordinary = runSiegeGuardRegression({player,action});
+        const guarded = runSiegeGuardRegression({player,action,guards:['defender']});
+        assert.strictEqual(guarded.dead.defender,Math.floor(ordinary.dead.defender/2));
+        assert.strictEqual(guarded.dead.attacker,ordinary.dead.attacker,'反撃自体は軽減しない');
+        assert.ok(guarded.wallHistory<=ordinary.wallHistory);
+        if(player) for (const role of siegeRegressionRoles.slice(0,3)) {
+            const baseline=runSiegeGuardRegression({role,action,reinfs:true});
+            for (const guards of [[defenders[0]],[defenders[1]],[defenders[2]],defenders]) {
+                const actual=runSiegeGuardRegression({role,action,reinfs:true,guards});
+                for(const defender of defenders) {
+                    const loss=baseline.damage.soldier[defender];
+                    assert.strictEqual(actual.damage.soldier[defender],guards.includes(defender)?Math.floor(loss/2):loss);
+                }
+                assert.strictEqual(actual.damage.counter,baseline.damage.counter);
+                assert.strictEqual(actual.dead.defender,Object.values(actual.damage.soldier).reduce((a,b)=>a+b,0));
+            }
+        }
+    }
+    for(const player of [true,false]) {
+        const baseline=runSiegeGuardRegression({action:'fire',player,highInt:true});
+        const guarded=runSiegeGuardRegression({action:'fire',player,highInt:true,guards:['defender']});
+        assert.ok(baseline.wallHistory>0);
+        assert.strictEqual(guarded.wallHistory,baseline.wallHistory,'城壁直接攻撃の火計は従来どおり');
+        assert.strictEqual(guarded.dead.defender,0);
+    }
+});
+
+test('r1161 籠城の余り・全滅再配分・次ラウンド解除と装備損耗が整合する', () => {
+    const ctx=createContext({WarParams:global.GameConfig.War});loadScript(ctx,'js/war.js');
+    const manager=new (vm.runInContext('WarManager',ctx))({});
+    const army=n=>({soldiers:n,horses:n,guns:n});
+    const setup=(counts,guards)=>manager.state={defender:army(counts[0]),defSelfReinforcement:army(counts[1]),defReinforcement:army(counts[2]),attacker:army(100),deadSoldiers:{defender:0,attacker:0},plannedActions:Object.fromEntries(guards.map(role=>[role,{type:'def_attack'}]))};
+    let state=setup([100,100,100],['defender']);
+    let result=manager.distributeDamage(true,11);
+    assert.deepStrictEqual(Object.values(result.details),[2,4,3]);
+    assert.deepStrictEqual([state.defender.soldiers,state.defender.horses,state.defender.guns],[98,98,98]);
+    state.plannedActions={}; // processWarRoundのラウンド開始時リセット
+    result=manager.distributeDamage(true,12);assert.deepStrictEqual(Object.values(result.details),[4,4,4]);
+    state=setup([1,100,100],['defender']);result=manager.distributeDamage(true,12);
+    assert.deepStrictEqual(Object.values(result.details),[1,5,5]);assert.strictEqual(state.deadSoldiers.defender,11);
+    state=setup([1,1,1],['defender','defender_self_reinf','defender_ally_reinf']);result=manager.distributeDamage(true,500);assert.strictEqual(result.total,3);
+    state=setup([100,100,100],['attacker']);assert.strictEqual(manager.distributeDamage(false,11).total,11);
+});
+
+test('r1161 突撃・破壊・火計の城壁損害は実減少・履歴・ポップアップ・ログで一致する', () => {
+    for(const action of ['charge','siege','fire']) for(const player of [true,false]) {
+        const regular=runSiegeGuardRegression({action,player,wall:1600,highInt:true});
+        assert.ok(regular.wallHistory>0);assert.strictEqual(regular.wallHistory,1600-regular.remaining);
+        const final=runSiegeGuardRegression({action,player,wall:1,highInt:true});
+        assert.strictEqual(final.wallHistory,1);assert.strictEqual(final.result,true);assert.strictEqual(final.remaining,150);
+        if(player){assert.strictEqual(final.damage.wall,1);assert.strictEqual(final.damage.remaining,0);assert.ok(final.logs.some(log=>/城壁に(?:も)?1の(?:損害|被害)/.test(log)));}
+    }
+    const failure=runSiegeGuardRegression({action:'fire',highInt:true,random:0.9999});assert.strictEqual(failure.wallHistory,0);
+    const ctx=createContext({WarParams:global.GameConfig.War});loadScript(ctx,'js/war.js');
+    const manager=new (vm.runInContext('WarManager',ctx))({});
+    manager.state={defender:{defense:10},wallDamageHistory:[4,0]};
+    assert.strictEqual(manager.applySiegeWallDamage(4),4);assert.strictEqual(manager.applySiegeWallDamage(6),6);assert.strictEqual(manager.applySiegeWallDamage(3),0);
+    assert.deepStrictEqual(manager.state.wallDamageHistory,[4,10]);assert.strictEqual(manager.state.defender.defense,0);
 });
 
 Promise.all(pendingTests).then(() => {

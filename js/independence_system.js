@@ -1384,6 +1384,9 @@ class IndependenceSystem {
                     
                     clan.leaderId = rebellionLeader.id;
 
+                    // 通常の家督相続と同じく、新政権の下で作戦と長期目標を再立案する。
+                    this.game.aiOperationManager?.invalidateClanPlanning(oldClanId, { resetObjectives: true });
+
                     // 政権交代後の外交関係は DiplomacyManager が一元的に再編する。
                     // 旧来どおり友好度は反転し特殊関係は破棄するが、婚姻だけは
                     // 姫の実血縁一門が新政権に残っている場合に限って継承する。
