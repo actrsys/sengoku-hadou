@@ -199,7 +199,6 @@ class UIInfoManager {
         this.isKunishuSortAsc = false;
 
         // 所領分配のリセット
-        this.allotFiefSelectedIds = null;
         this.allotFiefSavedState = false;
         
         // ★全リスト共通の選択状態を記憶する箱

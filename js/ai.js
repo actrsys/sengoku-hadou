@@ -264,9 +264,7 @@ class AIEngine {
     _executeDomesticRepair(castle, doer) {
         castle.gold -= window.MainParams.CommandCost.Repair;
         const val = DomesticRules.calcRepair(doer, 1.0, true);
-        const oldVal = castle.defense;
-        castle.defense = Math.min(castle.maxDefense, castle.defense + val);
-        const actualVal = castle.defense - oldVal;
+        const actualVal = DomesticRules.applyImprovement(castle, 'repair', val);
         PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
         if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
         doer.isActionDone = true;
@@ -2840,12 +2838,7 @@ class AIEngine {
                 }
                 if (action.type === 'training') {
                     const val = DomesticRules.calcTraining(doer, castle.soldiers, 1.0, true);
-                    const oldVal = castle.training;
-                    const maxTraining = window.WarParams.Military.MaxTrainingNormal;
-                    // 戦争で得た100超の訓練値を通常訓練で100へ巻き戻さない。
-                    castle.training = oldVal >= maxTraining ? oldVal : Math.min(maxTraining, oldVal + val);
-                    
-                    const actualVal = castle.training - oldVal;
+                    const actualVal = DomesticRules.applyImprovement(castle, action.type, val);
                     PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
                     if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
                     
@@ -2854,12 +2847,7 @@ class AIEngine {
                 if (action.type === 'soldier_charity' && castle.rice >= window.MainParams.CommandCost.SoldierCharity) {
                     castle.rice -= window.MainParams.CommandCost.SoldierCharity;
                     const val = DomesticRules.calcSoldierCharity(doer, castle.soldiers, 1.0, true);
-                    const oldVal = castle.morale;
-                    const maxMorale = window.WarParams.Military.MaxMoraleNormal;
-                    // 戦争で得た100超の士気を兵施しで100へ巻き戻さない。
-                    castle.morale = oldVal >= maxMorale ? oldVal : Math.min(maxMorale, oldVal + val);
-                    
-                    const actualVal = castle.morale - oldVal;
+                    const actualVal = DomesticRules.applyImprovement(castle, action.type, val);
                     PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
                     if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
                     
@@ -2868,10 +2856,7 @@ class AIEngine {
                 if (action.type === 'farm' && availableGold >= window.MainParams.CommandCost.Farm) {
                     castle.gold -= window.MainParams.CommandCost.Farm;
                     const val = DomesticRules.calcDevelopment(doer, 1.0, true);
-                    const oldVal = castle.kokudaka;
-                    castle.kokudaka = Math.min(castle.maxKokudaka, castle.kokudaka + val);
-                    
-                    const actualVal = castle.kokudaka - oldVal;
+                    const actualVal = DomesticRules.applyImprovement(castle, action.type, val);
                     PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
                     if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
                     
@@ -2880,10 +2865,7 @@ class AIEngine {
                 if (action.type === 'commerce' && availableGold >= window.MainParams.CommandCost.Commerce) {
                     castle.gold -= window.MainParams.CommandCost.Commerce;
                     const val = DomesticRules.calcDevelopment(doer, 1.0, true);
-                    const oldVal = castle.commerce;
-                    castle.commerce = Math.min(castle.maxCommerce, castle.commerce + val);
-                    
-                    const actualVal = castle.commerce - oldVal;
+                    const actualVal = DomesticRules.applyImprovement(castle, action.type, val);
                     PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
                     if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
                     

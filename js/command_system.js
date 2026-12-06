@@ -1453,19 +1453,20 @@ class CommandSystem {
     }
 
     executeCommand(type, bushoIds, targetId) {
+        const isDomestic = ['farm', 'commerce', 'repair', 'training', 'soldier_charity'].includes(type);
         // 確定前のイベント中に落城・積雪・武将異動があっても、移動を部分実行しない。
         if (type === 'move_deploy' && !this._validateTravelOrder('move', bushoIds, targetId)) return;
         // 移動は専用の通行・参加者判定を使う。通常内政と城主任命は
         // 現在の拠点にいる適格な武将を資源/役職更新前に確認する。
-        if (['farm', 'commerce', 'repair', 'training', 'soldier_charity', 'appoint'].includes(type)
+        if ((isDomestic || type === 'appoint')
             && !this._validateLocalCommandActors(bushoIds, { allowDone: type === 'appoint' })) return;
         const castle = this.game.getCurrentTurnCastle(); 
-        let totalVal = 0, cost = 0, count = 0, actionName = "";
+        let totalVal = 0, count = 0, actionName = "";
         const spec = COMMAND_SPECS[type]; 
 
         // 開始時点ですでに上限なら実行不可。メニューと同じ正規条件を用い、
         // 一括実行中には再判定しない（途中で上限到達しても選択済み武将は実行する）。
-        if (['farm', 'commerce', 'repair', 'training', 'soldier_charity'].includes(type)
+        if (isDomestic
             && typeof spec.canExecute === 'function' && !spec.canExecute(this.game, castle)) {
             this.game.ui.showDialog('現在の拠点ではこの命令を実行できません。', false);
             return;
@@ -1534,38 +1535,27 @@ class CommandSystem {
         } else bushoIds.forEach(bid => {
             const busho = this.game.getBusho(bid); if (!busho) return;
             const previousCount = count;
+            let val, actualVal;
             
             if (type === 'farm') { 
                 if (castle.gold >= spec.costGold) { 
-                    const val = DomesticRules.calcDevelopment(busho, bonusRate, true); castle.gold -= spec.costGold; 
-                    const oldVal = castle.kokudaka;
-                    castle.kokudaka = Math.min(castle.maxKokudaka, castle.kokudaka + val); 
-                    const actualVal = castle.kokudaka - oldVal;
+                    val = DomesticRules.calcDevelopment(busho, bonusRate, true); castle.gold -= spec.costGold; 
+                    actualVal = DomesticRules.applyImprovement(castle, type, val);
                     totalVal += actualVal; count++; actionName = "石高開発";
-                    PersonnelRules.addAchievement(busho, this._calcPlayerDomesticMerit(actualVal, val)); 
-                    this.game.factionSystem.updateRecognition(busho, 10);
                 }
             }
             else if (type === 'commerce') { 
                 if (castle.gold >= spec.costGold) { 
-                    const val = DomesticRules.calcDevelopment(busho, bonusRate, true); castle.gold -= spec.costGold; 
-                    const oldVal = castle.commerce;
-                    castle.commerce = Math.min(castle.maxCommerce, castle.commerce + val); 
-                    const actualVal = castle.commerce - oldVal;
+                    val = DomesticRules.calcDevelopment(busho, bonusRate, true); castle.gold -= spec.costGold; 
+                    actualVal = DomesticRules.applyImprovement(castle, type, val);
                     totalVal += actualVal; count++; actionName = "鉱山開発";
-                    PersonnelRules.addAchievement(busho, this._calcPlayerDomesticMerit(actualVal, val));
-                    this.game.factionSystem.updateRecognition(busho, 10);
                 }
             }
             else if (type === 'repair') { 
                 if (castle.gold >= spec.costGold) { 
-                    const val = DomesticRules.calcRepair(busho, bonusRate, true); castle.gold -= spec.costGold; 
-                    const oldVal = castle.defense;
-                    castle.defense = Math.min(castle.maxDefense, castle.defense + val); 
-                    const actualVal = castle.defense - oldVal;
+                    val = DomesticRules.calcRepair(busho, bonusRate, true); castle.gold -= spec.costGold; 
+                    actualVal = DomesticRules.applyImprovement(castle, type, val);
                     totalVal += actualVal; count++; actionName = "城壁修復";
-                    PersonnelRules.addAchievement(busho, this._calcPlayerDomesticMerit(actualVal, val));
-                    this.game.factionSystem.updateRecognition(busho, 10);
                 }
             }
             else if (type === 'training') { 
@@ -1574,14 +1564,9 @@ class CommandSystem {
                     castle.rice -= spec.costRice;  
 
                     // 「その城の兵士数 (castle.soldiers)」を渡して計算してもらいます
-                    const val = DomesticRules.calcTraining(busho, castle.soldiers, bonusRate, true); 
-                    const maxTraining = window.WarParams.Military.MaxTrainingNormal;
-                    const oldVal = castle.training;
-                    castle.training = oldVal >= maxTraining ? oldVal : Math.min(maxTraining, oldVal + val); 
-                    const actualVal = castle.training - oldVal;
+                    val = DomesticRules.calcTraining(busho, castle.soldiers, bonusRate, true); 
+                    actualVal = DomesticRules.applyImprovement(castle, type, val);
                     totalVal += actualVal; count++; actionName = "訓練";
-                    PersonnelRules.addAchievement(busho, this._calcPlayerDomesticMerit(actualVal, val));
-                    this.game.factionSystem.updateRecognition(busho, 10);
                 }
             }
             else if (type === 'soldier_charity') { 
@@ -1590,21 +1575,20 @@ class CommandSystem {
                     castle.rice -= spec.costRice;  
 
                     // こちらも「その城の兵士数」を渡します
-                    const val = DomesticRules.calcSoldierCharity(busho, castle.soldiers, bonusRate, true); 
-                    const maxMorale = window.WarParams.Military.MaxMoraleNormal;
-                    const oldVal = castle.morale;
-                    castle.morale = oldVal >= maxMorale ? oldVal : Math.min(maxMorale, oldVal + val); 
-                    const actualVal = castle.morale - oldVal;
+                    val = DomesticRules.calcSoldierCharity(busho, castle.soldiers, bonusRate, true); 
+                    actualVal = DomesticRules.applyImprovement(castle, type, val);
                     totalVal += actualVal; count++; actionName = "兵施し";
-                    PersonnelRules.addAchievement(busho, this._calcPlayerDomesticMerit(actualVal, val));
-                    this.game.factionSystem.updateRecognition(busho, 10);
                 }
             }
             // 資源不足でどの分岐も成立しなかった武将の行動は消費しない。
-            if (count > previousCount) busho.isActionDone = true;
+            if (count > previousCount) {
+                PersonnelRules.addAchievement(busho, this._calcPlayerDomesticMerit(actualVal, val));
+                this.game.factionSystem.updateRecognition(busho, 10);
+                busho.isActionDone = true;
+            }
         });
 
-        if (count === 0 && ['farm', 'commerce', 'repair', 'training', 'soldier_charity'].includes(type)) {
+        if (count === 0 && isDomestic) {
             this.game.ui.showDialog('実行に必要な資源が不足しています。', false);
             return;
         }

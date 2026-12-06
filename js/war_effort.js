@@ -1903,9 +1903,6 @@ Object.assign(WarManager.prototype, {
 
                 const winnerClan = s.attacker.ownerClan; // 勝ったのは攻撃側です
                 
-                // ★追加：大名を登用した時のご褒美パワーをリセットしておきます
-                this.daimyoHiredBonus = 0;
-
                 if (this.pendingPrisoners && this.pendingPrisoners.length > 0) {
                     if (winnerClan === this.game.playerClanId) {
                         
@@ -2681,6 +2678,8 @@ Object.assign(WarManager.prototype, {
     startPrisonerPhase(context = null) {
         // 前の捕虜画面が生きていれば、前の終了待ちだけ中断通知しておく。
         if (this._prisonerPhaseFlow) this._invalidatePrisonerPhase();
+        // 戦後・断交人質のどちらも、当該処遇中の大名登用成功だけを補正に用いる。
+        this.daimyoHiredBonus = 0;
         // 外交断交など戦後処理以外から捕虜UIを再利用する場合は、完了後の戻り先を保持する。
         // 通常の戦後処理では context を渡さず、従来どおり戦後処理→ターン終了へ進む。
         this._prisonerPhaseContext = context && typeof context === 'object' ? context : null;

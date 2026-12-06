@@ -763,7 +763,7 @@ test('士気上限は内部120・通常100・ゲージ100を設定の正本か�
     assert.ok(!sources.includes('MaxMoraleBase'));
     assert.ok(!/MaxMorale(?:Base|Internal)[^\n]*(?:\?|:)\s*120/.test(sources));
     assert.ok(!sources.includes('? window.WarParams.Military.MaxMoraleInternal'));
-    assert.ok(read('js/command_system.js').includes('MaxMoraleNormal'));
+    assert.ok(read('js/domestic_rules.js').includes('MaxMoraleNormal'));
     assert.ok(read('js/ui.js').includes('MaxMoraleGauge'));
 });
 
@@ -11792,7 +11792,8 @@ test('訓練上限も士気と同じ内部120・通常100・ゲージ100を設�
     const ui = read('js/ui.js');
     const interview = read('js/interview_system.js');
     assert.ok(commandCatalog.includes('MaxTrainingNormal'));
-    assert.ok(commandSystem.includes('MaxTrainingNormal'));
+    assert.ok(read('js/domestic_rules.js').includes('MaxTrainingNormal'));
+    assert.ok(commandSystem.includes('DomesticRules.applyImprovement'));
     assert.ok(fieldWar.includes('MaxTrainingInternal'));
     assert.ok(warEffort.includes('MaxTrainingInternal'));
     assert.ok(ui.includes('MaxTrainingGauge'));
@@ -11800,13 +11801,27 @@ test('訓練上限も士気と同じ内部120・通常100・ゲージ100を設�
     assert.ok(![commandCatalog, commandSystem, fieldWar, warEffort, ui, interview].join('\n').includes('Military.MaxTraining;'));
 });
 
-test('通常の訓練・兵施しは戦争由来の100超を100へ巻き戻さない', () => {
+test('通常内政の共通上限処理は実増分を返し、訓練・士気の戦争由来100超を巻き戻さない', () => {
+    const ctx = createContext();
+    loadScript(ctx, 'js/config.js');
+    loadScript(ctx, 'js/domestic_rules.js');
+    const rules = ctx.DomesticRules;
+    for (const [type, key, capKey] of [
+        ['farm','kokudaka','maxKokudaka'], ['commerce','commerce','maxCommerce'],
+        ['repair','defense','maxDefense'], ['training','training',null], ['soldier_charity','morale',null]
+    ]) {
+        for (const old of [0, 97, 100, 110]) {
+            const castle = { [key]:old };
+            if (capKey) castle[capKey] = 100;
+            const expected = !capKey && old >= 100 ? old : Math.min(100, old + 5);
+            assert.strictEqual(rules.applyImprovement(castle,type,5), expected-old);
+            assert.strictEqual(castle[key],expected);
+        }
+    }
     const ai = read('js/ai.js');
     const command = read('js/command_system.js');
-    assert.ok(ai.includes('oldVal >= maxTraining ? oldVal : Math.min(maxTraining, oldVal + val)'));
-    assert.ok(ai.includes('oldVal >= maxMorale ? oldVal : Math.min(maxMorale, oldVal + val)'));
-    assert.ok(command.includes('oldVal >= maxTraining ? oldVal : Math.min(maxTraining, oldVal + val)'));
-    assert.ok(command.includes('oldVal >= maxMorale ? oldVal : Math.min(maxMorale, oldVal + val)'));
+    assert.strictEqual((ai.match(/DomesticRules\.applyImprovement\(/g)||[]).length,5);
+    assert.strictEqual((command.match(/DomesticRules\.applyImprovement\(/g)||[]).length,5);
     assert.ok(ai.includes('const targetMaxMorale = Math.min(normalMoraleCap'));
 });
 
@@ -13140,8 +13155,10 @@ test('軍師・国主任命コマンドは実際に選べる候補がいる時�
     assert.ok(legionRule.includes('const hasCandidate = game.getClanBushos(game.playerClanId).some'));
     assert.ok(legionRule.includes('CAN_EXECUTE_RULES.isLegionCommanderAppointmentCandidate(b)'));
     assert.ok(legionRule.includes('!hasCandidate || legionNumber > myCastles.length'));
-    assert.ok(legionRule.includes('game.castleManager.getActiveCommanderCastleIds(game.playerClanId)'));
-    assert.ok(legionRule.includes('game.getDaimyoHomeCastle(game.playerClanId)'));
+    assert.ok(legionRule.includes('CAN_EXECUTE_RULES.legionCastleCandidatePredicate(game)'));
+    const predicate = catalog.slice(catalog.indexOf('legionCastleCandidatePredicate:'), legionAt);
+    assert.ok(predicate.includes('game.castleManager.getActiveCommanderCastleIds(game.playerClanId)'));
+    assert.ok(predicate.includes('game.getDaimyoHomeCastle(game.playerClanId)'));
 });
 
 
@@ -13172,9 +13189,8 @@ test('r605 国主任命は大名居城と既存国主居城を除いた任命先
     };
     game.castleManager = new CastleManager(game);
     const canSelectCastles = () => {
-        const home = game.getDaimyoHomeCastle(game.playerClanId);
-        const occupied = game.castleManager.getActiveCommanderCastleIds(game.playerClanId);
-        return game.getClanCastles(game.playerClanId).filter(c => Number(c.id) !== Number(home.id) && !occupied.has(Number(c.id)));
+        const predicate = vm.runInContext('CAN_EXECUTE_RULES.legionCastleCandidatePredicate', ctx)(game);
+        return game.getClanCastles(game.playerClanId).filter(predicate);
     };
     assert.strictEqual(canSelectCastles().length, 0, '既存の国主任命画面には選べる城がない');
     assert.strictEqual(rule(game, 3), false, '第三席を有効表示してはならない');
@@ -14327,7 +14343,7 @@ test('高頻度の候補探索は同値な所有集合を1回だけ共用し、�
     const kyoten = read('js/ui_info_kyoten.js');
     const selectStart = kyoten.indexOf('// ★選択モード（国主任命）');
     const selectBlock = kyoten.slice(selectStart, selectStart + 1800);
-    assert.ok(selectBlock.includes('const commanderCastleIds = this.game.castleManager.getActiveCommanderCastleIds(this.game.playerClanId);'));
+    assert.ok(selectBlock.includes('CAN_EXECUTE_RULES.legionCastleCandidatePredicate(this.game)'));
     assert.ok(!selectBlock.includes('this.game.bushos.forEach(b =>'), '国主在城地を全武将から独自集計しない');
     assert.ok(!selectBlock.includes('getClanBushos(this.game.playerClanId)'));
 });
@@ -27899,6 +27915,50 @@ test('r557 有効な外交人質処遇は従来通り完了通知を返す', asy
 });
 
 
+// 戦後の大名登用補正は、その捕虜処遇にだけ有効。断交人質の別処遇へ持ち越さない。
+test('捕虜処遇ごとに大名登用補正を初期化し、同一処遇中の家臣登用には維持する', async () => {
+    const {war, game, dialogs} = createPrisonerPhaseHarness();
+    game.castles = [{id:11,ownerClan:1}, {id:12,ownerClan:3}];
+    game.getCurrentTurnCastle = () => game.castles[0];
+    war.state = {active:false, oldDefClanId:2, attacker:{ownerClan:1}};
+    const bonuses = [], joined = [];
+    let finished = 0, completed = 0;
+    game.finishTurn = () => { finished++; };
+    game.affiliationSystem.joinClan = (b, clanId, castleId, _loyalty, _keep, opts) => {
+        joined.push([b.id, clanId, castleId, opts.deferFactionUpdate]);
+        b.clan = clanId;
+    };
+    // 成功確定のfixture。本体の登用操作と補正の受け渡しを使用し、乱数式は別の回帰で検査する。
+    war.calcPrisonerHireProb = (_recruiter, p, _clan, _extinct, bonus) => {
+        bonuses.push([p.id, bonus]); return 1;
+    };
+    const daimyo = {id:40,name:'旧当主',isDaimyo:true,clan:2,castleId:11};
+    const retainer = {id:41,name:'旧家臣',isDaimyo:false,clan:2,castleId:11};
+    war.pendingPrisoners = [daimyo, retainer];
+    war.startPrisonerPhase();
+    await dialogs.at(-1).opts.choices[0].onClick();
+    dialogs.at(-1).ok();
+    await dialogs.at(-1).ok();
+    await war.processHireList([retainer.id]);
+    dialogs.at(-1).ok();
+    await dialogs.at(-1).ok();
+    assert.strictEqual(finished,1,'戦後処遇が完了する');
+    assert.deepStrictEqual(bonuses,[[40,0],[41,0.5]],'同じ戦後処遇の補正は維持');
+    // 別月の断交人質処遇。DiplomacyManagerと同じ入口・オプションで開始する。
+    game.month++;
+    const hostage = {id:42,name:'別家人質',isDaimyo:false,clan:3,castleId:11};
+    war.pendingPrisoners = [hostage];
+    war.pendingKills = [];
+    war.startPrisonerPhase({skipWarCleanup:true,deferFactionUpdate:true,onComplete:()=>{completed++;}});
+    await war.processHireList([hostage.id]);
+    dialogs.at(-1).ok();
+    await dialogs.at(-1).ok();
+    assert.deepStrictEqual(bonuses,[[40,0],[41,0.5],[42,0]],'別の処遇へ補正を持ち越さない');
+    assert.deepStrictEqual(joined,[[40,1,11,false],[41,1,11,false],[42,1,11,true]]);
+    assert.strictEqual(completed,1,'外交側へ一度だけ戻る');
+    assert.strictEqual(finished,1,'人質処遇は戦後ターン終了を実行しない');
+});
+
 // r558: 滅亡の所属・軍団整理を終えた後の会話待ちから、旧ゲーム状態へ戻らない。
 function createR558ExtinctionHarness(playerClanId = 2) {
     let releaseDialog;
@@ -28294,7 +28354,7 @@ test('r562 国主の在城地選択UIは軍団正本の共通窓口を使用す�
     const code = read('js/ui_info_kyoten.js');
     const start = code.indexOf('if (isSelectMode && selectData) {', code.indexOf('_renderKyotenList('));
     const block = code.slice(start, start + 1050);
-    assert.ok(block.includes('this.game.castleManager.getActiveCommanderCastleIds(this.game.playerClanId)'));
+    assert.ok(block.includes('CAN_EXECUTE_RULES.legionCastleCandidatePredicate(this.game)'));
     assert.ok(!block.includes('b.isCommander'), '旧フラグでの自前探索へ戻さない');
 });
 
@@ -29360,6 +29420,10 @@ function createR576DomesticCase() {
         MainParams:{Economy:{MaxLoyalty:100}},
         WarParams:{Military:{MaxTrainingNormal:100,MaxMoraleNormal:100,MaxTrainingGauge:100,MaxMoraleGauge:100}}
     });
+    const rulesCtx = createContext();
+    loadScript(rulesCtx, 'js/config.js');
+    loadScript(rulesCtx, 'js/domestic_rules.js');
+    ctx.DomesticRules.applyImprovement = rulesCtx.DomesticRules.applyImprovement;
     loadScript(ctx,'js/command_system.js');
     const Command=vm.runInContext('CommandSystem',ctx);
     const castle={id:1,name:'拠点',ownerClan:1,gold:60,rice:100,population:3000,peoplesLoyalty:60,

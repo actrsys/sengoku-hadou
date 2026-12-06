@@ -44,6 +44,24 @@ class DomesticRules {
         return Math.max(1, Math.round(val)); 
     }
 
+    /** 通常内政の効果を反映し、上限適用後の実増分を返す（プレイヤー・AI共通）。 */
+    static applyImprovement(castle, type, val) {
+        let key, cap, preserveOverCap = false;
+        switch (type) {
+            case 'farm': key = 'kokudaka'; cap = castle.maxKokudaka; break;
+            case 'commerce': key = 'commerce'; cap = castle.maxCommerce; break;
+            case 'repair': key = 'defense'; cap = castle.maxDefense; break;
+            case 'training':
+                key = 'training'; cap = window.WarParams.Military.MaxTrainingNormal; preserveOverCap = true; break;
+            case 'soldier_charity':
+                key = 'morale'; cap = window.WarParams.Military.MaxMoraleNormal; preserveOverCap = true; break;
+        }
+        const oldVal = castle[key];
+        // 戦争由来の訓練・士気の通常上限超過は巻き戻さない。
+        castle[key] = preserveOverCap && oldVal >= cap ? oldVal : Math.min(cap, oldVal + val);
+        return castle[key] - oldVal;
+    }
+
     /** 隣接城の安全度から人口・兵士の自然増加倍率(0.2〜1.2)を計算する。 */
     static calcNeighborGrowthMultiplier(castle, game) {
         let multiplier = 1.2;

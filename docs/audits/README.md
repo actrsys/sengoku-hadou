@@ -1,3 +1,8 @@
+- [r1186 通常内政の効果反映・実増分の共通化](./r1186_domestic_improvement_rules_cleanup_2026-12-07.md)
+- [r1185 プレイヤー内政の実行後処理共通化](./r1185_player_domestic_completion_cleanup_2026-12-07.md)
+- [r1184 国主任命先・所領分配メニューの拠点資格共通化](./r1184_legion_castle_candidate_cleanup_2026-12-06.md)
+- [r1183 所領分配表示判定の共通化・通常監査](./r1183_allot_fief_view_cleanup_2026-12-06.md)
+- [r1182 捕虜処遇の大名登用補正持越し修正](./r1182_prisoner_phase_bonus_reset_2026-12-06.md)
 - [r1181 国主席検索一元化・通常監査](./r1181_commander_seat_lookup_cleanup_2026-12-06.md)
 - [r1180 未使用委任画面撤去・通常監査](./r1180_obsolete_delegation_view_cleanup_2026-12-06.md)
 - [r1179 攻城戦操作資格の一元化・通常監査](./r1179_siege_control_authority_cleanup_2026-12-06.md)

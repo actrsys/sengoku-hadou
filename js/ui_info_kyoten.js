@@ -316,15 +316,8 @@ Object.assign(UIInfoManager.prototype, {
 
             // ★選択モード（国主任命）の時だけ、選んではいけないお城（大名の居城や、すでに国主がいる城）を隠します！
             if (isSelectMode && selectData) {
-                const daimyoHome = this.game.getDaimyoHomeCastle(this.game.playerClanId);
-                // 現職国主の在城地は軍団正本から一度だけ取得する。
-                // 武将の表示用isCommanderが欠けていても任命候補に出さない。
-                const commanderCastleIds = this.game.castleManager.getActiveCommanderCastleIds(this.game.playerClanId);
-                this.kyotenCastles = this.kyotenCastles.filter(c => {
-                    if (daimyoHome && Number(c.id) === Number(daimyoHome.id)) return false;
-                    if (commanderCastleIds.has(Number(c.id))) return false;
-                    return true;
-                });
+                this.kyotenCastles = this.kyotenCastles.filter(
+                    CAN_EXECUTE_RULES.legionCastleCandidatePredicate(this.game));
                 this.selectedCastleIdForLegion = null; // リセットしておきます
             }
 
@@ -621,7 +614,6 @@ Object.assign(UIInfoManager.prototype, {
         this.closeCommonModal();
         const legion = this.game.getLegionByClanNo(this.game.playerClanId, legionNo);
         if (!legion || Number(legion.commanderId) <= 0) return;
-        this.allotFiefSelectedIds = null;
         this.allotFiefSavedState = false;
         // 画面を再描画しても最初に選んだ国主を保持し、後任への操作持越しを防ぐ。
         this.pushModal('allot_fief', [legionNo, legion, Number(legion.commanderId)]);
@@ -643,7 +635,6 @@ Object.assign(UIInfoManager.prototype, {
             });
         }
 
-        let targetLegionId = legionNo;
         const numberNames = ["直轄", "第一席", "第二席", "第三席", "第四席", "第五席", "第六席", "第七席", "第八席"];
         let legionName = numberNames[legionNo] || `第${legionNo}席`;
 
@@ -673,6 +664,16 @@ Object.assign(UIInfoManager.prototype, {
             return a.id - b.id;
         });
 
+        // 初期表示と選択操作で、所属表示と変更有無の判定を共用する。
+        const getDisplayLegion = (castle, isChecked, originalLegionStr) => {
+            if (isChecked) return legionName;
+            return Number(castle.legionId) === Number(legionNo) ? "直轄" : originalLegionStr;
+        };
+        const hasSelectionChanged = () => !!this.allotFiefInitialIds && (
+            this.commonSelectedIds.length !== this.allotFiefInitialIds.length ||
+            this.commonSelectedIds.some(id => !this.allotFiefInitialIds.includes(id))
+        );
+
         let items = [];
         myCastles.forEach(c => {
             const cId = Number(c.id);
@@ -684,16 +685,7 @@ Object.assign(UIInfoManager.prototype, {
                 originalLegionStr = numberNames[c.legionId] || `第${c.legionId}席`;
             }
 
-            let displayLegionStr = "";
-            if (isChecked) {
-                displayLegionStr = legionName;
-            } else {
-                if (Number(c.legionId) === Number(legionNo)) {
-                    displayLegionStr = "直轄";
-                } else {
-                    displayLegionStr = originalLegionStr;
-                }
-            }
+            const displayLegionStr = getDisplayLegion(c, isChecked, originalLegionStr);
 
             const castellan = this.game.getBusho(c.castellanId);
             const castellanName = castellan ? castellan.name : "なし";
@@ -712,24 +704,11 @@ Object.assign(UIInfoManager.prototype, {
                     const isNowChecked = this.commonSelectedIds.includes(cId);
                     if (statusSpan) {
                         statusSpan.classList.toggle('is-selected-status', isNowChecked);
-                        if (isNowChecked) {
-                            statusSpan.textContent = legionName;
-                        } else if (Number(c.legionId) === Number(legionNo)) {
-                            statusSpan.textContent = "直轄";
-                        } else {
-                            statusSpan.textContent = originalLegionStr;
-                        }
+                        statusSpan.textContent = getDisplayLegion(c, isNowChecked, originalLegionStr);
                     }
                     
                     // ★追加：最初の状態から「変更」があった時だけ決定ボタンを明るくします！
-                    let isChanged = false;
-                    if (this.allotFiefInitialIds) {
-                        if (this.commonSelectedIds.length !== this.allotFiefInitialIds.length) {
-                            isChanged = true;
-                        } else {
-                            isChanged = this.commonSelectedIds.some(id => !this.allotFiefInitialIds.includes(id));
-                        }
-                    }
+                    const isChanged = hasSelectionChanged();
                     
                     if (this.selectorView && typeof this.selectorView.setConfirmEnabled === 'function') {
                         this.selectorView.setConfirmEnabled(isChanged);
@@ -781,14 +760,7 @@ Object.assign(UIInfoManager.prototype, {
         // ★変更：画面を開いた直後は「変更なし（初期状態）」なので決定ボタンを暗くします
         const confirmBtn = document.getElementById('selector-confirm-btn');
         if (confirmBtn) {
-            let isChanged = false;
-            if (this.allotFiefInitialIds) {
-                if (this.commonSelectedIds.length !== this.allotFiefInitialIds.length) {
-                    isChanged = true;
-                } else {
-                    isChanged = this.commonSelectedIds.some(id => !this.allotFiefInitialIds.includes(id));
-                }
-            }
+            const isChanged = hasSelectionChanged();
             if (this.selectorView && typeof this.selectorView.setConfirmEnabled === 'function') {
                 this.selectorView.setConfirmEnabled(isChanged);
             } else {

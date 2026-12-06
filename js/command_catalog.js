@@ -99,6 +99,14 @@ const CAN_EXECUTE_RULES = {
             return PersonnelRules.canEmployRonin(game, b);
         });
     },
+    // 国主任命・所領分配メニューと国主任命先一覧の拠点保護条件。
+    // 判定に必要な居城と現職国主の在城地は呼出しごとに一度だけ取得する。
+    legionCastleCandidatePredicate: (game) => {
+        const homeCastle = game.getDaimyoHomeCastle(game.playerClanId);
+        const commanderCastleIds = game.castleManager.getActiveCommanderCastleIds(game.playerClanId);
+        return c => (!homeCastle || Number(c.id) !== Number(homeCastle.id))
+            && !commanderCastleIds.has(Number(c.id));
+    },
     canManageLegion: (game, legionNumber) => {
         const myCastles = game.getClanCastles(game.playerClanId);
         if (myCastles.length <= 1) return false;
@@ -111,12 +119,7 @@ const CAN_EXECUTE_RULES = {
         if (!hasCandidate || legionNumber > myCastles.length) return false;
         // 国主任命画面と同じ城側の正本で、任命先が残っているかを判定する。
         // 居城と現職国主の在城地しか残っていない場合、候補ゼロの画面を開かない。
-        const homeCastle = game.getDaimyoHomeCastle(game.playerClanId);
-        const occupiedCastleIds = game.castleManager.getActiveCommanderCastleIds(game.playerClanId);
-        return myCastles.some(c =>
-            (!homeCastle || Number(c.id) !== Number(homeCastle.id))
-            && !occupiedCastleIds.has(Number(c.id))
-        );
+        return myCastles.some(CAN_EXECUTE_RULES.legionCastleCandidatePredicate(game));
     },
     // 国主解任用の判定ルール（国主が存在する時だけ押せるようにします）
     canDismissLegion: (game, legionNumber) => {
@@ -134,12 +137,7 @@ const CAN_EXECUTE_RULES = {
             && Number(l.legionNo) === legionNumber && Number(l.commanderId) > 0);
         if (!hasLegion) return false;
         // 分配一覧と同じ除外条件。国主・大名の居城しかない場合は操作できない。
-        const homeCastle = game.getDaimyoHomeCastle(game.playerClanId);
-        const commanderCastleIds = game.castleManager.getActiveCommanderCastleIds(game.playerClanId);
-        return myCastles.some(c =>
-            (!homeCastle || Number(c.id) !== Number(homeCastle.id))
-            && !commanderCastleIds.has(Number(c.id))
-        );
+        return myCastles.some(CAN_EXECUTE_RULES.legionCastleCandidatePredicate(game));
     },
     // メニューの実行可否と実際の候補一覧は同じ資格を使う。
     // 取得方法（some/filter）と候補の並び替えは各呼出元の責務のままにする。
