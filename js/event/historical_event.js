@@ -2274,6 +2274,9 @@ window.GameEvents.push({
         // 城主も退去・接収後の転任がすべて確定してから一度だけ選出する。
         const affectedCastleIds = new Set(ashikagaCastles.map(c => Number(c.id)));
         const deferredUpdate = { deferFactionUpdate: true, deferCastleLordUpdate: true, deferUI: true };
+        // 全領地接収で旧家は消滅する。通常の滅亡・吸収と同じ窓口で
+        // 外家に残る人質も含めて担保を解除し、所属の処遇は既存経路に任せる。
+        game.diplomacyManager.settleHostagesFromExtinctClan(ashikagaClanId);
         await game.lifeSystem.executeDeath(yoshiteru, { deferFactionUpdate: true });
 
         // ③ 旧家臣を浪人にする（生存スキルによる残党化も従来の正規処理に任せる）。

@@ -32500,6 +32500,7 @@ test('r642 永禄の変は城主候補ゼロ・一部不足でも成立し、補
         context.MapGraphService = { isAdjacent: () => true };
         loadScript(context, 'js/event/historical_event.js');
         loadScript(context, 'js/affiliation_system.js');
+        loadScript(context, 'js/diplomacy.js');
         const event = context.GameEvents.find(e => e.id === 'historical_eiroku_no_hen');
         assert.ok(event);
         const castles = [
@@ -32536,6 +32537,7 @@ test('r642 永禄の変は城主候補ゼロ・一部不足でも成立し、補
         };
         context.game = game;
         game.affiliationSystem = vm.runInContext('new AffiliationSystem(game)', context);
+        game.diplomacyManager = vm.runInContext('new DiplomacyManager(game)', context);
         game.affiliationSystem.updateUI = () => {};
         game.castleManager = { changeOwner(c, id) { c.ownerClan = id; c.castellanId = 0; } };
         game.lifeSystem = { async executeDeath(v) { v.status = 'dead'; v.isDaimyo = false; } };
@@ -40394,7 +40396,7 @@ ctx.BushoStatusRules={isActive:b=>b.status==='active',isRonin:b=>b.status==='ron
 ctx.LifeStatusRules={isPresent:b=>b.status==='active'||b.status==='ronin',isDead:b=>b.status==='dead',isUnavailable:b=>b.status==='dead'||b.status==='unborn'};
 ctx.MapGraphService={isAdjacent:()=>true};
 ctx.PersonnelRules={calcAffinityDiff:()=>10};
-load('js/event/historical_event.js');load('js/affiliation_system.js');
+load('js/event/historical_event.js');load('js/affiliation_system.js');load('js/diplomacy.js');
 const ev=ctx.GameEvents.find(e=>e.id==='historical_eiroku_no_hen');
 const castles=[{id:26,ownerClan:17,castellanId:1017003,samuraiIds:[1017003,1017029,1017004],legionId:0},{id:90,ownerClan:17,castellanId:1017035,samuraiIds:[1017035],legionId:0},{id:38,ownerClan:20,castellanId:1020021,samuraiIds:[1020021,1020042,1020043],legionId:0},{id:39,ownerClan:20,castellanId:1020024,samuraiIds:[1020024],legionId:0},{id:51,ownerClan:20,castellanId:1020029,samuraiIds:[1020029],legionId:0},{id:127,ownerClan:20,castellanId:1020014,samuraiIds:[1020014],legionId:0}];
 function b(id,clan,castleId,status='active',extras={}){return {id,clan,castleId,status,isCastellan:castles.some(c=>c.castellanId===id),isDaimyo:false,isCommander:false,isGunshi:false,belongKunishuId:0,fullName:String(id),name:String(id),loyalty:90,nemesisIds:[],nemesisList:[],wifeIds:[],achievementTotal:300,leadership:60,strength:60,politics:60,diplomacy:60,intelligence:60,charm:60,affinity:50, ...extras}}
@@ -40408,7 +40410,7 @@ const game={castles,bushos,clans,legions:[],year:1565,month:5,playerClanId:88,ph
  historySystem:{record(){counts.history++}},
  castleManager:{changeOwner(c,id){c.ownerClan=id;c.castellanId=0},disbandLegion(){}},
  lifeSystem:{async executeDeath(v){v.status='dead';v.isDaimyo=false;v.isCastellan=false;const c=game.getCastle(v.castleId);if(c)c.samuraiIds=c.samuraiIds.filter(id=>id!==v.id);}},
-};ctx.game=game; game.affiliationSystem=vm.runInContext('new AffiliationSystem(game)',ctx);
+};ctx.game=game; game.affiliationSystem=vm.runInContext('new AffiliationSystem(game)',ctx);game.diplomacyManager=vm.runInContext('new DiplomacyManager(game)',ctx);
 const oldUpdate=game.affiliationSystem.updateCastleLord.bind(game.affiliationSystem);game.affiliationSystem.updateCastleLord=(c)=>{counts.lord++;return oldUpdate(c)};
 const oldBecome=game.affiliationSystem.becomeRonin.bind(game.affiliationSystem);game.affiliationSystem.becomeRonin=(v,r,o)=>{counts.opts.push(o||{});return oldBecome(v,r,o)};
 const oldMove=game.affiliationSystem.moveCastle.bind(game.affiliationSystem);game.affiliationSystem.moveCastle=(b,c,o)=>{counts.move++;return oldMove(b,c,o)};
@@ -52496,6 +52498,37 @@ invariant(g);assert.deepEqual(Array.from(commander.courtRankIds),[middle.id]);as
 if(type==='death'||type==='exile'){assert.equal(clans[0].leaderId,commander.id);assert.equal(lord.status,type==='death'?'dead':'ronin');assert.equal(court.availableRanks.includes(high.id),type==='death');assert.equal(lord.courtRankIds.includes(high.id),type==='exile');if(type==='death')assert.equal(clans[0].courtContribution,Math.floor(contribution/5));else assert.equal(clans[0].courtContribution,contribution);}else{assert.equal(clans[0].leaderId,lord.id);assert.equal(g.getClan(commander.clan).leaderId,commander.id);assert.equal(clans[0].courtContribution,contribution);}
 
 }
+});
+
+// r1154: 正規の和睦で受け渡した人質と史実滅亡の結合回帰。
+test('r1154 永禄の変では実家・預かり家の人質担保を解除し官位と威信を保つ', async () => {
+const c=vm.createContext({console,TextEncoder,TextDecoder,addEventListener(){},setTimeout});c.window=c;
+for(const f of ['config','constants','game_math','personnel_rules','models','courtRank_system','affiliation_system','castle_manager','game','economy_rules','diplomacy','life_system','family_system','faction_system','map_graph','event_manager','event/historical_event'])vm.runInContext(fs.readFileSync(`${ROOT}/js/${f}.js`,'utf8'),c,{filename:f});
+const {Clan,Busho,Castle,CourtRankSystem,AffiliationSystem,CastleManager,GameManager,DiplomacyManager,LifeSystem,FactionSystem,EventManager}=vm.runInContext('({Clan,Busho,Castle,CourtRankSystem,AffiliationSystem,CastleManager,GameManager,DiplomacyManager,LifeSystem,FactionSystem,EventManager})',c);
+const common=JSON.parse(zlib.inflateSync(fs.readFileSync(ROOT+'/data/common.bin')));
+const ranks=common.courtRanks;const masters=new Map(common.warriorsMaster.map(b=>[b.id,b]));
+function fixture(n){
+ const mk=(id,name,clan,castleId,extras={})=>new Busho({birthYear:1530,startYear:1545,endYear:1600,leadership:60,intelligence:60,politics:60,diplomacy:60,strength:60,affinity:50,...masters.get(id),id,name,clan,castleId,status:'active',achievementTotal:1500,loyalty:90,...extras});
+ const a=mk(1017003,'足利|義輝',17,26,{isDaimyo:true,isCastellan:true,courtRankIds:[1]});const y=mk(1017004,'足利|義昭',17,26);const fu=mk(1017029,'細川|藤孝',17,26);const ret=mk(1017035,'家臣',17,90,{isCastellan:true,courtRankIds:[288]});const m=mk(1020014,'三好|義継',20,127,{isDaimyo:true,isCastellan:true,courtRankIds:[174]});const trio=[1020021,1020024,1020029].map((id,i)=>mk(id,'三人衆'+i,20,[38,39,51][i],{isCastellan:true}));const dead=mk(1020005,'三好|長慶',0,0,{status:'dead'});const extras=Array.from({length:n},(_,i)=>mk(1020042+i,'余剰'+i,20,38));const other=mk(1006006,'織田|信長',6,7,{isDaimyo:true,isCastellan:true});const hostage=y;const inbound=mk(1006005,'織田|信広',6,7);const fathers=[mk(1017002,'足利|義晴',0,0,{status:'dead'}),mk(1006004,'織田|信秀',0,0,{status:'dead'})];const people=[a,y,fu,ret,m,...trio,dead,...extras,other,inbound,...fathers];for(const b of people){b.nemesisIds=[];b.nemesisList=[];b.wifeIds=[];b.factionId=0;}c.FamilyLinker.rebuildAllFamilyIds(people,[]);
+ const castles=[26,90,38,39,51,127,7].map((id,i)=>new Castle({id,name:'城'+id,ownerClan:i<2?17:i<6?20:6,legionId:0,castellanId:people.find(b=>b.castleId===id&&b.isCastellan)?.id||0,samuraiIds:people.filter(b=>b.castleId===id).map(b=>b.id),population:80000+i*2000,soldiers:1000,kokudaka:3000,gold:500,rice:600,commerce:0,peoplesLoyalty:50,province:'山城国',adjacentCastleIds:id===26?[38]:[]}));
+ // Castle ctor handles adjacency input through field normalization; ensure same real field.
+ castles.find(x=>x.id===26).adjacentCastleIds=[38];
+ const clans=[new Clan({id:17,name:'足利家',leaderId:a.id,courtContribution:5000.25}),new Clan({id:20,name:'三好家',leaderId:m.id,courtContribution:35000.25}),new Clan({id:6,name:'織田家',leaderId:other.id,courtContribution:8000})];
+ const logs=[]; const g=Object.assign(Object.create(GameManager.prototype),{clans,bushos:people,castles,legions:[],princesses:[],provinces:[],year:1565,month:5,phase:'game',playerClanId:6,ui:{log(s){logs.push(s)},renderMap(){},updatePanelHeader(){},async showDialogAsync(){},updateClanColors(){}},kunishuSystem:{getAliveKunishus(){return[]},applyRelationDropOnCastleCapture(){}},flags:{}});
+ g.diplomacyManager=new DiplomacyManager(g);g.affiliationSystem=new AffiliationSystem(g);g.castleManager=new CastleManager(g);g.courtRankSystem=new CourtRankSystem(g);g.lifeSystem=new LifeSystem(g);g.factionSystem=new FactionSystem(g);g.courtRankSystem.setRankData(ranks);g.updateAllClanPrestige();g.eventManager=new EventManager(g);const ev=c.GameEvents.find(e=>e.id==='historical_eiroku_no_hen');g.eventManager.events.startMonth_before=[ev];
+ return {g,a,y,fu,ret,m,trio,hostage,inbound,clans,ev,logs};
+}
+for(const n of [0,1,2])for(const mode of ['none','outbound','inbound','both']){
+ const {g,a,y,fu,ret,m,trio,hostage,inbound,clans,ev}=fixture(n);const d=g.diplomacyManager;
+ if(mode==='outbound'||mode==='both'){const op=d._buildTruceConditionOptions(17,6).find(o=>o.type==='hostage');assert.equal(op.busho,hostage);assert(d._isNegotiatedConditionCurrent('hostage',op,17,6));d._applyNegotiatedConditionData('hostage',op,17,6);d.applyTruceData(17,6);assert(hostage.isHostage&&hostage.clan===6);}
+ if(mode==='inbound'||mode==='both'){const op=d._buildTruceConditionOptions(6,17).find(o=>o.type==='hostage');assert.equal(op.busho,inbound);assert(d._isNegotiatedConditionCurrent('hostage',op,6,17));d._applyNegotiatedConditionData('hostage',op,6,17);d.applyTruceData(6,17);assert(inbound.isHostage&&inbound.clan===17);}
+ assert(ev.checkCondition(g));await g.eventManager.processEvents('startMonth_before');assert(g.flags[ev.id]);assert.equal(a.status,'dead');assert.equal(clans[0].courtContribution,1000);assert.equal(clans[1].courtContribution,35000.25);assert(clans[0].isDestroyed&&clans[0].extinctionNotified);assert.equal(g.getClanDaimyo(17),undefined);assert.equal(g.getClanCastles(17).length,0);assert.equal(y.clan,['outbound','both'].includes(mode)?6:0);assert.equal(y.status,['outbound','both'].includes(mode)?'active':'ronin');assert(y.courtRankIds.includes(98));assert(g.courtRankSystem.availableRanks.includes(1));assert(ret.courtRankIds.includes(288));assert.equal(g.getClanCastles(20).length,6);assert.equal(g.getClanCastles(20).filter(x=>[26,90].includes(x.id)&&x.castellanId>0).length,n);assert(trio.every(b=>b.loyalty===100));
+ const owned=g.bushos.flatMap(b=>Array.from(b.courtRankIds));assert.equal(new Set(owned).size,owned.length);assert.equal(owned.length+g.courtRankSystem.availableRanks.length,ranks.length);assert(owned.every(id=>!g.courtRankSystem.availableRanks.includes(id)));const castles=g.getClanCastles(20);const base=Math.floor(castles.reduce((s,x)=>s+x.population,0)/200)+Math.floor(castles.reduce((s,x)=>s+x.soldiers,0)/20)+Math.floor(castles.reduce((s,x)=>s+x.kokudaka,0)/20)+Math.floor(castles.reduce((s,x)=>s+x.gold,0)/150)+Math.floor(castles.reduce((s,x)=>s+x.rice,0)/300);assert.equal(clans[1].daimyoPrestige,base+ranks.find(r=>r.id===174).gainPrestige);
+ const relA=d.getDiplomacyData(17,6),relB=d.getDiplomacyData(6,17);assert(!hostage.isHostage && !inbound.isHostage && relA.hostageIds.length===0 && relB.hostageIds.length===0, `滅亡家の人質担保が残る: ${n}/${mode}`);
+ assert.equal(hostage.originalClanId, ['outbound','both'].includes(mode)?undefined:17); assert.equal(inbound.originalClanId, ['inbound','both'].includes(mode)?undefined:6);
+ assert.equal(inbound.clan, ['inbound','both'].includes(mode)?0:6);
+ }
+
 });
 
 Promise.all(pendingTests).then(() => {
