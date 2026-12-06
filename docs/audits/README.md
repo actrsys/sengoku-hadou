@@ -1,3 +1,5 @@
+- [r1177 旧攻城コマンド・地方ハイライト撤去](./r1177_obsolete_siege_commands_map_highlight_cleanup_2026-12-06.md)
+- [r1176 廃止済み右クリックメニュー撤去・通常監査](./r1176_obsolete_context_menu_cleanup_2026-12-06.md)
 - [r1175 単独前線の抗戦優先・和睦抑制](./r1175_ai_single_front_truce_restraint_2026-12-06.md)
 - [r1174 単独の強敵への生存外交・和睦立案](./r1174_ai_single_front_truce_2026-12-06.md)
 - [r1173 今川氏真・島津義久・島津義弘の顔グラフィック更新](./r1173_portrait_sync_2026-12-06.md)

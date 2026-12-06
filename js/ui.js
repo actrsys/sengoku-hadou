@@ -1790,8 +1790,6 @@ class UIManager {
     }
 
     initContextMenu() {
-        this.contextMenu = document.getElementById('custom-context-menu');
-
         // 検索・フォームのネイティブ操作と独自スクロールバーを共通ショートカットから除外する。
         // 長押し完了後だけでなくtouchstart側でも同じ判定を行わないと、無効な長押しでも
         // touchendがpreventDefaultされ、iOS等のテキスト選択・select操作を妨げる。
@@ -1989,15 +1987,6 @@ class UIManager {
         document.addEventListener('visibilitychange', () => {
             if (document.hidden) cancelPendingLongPress();
         });
-    }
-
-    showContextMenu(x, y) {
-        // メニューを出さないように、魔法を空っぽにしました！
-    }
-
-    hideContextMenu() {
-        // エラーが出ないように、念のため「メニューを隠す」お約束だけ残しておきます
-        if (this.contextMenu) this.contextMenu.classList.add('hidden');
     }
 
     // ==========================================
@@ -2611,7 +2600,6 @@ class UIManager {
         if(this.mobileFloatingInfo) this.mobileFloatingInfo.innerHTML = ''; // スマホ版の時計を消します
         if(this.mobileFloatingMarket) this.mobileFloatingMarket.innerHTML = ''; // スマホ版の相場を消します
 
-        this.hideContextMenu();
     }
     
     log(msg, historyOptions = null) { 

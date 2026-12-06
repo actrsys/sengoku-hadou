@@ -774,7 +774,7 @@ test('設定の二択ボタンは兵科classを流用せず共通button SEへ委
     });
     const settingsBlock = html.slice(html.indexOf('id="settings-modal"'), html.indexOf('id="saveload-modal"'));
     assert.ok(!settingsBlock.includes('troop-type-btn'), '設定画面に兵科ボタンclassを流用しない');
-    const saveloadBlock = html.slice(html.indexOf('id="saveload-modal"'), html.indexOf('id="custom-context-menu"'));
+    const saveloadBlock = html.slice(html.indexOf('id="saveload-modal"'), html.indexOf('<!-- script一覧は唯一の配布正本。'));
     assert.ok(!saveloadBlock.includes('troop-type-btn'), 'セーブ／ロード切替に兵科ボタンclassを流用しない');
     ['saveload-tab-manual', 'saveload-tab-auto'].forEach(id => {
         const re = new RegExp(`<button[^>]*id="${id}"[^>]*class="ui-toggle-btn(?: active)?"[^>]*data-se="choice\\.ogg"|<button[^>]*class="ui-toggle-btn(?: active)?"[^>]*data-se="choice\\.ogg"[^>]*id="${id}"`);
@@ -8449,7 +8449,8 @@ test('スマホの一時資源解放では継続表示レイヤーを保持し�
     assert.ok(ui.includes('this.releaseMobileTransientMapResources()'));
     assert.ok(ui.includes('this.recoverMobileMapResources()'));
     assert.ok(ui.includes('this.recoverPersistentMapPresentation(false)'), '背景復帰の正規窓口から継続地図レイヤーを検査する');
-    assert.ok(map.includes("['province-overlay', 'hover-blink-overlay', 'keep-blink-overlay']"));
+    assert.ok(map.includes("['hover-blink-overlay', 'keep-blink-overlay']"));
+    assert.ok(!map.includes("province-overlay"), "廃止済み地方ハイライトの解放参照を残さない");
     const releaseStart = map.indexOf('releaseMobileTransientMapResources()');
     const releaseEnd = map.indexOf('_getClanColorOverlayHealthProbes(', releaseStart);
     const releaseBlock = map.slice(releaseStart, releaseEnd);
@@ -26043,6 +26044,8 @@ test('r538 PC右クリックは入力欄を保護し、それ以外のゲーム�
     assert.strictEqual(prevented, 1, 'ゲームの非編集領域では従来通りブラウザメニューを抑止する');
     assert.ok(!read('js/game.js').includes("document.addEventListener('contextmenu'"),
         'GameManagerに別のdocument共通抑止を重複させずUIを唯一の窓口にする');
+    const uiSource = read('js/ui.js');
+    assert.ok(!/\b(?:showContextMenu|hideContextMenu|custom-context-menu|ctx-menu-back|ctx-menu-finish)\b/.test(uiSource + read('index.html')), '廃止済みのメニューDOM・空窓口・旧参照を残さない');
 });
 
 // r542: 攻撃作戦を立てた後、援軍等で出撃元の兵数が変わることがある。
@@ -45903,7 +45906,6 @@ test('r924 強制画面リセットは隠した旧共通一覧の実データと
     ui._clearModalHandoffBackdrop = () => events.push('clear-backdrop');
     ui._cancelDialogHandoffClose = () => {};
     ui._cancelProcessingStatusReveal = () => {};
-    ui.hideContextMenu = () => {};
     ui._cancelEmptyCardAnimation = () => {};
     ui.game = { phase: 'game' };
     ui.info = { closeCommonModal() {
@@ -45982,7 +45984,6 @@ test('r925 強制タイトル復帰で面談と国主評定の一時状態・旧
     ui._cancelDialogHandoffClose = () => {};
     ui._cancelProcessingStatusReveal = () => {};
     ui._cancelEmptyCardAnimation = () => {};
-    ui.hideContextMenu = () => {};
     ui.game = { phase: 'game' };
     ui.info = { closeCommonModal() {} };
     ui.interviewView = interview;
@@ -46134,7 +46135,6 @@ test('r926 強制リセットもセーブ一覧の専門終了を通し、デー
     ui._cancelDialogHandoffClose = () => {};
     ui._cancelProcessingStatusReveal = () => {};
     ui._cancelEmptyCardAnimation = () => {};
-    ui.hideContextMenu = () => {};
     ui.info = { closeCommonModal() {} };
     let closed = 0;
     ui.saveLoadView = {
@@ -46233,7 +46233,6 @@ test('r928 数量指定・部隊分割の閉鎖と強制画面リセットで旧
     reset._cancelDialogHandoffClose = () => {};
     reset._cancelProcessingStatusReveal = () => {};
     reset._cancelEmptyCardAnimation = () => {};
-    reset.hideContextMenu = () => {};
     reset.forceResetModals({ skipBackgroundRecovery: true });
     assert.ok(elements.get('quantity-modal').classList.contains('hidden'));
     assert.ok(elements.get('unit-divide-modal').classList.contains('hidden'));
@@ -46285,7 +46284,6 @@ test('r929 迎撃確認の旧クリック処理は戦闘確定と強制タイト
     ui._cancelDialogHandoffClose = () => {};
     ui._cancelProcessingStatusReveal = () => {};
     ui._cancelEmptyCardAnimation = () => {};
-    ui.hideContextMenu = () => {};
     ui.forceResetModals({ skipBackgroundRecovery: true });
     assert.ok(modal.classList.contains('hidden'));
     assert.strictEqual(intercept.onclick, null, '強制リセットで迎撃処理を解放');
@@ -46354,7 +46352,6 @@ test('大名確認の開始・戻る・強制タイトル復帰で旧操作と�
     ui._cancelDialogHandoffClose = () => {};
     ui._cancelProcessingStatusReveal = () => {};
     ui._cancelEmptyCardAnimation = () => {};
-    ui.hideContextMenu = () => {};
     let launched = 0;
     const open = () => info.showDaimyoConfirmModal(1, '試験家', 100, {name: '武将'}, () => { launched++; });
 
@@ -46415,7 +46412,6 @@ test('r932 結果画面を開いたまま強制タイトル復帰しても旧結
     ui._cancelDialogHandoffClose = () => {};
     ui._cancelProcessingStatusReveal = () => {};
     ui._cancelEmptyCardAnimation = () => {};
-    ui.hideContextMenu = () => {};
     ui.clearCommandMenu = () => {};
     ui._battleSuspendOwners = new Set();
     ui.game = {phase:'game'};
@@ -46478,7 +46474,6 @@ test('r933 強制画面リセットは会話の旧ボタン・顔画像DOMと入
     ui._cancelDialogHandoffClose = () => {};
     ui._cancelProcessingStatusReveal = () => {};
     ui._cancelEmptyCardAnimation = () => {};
-    ui.hideContextMenu = () => {};
     ui.clearCommandMenu = () => {};
     ui._currentEventClickHandler = () => oldWar;
     ui.forceResetModals({skipBackgroundRecovery:true});

@@ -310,28 +310,6 @@ class WarManager {
         return false;
     }
 
-    getAvailableCommands(isAtkTurn) {
-        const s = this.state;
-        if (!s.isPlayerInvolved) return [];
-        
-        // ★変更：おまとめ魔法を使ってチェックするようにしました！
-        let isMyTurn = this.checkIsMyTurn(s);
-
-        // 操作できない（同盟軍や委任の）場合は空っぽにします
-        if (!isMyTurn) return [];
-        
-        const commands = [];
-        if (s.turn.startsWith('attacker')) {
-            commands.push({ label: "突撃", type: "charge" }, { label: "斉射", type: "bow" }, { label: "破壊", type: "siege" }, { label: "火計", type: "fire" }, { label: "鼓舞", type: "inspire" });
-            if (s.turn === 'attacker') commands.push({ label: "撤退", type: "retreat" });
-        } else {
-            commands.push({ label: "突撃", type: "def_charge" }, { label: "斉射", type: "def_bow" }, { label: "籠城", type: "def_attack" }, { label: "挑発", type: "provoke" }, { label: "鼓舞", type: "def_inspire" }); 
-            // ★修正：中立の空き城（ownerClanが0）の守備軍は、撤退コマンドを選べないようにします！
-            if (s.turn === 'defender' && s.defender.ownerClan !== 0 && this.game.getClanCastles(s.defender.ownerClan).some(c => c.id !== s.defender.id && MapGraphService.isReachable(this.game, s.defender, c, s.defender.ownerClan))) commands.push({ label: "撤退", type: "retreat" });
-        }
-        return commands;
-    }
-
     getGunshiAdvice(action) {
         if (action.type === 'war') return "合戦におもむきますか？ 兵力と兵糧の確認をお忘れなく。";
         if (this.state.active) { const gunshi = this.game.getClanGunshi(this.game.playerClanId); return gunshi ? WarSystem.getWarAdvice(gunshi, this.state) : null; }

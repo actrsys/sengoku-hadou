@@ -539,7 +539,7 @@ Object.assign(UIManager.prototype, {
         if (document.body.classList.contains('is-pc')) return;
         this._stopMapInertia();
         if (typeof this._cancelActiveMapFocus === 'function') this._cancelActiveMapFocus();
-        ['province-overlay', 'hover-blink-overlay', 'keep-blink-overlay'].forEach(id => this._releaseMapOverlayCanvas(id));
+        ['hover-blink-overlay', 'keep-blink-overlay'].forEach(id => this._releaseMapOverlayCanvas(id));
         document.body.classList.add('mobile-memory-guard');
     },
 
@@ -2418,50 +2418,6 @@ Object.assign(UIManager.prototype, {
             this._syncCastleGlowCard(card, glowClass,
                 isDaimyoSelect || clanId === 0 || clanId !== baseClanId);
         }
-    },
-
-    // ==========================================
-    // ★ここから追加！：特定の地方（または国）を光らせる魔法です！
-    // ==========================================
-    highlightRegion(regionId) {
-        const overlay = this._ensureMapOverlayCanvas('province-overlay', 3);
-        if (!overlay || !this.pixelProvinceMap) return;
-        const mapW = Number(this.game.mapWidth || 1200);
-        const mapH = Number(this.game.mapHeight || 800);
-        if (this.pixelProvinceMap.length !== mapW * mapH) return;
-
-        const targetProvIds = new Set(
-            this.game.provinces
-                .filter(p => Number(p.regionId) === Number(regionId))
-                .map(p => Number(p.id))
-        );
-        if (targetProvIds.size === 0) return;
-
-        this._paintCanvasByStrips(overlay, (data, i, x, y, width, height) => {
-            const provinceId = this._sampleIdMap(this.pixelProvinceMap, mapW, mapH, width, height, x, y);
-            if (!targetProvIds.has(Number(provinceId))) return;
-            data[i] = 255;
-            data[i + 1] = 50;
-            data[i + 2] = 50;
-            data[i + 3] = 128;
-        });
-        overlay.classList.add('anim-map-glow');
-    },
-
-    // 光を消す魔法です
-    clearHighlight() {
-        const overlay = document.getElementById('province-overlay');
-        if (!overlay) return;
-        if (!document.body.classList.contains('is-pc')) {
-            this._releaseMapOverlayCanvas('province-overlay');
-            return;
-        }
-        try {
-            const ctx = overlay.getContext('2d');
-            // PCでは再利用するため中身だけ消します。context喪失時は次回描画へ任せます。
-            if (ctx) ctx.clearRect(0, 0, overlay.width, overlay.height);
-        } catch (e) {}
-        overlay.classList.remove('anim-map-glow');
     },
 
     // ==========================================
