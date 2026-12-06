@@ -826,32 +826,82 @@ class AIOperationManager {
 
         // 同期的な候補比較中だけ直接隣接の収集結果を共有する。次の月・勢力には持ち越さない。
         const decisionContext = {};
-        // 順番に見て、最初に「これをやる！」と決めた相手1人を記憶します
-        for (let targetData of diplomacyTargets) {
-            const targetClanId = targetData.clanId;
-            const targetClanTotal = this.game.aiEngine.getClanPrestige(targetClanId);
-            const perceivedTargetTotal = enemyThreatPowers.get(targetClanId) ?? targetClanTotal;
-
-            // 外交の専門部署に、この相手に何をするか相談します
-            const decision = this.game.diplomacyManager.determineAIDiplomacyAction(
-                myClanId, targetClanId, myPower, targetClanTotal, perceivedTargetTotal, 
+        // 全相手・全手段の資格と基礎重みを収集する。候補数で立案率を増幅させない。
+        const candidates = [];
+        for (const targetData of diplomacyTargets) {
+            const targetId = targetData.clanId;
+            const targetPower = this.game.aiEngine.getClanPrestige(targetId);
+            const perceivedPower = enemyThreatPowers.get(targetId) ?? targetPower;
+            for (const decision of this.game.diplomacyManager.collectAIDiplomacyCandidates(
+                myClanId, targetId, myPower, targetPower, perceivedPower,
                 myDaimyo.duty, smartness, targetData.isStrategicPartner, allyCount, frontier, decisionContext
-            );
-
-            // もし「何もしない」以外なら、これを今月の目標に決定します！
-            if (decision.action !== 'none') {
-                clan.currentDiplomacyTarget = {
-                    targetId: targetClanId,
-                    action: decision.action,
-                    gold: decision.gold,
-                    reason: decision.reason || ''
-                };
-                // 和睦圧力は外交専門処理が計算した値をそのまま引き継ぐ。
-                // 別のスコア計算を作らず、AI使者の条件交渉へ渡す。
-                if (decision.action === 'truce') clan.currentDiplomacyTarget.score = decision.score;
-                break; // 1つ決めたら探すのをおしまいにします
+            )) {
+                candidates.push({ ...decision, targetId, priority: targetData.priority,
+                    powerRatio: myPower / Math.max(1, perceivedPower), sentiment: this.game.getRelation(myClanId, targetId).sentiment });
             }
         }
+        clan.currentDiplomacyTarget = this._selectMonthlyDiplomacyPlan(candidates);
+    }
+
+    // 月次計画の選択正本。緊急和睦は平時の抑制を受けず、前線圧力に応じて従来の基礎率を調整。
+    // 通常外交は種類ごとの最大重みを年率から月率へ換算した枠内で競合させる。
+    _selectMonthlyDiplomacyPlan(candidates) {
+        if (!candidates.length) return null;
+        const cfg = window.AIParams.AI.DiplomacyPlanning;
+        const weightedPick = (items, weight, roll) => {
+            let remaining = roll * items.reduce((sum, item) => sum + weight(item), 0);
+            for (const item of items) {
+                remaining -= weight(item);
+                if (remaining < 0) return item;
+            }
+            return items[items.length - 1];
+        };
+        const urgent = candidates.filter(c => c.action === 'truce' || c.action === 'court_truce');
+        let selected = null;
+        const urgentWeight = c => c.weight * (cfg.UrgentPressureFloor + (1 - cfg.UrgentPressureFloor)
+            * Math.max(0, Math.min(1, (c.score - 60) / 60)));
+        if (urgent.length && Math.random() < Math.max(...urgent.map(urgentWeight))) {
+            selected = weightedPick(urgent, urgentWeight, Math.random());
+        }
+        if (!selected) {
+            const groups = new Map();
+            for (const c of candidates) {
+                if (c.action === 'truce' || c.action === 'court_truce') continue;
+                const key = c.reason === 'vassal_peaceful_upgrade' ? c.reason : c.action;
+                let need = 1;
+                if (key === 'marriage') {
+                    need = cfg.MarriageNeedFloor + (1 - cfg.MarriageNeedFloor) * Math.max(0, Math.min(1, 1 - c.powerRatio));
+                } else if (key === 'alliance') {
+                    // 閾値ぎりぎりの同盟を抑え、十分な親交があるほど重くする。
+                    const readiness = Math.max(0, Math.min(1, (c.sentiment - (window.AIParams.AI.AllianceThreshold - 15)) / (100 - (window.AIParams.AI.AllianceThreshold - 15))));
+                    need = cfg.AllianceReadinessFloor + (1 - cfg.AllianceReadinessFloor) * readiness;
+                }
+                const weight = c.weight * need;
+                if (!(weight > 0)) continue;
+                let group = groups.get(key);
+                if (!group) {
+                    group = { items: [], weight: 0, monthlyRate: GameMath.annualChanceToMonthly(cfg.AnnualChance[key]) };
+                    groups.set(key, group);
+                }
+                group.items.push({ candidate: c, weight });
+                group.weight = Math.max(group.weight, weight);
+            }
+            const choices = [...groups.values()];
+            const rate = g => g.weight * g.monthlyRate;
+            const total = choices.reduce((sum, g) => sum + rate(g), 0);
+            if (total > 0) {
+                const roll = Math.random();
+                const chance = Math.min(cfg.RoutineMonthlyCap, total);
+                if (roll < chance) {
+                    const group = weightedPick(choices, rate, roll / chance);
+                    selected = weightedPick(group.items, item => item.weight * Math.max(0.25, 1 + (item.candidate.priority || 0) / 500), Math.random()).candidate;
+                }
+            }
+        }
+        if (!selected) return null;
+        const plan = { targetId: selected.targetId, action: selected.action, gold: selected.gold, reason: selected.reason || '' };
+        if (selected.action === 'truce') plan.score = selected.score;
+        return plan;
     }
 
     async generateOperation(clanId, legionId) {
@@ -1173,7 +1223,7 @@ class AIOperationManager {
             else if (enemyCount >= 7) yearlyProb = 0.80;  // 7勢力以上：かなりの高確率 (80%)
 
             // 12ヶ月で上の確率になるように、1ヶ月あたりのサイコロの確率を計算する魔法です！
-            const monthlyProb = 1 - Math.pow(1 - yearlyProb, 1 / 12);
+            const monthlyProb = GameMath.annualChanceToMonthly(yearlyProb);
 
             // サイコロを振ります！
             if (Math.random() < monthlyProb) {

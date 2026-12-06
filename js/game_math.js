@@ -50,6 +50,11 @@ class GameMath {
         return extra > 0 ? Math.min(1, baseError + extra) : baseError;
     }
 
+    // 年内に一度以上発生する確率を、独立した12か月の月率へ換算する。
+    static annualChanceToMonthly(annualChance) {
+        return 1 - Math.pow(1 - annualChance, 1 / 12);
+    }
+
     // 見積もりの対称誤差倍率。抽選の有無・回数・順序は各判断側で決める。
     static calcEstimateErrorRate(randomValue, errorRange) {
         return 1.0 + (randomValue - 0.5) * 2 * errorRange;

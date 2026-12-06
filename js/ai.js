@@ -114,13 +114,11 @@ class AIEngine {
         return clan ? Math.max(1, clan.daimyoPrestige) : 1;
     }
 
+    // 従来のAI判断プリセット。ユーザー選択の難易度補正とは別の設定。
     getDifficultyMods() {
-        const diff = window.AIParams.AI.Difficulty;
-        switch(diff) {
-            case 'hard': return { accuracy: 1.0, aggression: 1.2, resourceSave: 0.2 }; 
-            case 'easy': return { accuracy: 0.6, aggression: 0.7, resourceSave: 0.6 }; 
-            default:     return { accuracy: 0.85, aggression: 1.0, resourceSave: 0.4 }; 
-        }
+        const { Difficulty, DecisionPresets } = window.AIParams.AI;
+        const key = Difficulty === 'hard' || Difficulty === 'easy' ? Difficulty : 'normal';
+        return { ...DecisionPresets[key] };
     }
 
     getAISmartness(attributeVal) {
@@ -224,7 +222,6 @@ class AIEngine {
             this.game.affiliationSystem.appointAIGunshi(castle, castellan);
 
             const mods = this.getDifficultyMods();
-            const smartness = this.getAISmartness(castellan.intelligence);
 
             // ★修正：軍事フェーズ（出陣）を一番最初に確認するように順番を上に移動させます！
             const clanOps = this.game.aiOperationManager.operations[castle.ownerClan];
@@ -426,7 +423,7 @@ class AIEngine {
 
             // ★追加：緊急の修復や施しを行ったら、戦争などは行わずに残りの内政のみ行います
             if (emergencyActionDone) {
-                await this.execInternalAffairs(castle, castellan, mods, smartness, turnFlowContext);
+                await this.execInternalAffairs(castle, castellan, turnFlowContext);
                 if (!isCurrentTurnFlow()) return;
                 this._finishTurnForContext(turnFlowContext);
                 return;
@@ -482,7 +479,7 @@ class AIEngine {
 
                     // 出来上がった確率でサイコロを振ります！当たったら記憶の通りに外交を実行します！
                     if (Math.random() < diplomacyChance) {
-                        const dipResult = this.execAIDiplomacy(castle, castellan, smartness, myClan.currentDiplomacyTarget); 
+                        const dipResult = this.execAIDiplomacy(castle, castellan, myClan.currentDiplomacyTarget); 
                         if (dipResult === 'waiting') return; // プレイヤーのお返事待ちならここで一旦ストップ！
                         if (castellan.isActionDone) { this._finishTurnForContext(turnFlowContext); return; }
                     }
@@ -490,7 +487,7 @@ class AIEngine {
             }
             
             // 内政フェーズ (軍事行動をしなかった場合)
-            await this.execInternalAffairs(castle, castellan, mods, smartness, turnFlowContext);
+            await this.execInternalAffairs(castle, castellan, turnFlowContext);
             if (!isCurrentTurnFlow()) return;
             this._finishTurnForContext(turnFlowContext);
 
@@ -1376,9 +1373,7 @@ class AIEngine {
         const getPersonalityBonus = p => p === 'aggressive' ? 5 : p === 'conservative' ? -5 : 0;
         prob += getPersonalityBonus(daimyo.personality);
         prob += getPersonalityBonus(general.personality);
-        const diff = window.AIParams.AI.Difficulty;
-        const diffMulti = diff === 'hard' ? 1.2 : diff === 'easy' ? 0.7 : 1.0;
-        return prob * diffMulti;
+        return prob * this.getDifficultyMods().aggression;
     }
 
     // 攻撃評価上の概算資格。実際の援軍承諾・出撃資格とは別の判断である。
@@ -1522,7 +1517,7 @@ class AIEngine {
         return Math.max(rule.minimum, maxActions - penalty);
     }
 
-    async execInternalAffairs(castle, castellan, mods, smartness, turnFlowContext = null) {
+    async execInternalAffairs(castle, castellan, turnFlowContext = null) {
         const isCurrentTurnFlow = () => !turnFlowContext || this._isTurnFlowContextCurrent(turnFlowContext);
         if (!isCurrentTurnFlow()) return;
         if (this.game.writeAIDiagnostic) this.game.writeAIDiagnostic(castle, 'internal:start');
@@ -3084,7 +3079,7 @@ class AIEngine {
     }
     
     // ★今回変更：相手を探すのはやめて、渡された記憶の通りに実行するだけにしました！
-    execAIDiplomacy(castle, castellan, smartness, targetData) {
+    execAIDiplomacy(castle, castellan, targetData) {
         const targetClanId = targetData.targetId;
 
         // 月初に立てた和睦目標でも、実行までに落城などで前線が離れることがある。
@@ -3158,6 +3153,12 @@ class AIEngine {
                 }
             }
         } else if (targetData.action === 'alliance') {
+             // 同盟交渉は成否にかかわらず一計画一回。実行前に消費して他拠点からの再提案を防ぐ。
+             const clan = this.game.getClan(castle.ownerClan);
+             if (!clan || clan.currentDiplomacyTarget !== targetData
+                 || Number(castellan.clan) !== Number(castle.ownerClan)
+                 || Number(targetCastle.ownerClan) !== Number(targetClanId)) return;
+             clan.currentDiplomacyTarget = null;
              if (Number(targetClanId) === Number(this.game.playerClanId)) {
                  this.game.diplomacyManager.proposeDiplomacyToPlayer(castellan, targetClanId, 'alliance', 0, () => {
                      castellan.isActionDone = true;

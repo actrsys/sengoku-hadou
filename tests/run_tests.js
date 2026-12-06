@@ -88,6 +88,11 @@ function createContext(extra = {}) {
 }
 
 function loadScript(context, relativePath) {
+    // AI判断プリセットは単体fixtureでも本番設定を参照し、個別の難易度・能力設定は維持する。
+    if (relativePath === 'js/ai.js' && context.AIParams?.AI && !context.AIParams.AI.DecisionPresets) {
+        context.AIParams.AI.DecisionPresets = global.GameConfig.AI.AI.DecisionPresets;
+    }
+
     // 攻城戦の個別fixtureでも今回追加した兵数補正の設定は本番正本を参照する。
     if (relativePath === 'js/war.js' && context.WarParams?.War && !context.WarParams.War.SiegeSoldierScaling) {
         context.WarParams.War.SiegeSoldierScaling = global.GameConfig.War.War.SiegeSoldierScaling;
@@ -3310,7 +3315,7 @@ test('高義理のAI従属家は独立時にまず親善または同盟格上げ
         getClanTotalSoldiers: () => 10000
     };
     const dm = new ctx.DiplomacyManager(game);
-    const action = dm.determineAIDiplomacyAction(1, 2, 10000, 10000, 10000, 90, 1, false, 0);
+    const action = dm.collectAIDiplomacyCandidates(1, 2, 10000, 10000, 10000, 90, 1, false, 0).find(c => c.reason === 'vassal_peaceful_upgrade');
     assert.strictEqual(action.action, 'alliance');
     assert.strictEqual(action.reason, 'vassal_peaceful_upgrade');
 });
@@ -17231,7 +17236,7 @@ test('AI城ターンはイベント・捕虜処遇・作戦・内政await後に�
     assert.ok(execBlock.includes("await this.game.eventManager.processEvents('before_command', castle);"));
     assert.ok(execBlock.includes('await this.game.diplomacyManager.resolveBreakAllianceConsequences(breakResult);'));
     assert.ok(execBlock.includes('await this.game.aiOperationManager.generateOperation(castle.ownerClan, castle.legionId);'));
-    assert.ok(execBlock.includes('await this.execInternalAffairs(castle, castellan, mods, smartness, turnFlowContext);'));
+    assert.ok(execBlock.includes('await this.execInternalAffairs(castle, castellan, turnFlowContext);'));
     assert.ok((execBlock.match(/if \(!isCurrentTurnFlow\(\)\) return;/g) || []).length >= 4, '主要await後に旧AIターンを再開しない');
     assert.ok(!execBlock.includes('this.game.finishTurn();'), 'execAI本体は生のfinishTurnで新ターンを進めない');
     assert.ok(execBlock.includes('this._finishTurnForContext(turnFlowContext)'));
@@ -26226,6 +26231,15 @@ test('AI攻撃候補の共通補正は性格の加算順・難易度・智謀誤
             }
         }
     }
+    // 攻撃と外交は同じプリセットの攻撃性を使用し、既定値以外でも別正本を作らない。
+    const preset = ctx.AIParams.AI.DecisionPresets;
+    ctx.AIParams.AI.DecisionPresets = {...preset, normal: {...preset.normal, aggression: 0.42}};
+    ctx.AIParams.AI.Difficulty = 'normal';
+    assert.strictEqual(ai.getDifficultyMods().aggression, 0.42);
+    assert.strictEqual(ai._applyAttackDisposition(100, {personality:'normal'}, {personality:'normal'}), 42);
+    ctx.AIParams.AI.Difficulty = 'unknown';
+    assert.strictEqual(ai.getDifficultyMods().aggression, 0.42);
+    ctx.AIParams.AI.DecisionPresets = preset;
     for (const [intelligence, expected] of [[-1, 0.3], [0, 0.3], [50, 0.15], [95, 0.015], [100, 0], [101, 0]]) {
         assert.strictEqual(ctx.GameMath.calcStrategicEstimateErrorRange(intelligence), expected);
     }
@@ -38167,7 +38181,7 @@ test('A-078 AI二正面の拮抗和睦が婚姻条件まで実際に到達し成
     const dm = new ctx.DiplomacyManager(game);
     dm.changeStatus(1, 2, '敵対');
     dm.changeStatus(1, 3, '敵対');
-    const plan = dm.determineAIDiplomacyAction(1, 2, 10000, 11000, 11000, 50, 0, false, 0);
+    const plan = dm.collectAIDiplomacyCandidates(1, 2, 10000, 11000, 11000, 50, 0, false, 0).find(c => c.action === 'truce');
     assert.strictEqual(plan.action, 'truce', '二正面で拮抗した相手への通常和睦が計画対象になる');
     const options = dm._buildTruceConditionOptions(1, 2, { aiVsAi: true });
     assert.ok(options.some(o => o.type === 'marriage'), '架空姫と未婚相手武将から婚姻条件を提示できる');
@@ -38846,7 +38860,7 @@ test('A-091 AIからプレイヤーへの和睦圧力は月初計画から使者
         receivedScore = score;
     };
     const ai = vm.runInContext('new AIEngine(game)', ctx);
-    const result = ai.execAIDiplomacy(castles[0], daimyo, 0, plan);
+    const result = ai.execAIDiplomacy(castles[0], daimyo, plan);
     assert.strictEqual(result, 'waiting', 'プレイヤー使者会話の選択待ちに入る');
     assert.strictEqual(receivedScore, plan.score, '月初計画で計算した圧力を同じ値で受け渡す');
 });
@@ -46925,8 +46939,8 @@ test('r950 AI外交の前線数と和睦資格は一度の隣接収集を共有�
     let scans = 0;
     let currentNeighbors = [2,3];
     dm.getDirectNeighborClanIds = () => {scans++; return [...currentNeighbors];};
-    const result = dm.determineAIDiplomacyAction(1,2,10000,12000,12000,50,0,false,0);
-    assert.ok(result && typeof result.action === 'string');
+    const result = dm.collectAIDiplomacyCandidates(1,2,10000,12000,12000,50,0,false,0);
+    assert.ok(Array.isArray(result));
     assert.strictEqual(scans, 1, '前線数の計算と和睦資格で同じ一覧を再走査しない');
     assert.strictEqual(dm.canAttemptAITruce(1,2), true);
     assert.strictEqual(scans, 2, '独立した資格照会は新しい一覧を取得する');
@@ -48054,7 +48068,7 @@ test('初級の0回は製品の内政実行から候補評価前に正常復帰�
     let available=1;
     const game={playerClanId:1,getClanDaimyo:()=>leader,getClanGunshi:()=>null,getCastleBushos:()=>Array.from({length:available},()=>({clan:castle.ownerClan,status:'active',isActionDone:false}))};
     const AI=vm.runInContext('AIEngine',ctx), ai=new AI(game);
-    const run=()=>ai.execInternalAffairs(castle,leader,{},0.5);
+    const run=()=>ai.execInternalAffairs(castle,leader);
     ctx.UserSettings.setDifficulty('beginner');await run();
     roll=0;await assert.rejects(run(),err=>err===reached);
     roll=0.99;available=2;await run();
@@ -48444,7 +48458,7 @@ function makeAIOrdinaryMarriageFixture() {
     const dm=game.diplomacyManager=new DM(game), ai=game.aiEngine=new AI(game), op=game.aiOperationManager=new OP(game);
     game.getRelation=(...a)=>dm.getRelation(...a);
     const plan=()=>{op.thinkMonthlyDiplomacy(clans[0]);return clans[0].currentDiplomacyTarget;};
-    const exec=()=>ai.execAIDiplomacy(castles[0],sender,0.95,clans[0].currentDiplomacyTarget);
+    const exec=()=>ai.execAIDiplomacy(castles[0],sender,clans[0].currentDiplomacyTarget);
     return {ctx,random,game,dm,ai,op,clans,castles,sender,groom,other,princess,historic,unrelated,entries,dialogs,recognition,plan,exec};
 }
 test('r990 劣勢の通常AI婚姻が月次立案・AI実行・一門再構築・履歴を通じて成立',()=>{
@@ -48468,7 +48482,7 @@ test('r990 通常AI婚姻拒否は一度だけ失敗履歴・功績・経験値�
     assert.strictEqual(f.sender.isActionDone,true);assert.strictEqual(f.sender.expDiplomacy,5);assert.strictEqual(f.sender.achievementTotal,5);
     assert.strictEqual(f.clans[0].currentDiplomacyTarget,null);assert.strictEqual(f.entries.length,1);assert.match(f.entries[0].text,/成立しませんでした/);assert.strictEqual(f.dialogs.length,0);
     f.sender.isActionDone=false; // 次の拠点の未行動使者を模し、失効済み計画だけで二度目を実行しない。
-    f.ai.execAIDiplomacy(f.castles[0],f.sender,0.95,p);assert.strictEqual(f.entries.length,1);assert.strictEqual(f.sender.isActionDone,false);
+    f.ai.execAIDiplomacy(f.castles[0],f.sender,p);assert.strictEqual(f.entries.length,1);assert.strictEqual(f.sender.isActionDone,false);
 });
 test('r990 AI婚姻候補と立案後の失効・実行直前再評価',()=>{
     const mutations=[
@@ -48522,7 +48536,7 @@ test('r990 1560・1570の実シナリオ初期姫生成と月次外交から通�
         let plans=0,executed=0;for(const clan of clans){if(clan.id<=0||clan.isDestroyed||!game.getClanDaimyo(clan.id))continue;
             op.thinkMonthlyDiplomacy(clan);const plan=clan.currentDiplomacyTarget;if(plan?.action!=='marriage')continue;plans++;
             const doer=game.getClanDaimyo(clan.id);const castle=game.getCastle(doer.castleId);if(!castle||castle.ownerClan!==clan.id)continue;
-            ai.execAIDiplomacy(castle,doer,0.95,plan);if(clan.currentDiplomacyTarget===null&&doer.isActionDone)executed++;
+            ai.execAIDiplomacy(castle,doer,plan);if(clan.currentDiplomacyTarget===null&&doer.isActionDone)executed++;
         }
         console.log(`  r990 ${folder} fixed-zero isolated plans=${plans} executed=${executed}`);
         assert.ok(plans>0&&executed>0,`${folder}: 現行データから到達可能`);
@@ -49065,9 +49079,9 @@ test('r1014 AI締結は最後の拡張先を塞ぐ時だけ減点し、成立可
     set(1,3,'普通');assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2),1);
     set(2,3,'同盟');assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2,null,'dominate',true),0.75,'新宗主の関係により残りの戦線も閉じる');
     set(1,3,'同盟');f.roll(0.80);
-    assert.strictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,1,true,0).action,'none');
-    f.roll(0.50);assert.strictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,1,true,0).action,'alliance','確率を残す');
-    set(1,3,'普通');f.roll(0.80);assert.strictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,1,true,0).action,'alliance');
+    assert.strictEqual((dm.collectAIDiplomacyCandidates(1,2,10000,10000,10000,50,1,true,0).find(c=>f.ctx.Math.random()<c.weight)?.action||'none'),'none');
+    f.roll(0.50);assert.strictEqual((dm.collectAIDiplomacyCandidates(1,2,10000,10000,10000,50,1,true,0).find(c=>f.ctx.Math.random()<c.weight)?.action||'none'),'alliance','確率を残す');
+    set(1,3,'普通');f.roll(0.80);assert.strictEqual((dm.collectAIDiplomacyCandidates(1,2,10000,10000,10000,50,1,true,0).find(c=>f.ctx.Math.random()<c.weight)?.action||'none'),'alliance');
 });
 
 
@@ -49176,14 +49190,14 @@ test('r1016 婚姻・親善・和睦の受諾率は最後の攻撃余地のみ0.
 });
 test('r1016 通常婚姻・親善の提案に弱い閉塞補正を追加し、既存件数補正を重複させない',()=>{
     const m=makeAIOrdinaryMarriageFixture();
-    const decide=()=>m.dm.determineAIDiplomacyAction(1,2,5000,10000,10000,60,1,false,0).action;
+    const decide=()=>(m.dm.collectAIDiplomacyCandidates(1,2,5000,10000,10000,60,1,false,0).find(c=>m.random.random()<c.weight)?.action||'none');
     m.random.random=()=>0.95;assert.notStrictEqual(decide(),'marriage');
     m.random.random=()=>0.85;assert.strictEqual(decide(),'marriage');
     m.castles.push({id:50,ownerClan:0,adjacentCastleIds:[10],soldiers:0});m.castles[0].adjacentCastleIds.push(50);
     m.random.random=()=>0.95;assert.strictEqual(decide(),'marriage');
     const f=makeAIExpansionFixture();const {dm,set,game}=f;
     set(1,2,'普通',60);set(1,3,'同盟',90);
-    const goodwill=()=>dm.determineAIDiplomacyAction(1,2,10000,10000,10000,80,1,true,dm.getAllyCount(1)).action;
+    const goodwill=()=>(dm.collectAIDiplomacyCandidates(1,2,10000,10000,10000,80,1,true,dm.getAllyCount(1)).find(c=>f.ctx.Math.random()<c.weight)?.action||'none');
     f.roll(0.95);assert.strictEqual(goodwill(),'none');
     f.roll(0.85);assert.strictEqual(goodwill(),'goodwill');
     f.connect(10,50);f.roll(0.95);assert.strictEqual(goodwill(),'goodwill');
@@ -49196,13 +49210,13 @@ test('r1016 通常婚姻・親善の提案に弱い閉塞補正を追加し、�
 test('r1016 支配要求・通常和睦・朝廷和睦に従来の提案側関係数補正を接続する',()=>{
     const f=makeAIExpansionFixture();const {dm,set,game,castles}=f;
     castles.forEach(c=>c.provinceId=c.id);set(1,2,'普通',60);set(1,3,'同盟');
-    const dominate=()=>dm.determineAIDiplomacyAction(1,2,10000,1000,1000,50,0,false,dm.getAllyCount(1)).action;
+    const dominate=()=>(dm.collectAIDiplomacyCandidates(1,2,10000,1000,1000,50,0,false,dm.getAllyCount(1)).find(c=>f.ctx.Math.random()<c.weight)?.action||'none');
     f.roll(0.035);assert.strictEqual(dominate(),'dominate');
     set(1,4,'同盟');assert.strictEqual(dm.getAllyCount(1),2);assert.strictEqual(dominate(),'none');
     f.roll(0.029);assert.strictEqual(dominate(),'dominate');
     const t=makeAIExpansionFixture();const td=t.dm;
     t.set(1,2,'敵対',30);t.set(1,3,'敵対',30);t.set(1,4,'同盟');
-    const truce=()=>td.determineAIDiplomacyAction(1,2,10000,10000,10000,50,0,false,td.getAllyCount(1)).action;
+    const truce=()=>(td.collectAIDiplomacyCandidates(1,2,10000,10000,10000,50,0,false,td.getAllyCount(1)).find(c=>t.ctx.Math.random()<c.weight)?.action||'none');
     t.roll(0.18);assert.strictEqual(truce(),'truce');
     t.game.clans.push({id:5,diplomacyValue:{},daimyoPrestige:10000});t.set(1,5,'同盟');
     assert.strictEqual(td.getAllyCount(1),2);assert.strictEqual(truce(),'none');
@@ -49234,14 +49248,14 @@ test('r1017 主家の期限付き和睦も従属家の現在の攻撃余地か�
     assert.strictEqual(dm.getAIClosingFrontMultiplier(1,2,frontier,'alliance'),1,'恒久閉塞は将来の前線を含む');
     // 2敵対、関係数1、基本提案率0.20。閉塞補正により0.18となる。
     f.roll(0.19);
-    assert.notStrictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,0,false,dm.getAllyCount(1),frontier).action,'truce');
+    assert.notStrictEqual((dm.collectAIDiplomacyCandidates(1,2,10000,10000,10000,50,0,false,dm.getAllyCount(1),frontier).find(c=>f.ctx.Math.random()<c.weight)?.action||'none'),'truce');
     f.roll(0.17);
-    assert.strictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,0,false,dm.getAllyCount(1),frontier).action,'truce');
+    assert.strictEqual((dm.collectAIDiplomacyCandidates(1,2,10000,10000,10000,50,0,false,dm.getAllyCount(1),frontier).find(c=>f.ctx.Math.random()<c.weight)?.action||'none'),'truce');
     game.getClan(1).courtTrust=500;
     f.roll(0.19);
-    assert.notStrictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,0,false,dm.getAllyCount(1),frontier).action,'court_truce');
+    assert.notStrictEqual((dm.collectAIDiplomacyCandidates(1,2,10000,10000,10000,50,0,false,dm.getAllyCount(1),frontier).find(c=>f.ctx.Math.random()<c.weight)?.action||'none'),'court_truce');
     f.roll(0.17);
-    assert.strictEqual(dm.determineAIDiplomacyAction(1,2,10000,10000,10000,50,0,false,dm.getAllyCount(1),frontier).action,'court_truce');
+    assert.strictEqual((dm.collectAIDiplomacyCandidates(1,2,10000,10000,10000,50,0,false,dm.getAllyCount(1),frontier).find(c=>f.ctx.Math.random()<c.weight)?.action||'none'),'court_truce');
     // 受諾側としての甲も最後の前線を閉じる時は同じ0.90。
     const prob = dm.getDiplomacyProb(200,10,'truce');
     game.playerClanId=1;const base=dm.getDiplomacyProb(200,10,'truce');game.playerClanId=99;
@@ -49804,8 +49818,8 @@ test('月次AI外交の直接隣接走査を一回にし、候補順・乱数・
         ctx.Math.random=()=>{rolls++;return randomValue;};
         const direct=dm.getDirectNeighborClanIds.bind(dm);
         dm.getDirectNeighborClanIds=id=>{scans++;return direct(id);};
-        const decide=dm.determineAIDiplomacyAction.bind(dm), trace=[];
-        dm.determineAIDiplomacyAction=(...args)=>{
+        const decide=dm.collectAIDiplomacyCandidates.bind(dm), trace=[];
+        dm.collectAIDiplomacyCandidates=(...args)=>{
             const result=decide(...(independent?args.slice(0,9):args));
             trace.push([args[1],JSON.stringify(result)]);return result;
         };
@@ -50237,7 +50251,7 @@ test('AI内政開始の売買相場は基準相場と商人割引を一度だけ
         province.marketRate=rate;sentiment=relation;
         const expected=['sell_rice','buy_rice'].map(type=>[type,getActual.call(rules,type,castle,game.provinces,game).actualRate]);
         actual.length=0;baseReads=0;merchantReads=0;
-        await assert.rejects(ai.execInternalAffairs(castle,leader,{},0.5),err=>err===reached);
+        await assert.rejects(ai.execInternalAffairs(castle,leader),err=>err===reached);
         assert.deepStrictEqual(actual,expected,'内政開始時の売買相場と再評価は従来と同じ');
         assert.strictEqual(baseReads,1,'基準相場取得は一度');
         assert.strictEqual(merchantReads,1,'商人一覧取得は一度');
@@ -50536,7 +50550,7 @@ test('AI予備拠点と月次主敵は同点先着・軍団制限・推定戦力
     const diplomaticGame={clans,getClanDaimyo:()=>({intelligence:80,duty:50}),getRelation:(a,b)=>({status:protectedIds.has(b)?'同盟':'普通'}),
         aiEngine:{getClanPrestige:id=>powers[id],getAISmartness:()=>0.5},diplomacyManager:{getAllyCount:()=>1,isNonAggression:s=>s==='同盟',
         getDiplomacyPriorityList:(id,neighbors,threat)=>{main=threat;return neighbors.slice().reverse().map(clanId=>({clanId}));},
-        determineAIDiplomacyAction:(a,b,c,d,e)=>{trace.push([b,d,e]);return {action:'none'};}}};
+        collectAIDiplomacyCandidates:(a,b,c,d,e)=>{trace.push([b,d,e]);return [];}}};
     const manager=new Manager(diplomaticGame), frontier={neighborClanIds:[3,2,4,5]};
     manager.thinkMonthlyDiplomacy(clans[0],frontier);
     assert.strictEqual(main,4);assert.strictEqual(rolls,3);assert.deepStrictEqual(trace,[[5,500,500],[4,200,200],[2,100,100],[3,100,100]]);
@@ -52955,6 +52969,63 @@ test('r1161 突撃・破壊・火計の城壁損害は実減少・履歴・ポ�
     manager.state={defender:{defense:10},wallDamageHistory:[4,0]};
     assert.strictEqual(manager.applySiegeWallDamage(4),4);assert.strictEqual(manager.applySiegeWallDamage(6),6);assert.strictEqual(manager.applySiegeWallDamage(3),0);
     assert.deepStrictEqual(manager.state.wallDamageHistory,[4,10]);assert.strictEqual(manager.state.defender.defense,0);
+});
+
+// r1170: 年率・候補数・危急時の例外を、実際の月次選択で検証する。
+test('r1170 通常外交は候補数で立案率が増えず、年率から月率を決め、手段を比較する', () => {
+    const ctx = createContext({Math:Object.create(Math)});
+    loadScript(ctx,'js/config.js'); loadScript(ctx,'js/ai_operation.js');
+    const op = new (vm.runInContext('AIOperationManager',ctx))({});
+    const cfg=ctx.GameConfig.AI.AI.DiplomacyPlanning;
+    const monthly=key=>GameMath.annualChanceToMonthly(cfg.AnnualChance[key]);
+    for(const key of Object.keys(cfg.AnnualChance)) assert.ok(Math.abs(1-Math.pow(1-monthly(key),12)-cfg.AnnualChance[key])<1e-12);
+    const m={action:'marriage',gold:0,targetId:2,weight:1,powerRatio:0,sentiment:100};
+    const a={...m,action:'alliance',targetId:3};
+    const g={...m,action:'goodwill',targetId:4,gold:300};
+    const choose=(list,roll,partner=0.5)=>{const draws=[roll,partner];ctx.Math.random=()=>draws.shift()??0.5;return op._selectMonthlyDiplomacyPlan(list);};
+    for(const count of [1,2,20,100]){
+        const list=Array.from({length:count},(_,i)=>({...m,targetId:i+2}));
+        assert.strictEqual(choose(list,monthly('marriage')-1e-10)?.action,'marriage');
+        assert.strictEqual(choose(list,monthly('marriage')+1e-10),null);
+    }
+    const total=monthly('marriage')+monthly('alliance')+monthly('goodwill');
+    const cap=Math.min(cfg.RoutineMonthlyCap,total);
+    assert.strictEqual(choose([m,a,g],cap*monthly('marriage')/total/2)?.action,'marriage');
+    assert.strictEqual(choose([m,a,g],cap*(monthly('marriage')+monthly('alliance')/2)/total)?.action,'alliance');
+    assert.strictEqual(choose([m,a,g],cap*(total-monthly('goodwill')/2)/total)?.action,'goodwill');
+    assert.strictEqual(choose([m,a,g],cap+1e-10),null);
+    const reversed=[g,a,m];
+    assert.strictEqual(choose(reversed,cap*(monthly('goodwill')+monthly('alliance')+monthly('marriage')/2)/total)?.action,'marriage');
+    assert.strictEqual(choose([{...m,powerRatio:0.99}],monthly('marriage')*0.9),null,'僅かな劣勢は婚姻を急がない');
+    assert.strictEqual(choose([{...a,sentiment:56}],monthly('alliance')*0.9),null,'親交不足なら同盟を急がない');
+    const truce={...m,action:'truce',score:120,weight:0.8};
+    assert.strictEqual(choose([m,a,g,truce],0.79)?.action,'truce','強い危機は平時上限を超えて検討できる');
+    assert.strictEqual(choose([truce],0.79)?.score,120);
+    assert.strictEqual(choose([{...truce,score:60}],0.79),null,'同程度の基礎率でも軽い危機は頻度を抑える');
+    assert.strictEqual(choose([],0),null);
+});
+
+test('r1170 AI同盟は成立・不成立・プレイヤーへの提案を問わず一計画一回', async () => {
+    for (const success of [false,true]) {
+        const f=makeAIOrdinaryMarriageFixture();
+        f.dm.updateSentiment(1,2,40);
+        const plan=f.clans[0].currentDiplomacyTarget={targetId:2,action:'alliance',gold:0};
+        f.random.random=()=>success?0:0.999;
+        f.exec();await Promise.resolve();
+        assert.strictEqual(f.clans[0].currentDiplomacyTarget,null);
+        assert.strictEqual(f.entries.length,1);
+        assert.strictEqual(f.dm.getRelation(1,2).status==='同盟',success);
+        const envoy={...f.sender,id:102,castleId:11,isDaimyo:false,isActionDone:false};
+        const castle={id:11,ownerClan:1,soldiers:4000,castellanId:102};
+        f.game.bushos.push(envoy);f.castles.push(castle);
+        f.ai.execAIDiplomacy(castle,envoy,plan);await Promise.resolve();
+        assert.strictEqual(f.entries.length,1);assert.strictEqual(envoy.isActionDone,false);
+    }
+    const f=makeAIOrdinaryMarriageFixture();f.game.playerClanId=2;
+    let calls=0;f.dm.proposeDiplomacyToPlayer=()=>{calls++;};
+    const plan=f.clans[0].currentDiplomacyTarget={targetId:2,action:'alliance',gold:0};
+    assert.strictEqual(f.exec(),'waiting');assert.strictEqual(f.clans[0].currentDiplomacyTarget,null);
+    f.ai.execAIDiplomacy(f.castles[0],f.sender,plan);assert.strictEqual(calls,1);
 });
 
 Promise.all(pendingTests).then(() => {

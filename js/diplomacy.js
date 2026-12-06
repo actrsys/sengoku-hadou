@@ -3565,10 +3565,10 @@ class DiplomacyManager {
         return this.areClansDirectlyAdjacent(clanId, targetClanId, directNeighborClanIds);
     }
 
-    _getAITrucePressureScore(clanId, opponentClanId) {
+    _getAITrucePressureScore(clanId, opponentClanId, directNeighborClanIds = null) {
         const myPower = Math.max(1, Number(this.game.getClanTotalSoldiers(clanId) || 1));
         const opponentPower = Math.max(1, Number(this.game.getClanTotalSoldiers(opponentClanId) || 1));
-        const directEnemyIds = this.getDirectNeighborClanIds(clanId).filter(id => {
+        const directEnemyIds = (directNeighborClanIds ?? this.getDirectNeighborClanIds(clanId)).filter(id => {
             const rel = this.getRelation(clanId, id);
             return rel && rel.status === window.GameConstants.DiplomacyStatus.HOSTILE;
         });
@@ -3663,18 +3663,23 @@ class DiplomacyManager {
     }
 
     /**
-     * AIが特定の相手に対して、どの外交コマンドを実行するか判定して返す魔法です
+     * 相手ごとの外交候補と基礎重みを返す。立案抽選は月次計画側で行う。
      */
      
-    determineAIDiplomacyAction(myClanId, targetClanId, myPower, targetClanTotal, perceivedTargetTotal, myDaimyoDuty, smartness, isStrategicPartner, allyCount, expansionFrontier = null, decisionContext = null) {
+    collectAIDiplomacyCandidates(myClanId, targetClanId, myPower, targetClanTotal, perceivedTargetTotal, myDaimyoDuty, smartness, isStrategicPartner, allyCount, expansionFrontier = null, decisionContext = null) {
         const rel = this.getRelation(myClanId, targetClanId);
+        const candidates = [];
+        const add = (action, gold, weight, extra = {}) => {
+            if (Number.isFinite(weight) && weight > 0) candidates.push({ action, gold, weight: Math.min(1, weight), ...extra });
+        };
+        if (!rel) return candidates;
 
         // ★追加：相手の大名から「宿敵」として恨まれている場合、交渉しても失敗しやすいので外交対象から外します！
         // （無駄な資金や行動回数を消費しないようにする賢いAIの魔法です）
         const myDaimyo = this.game.getClanDaimyo(myClanId); // ★高速化：索引を使って一瞬で見つけます
         const targetDaimyo = this.game.getClanDaimyo(targetClanId); // ★高速化：索引を使って一瞬で見つけます
         if (myDaimyo && targetDaimyo && targetDaimyo.nemesisIds && targetDaimyo.nemesisIds.includes(myDaimyo.id)) {
-            return { action: 'none', gold: 0 };
+            return candidates;
         }
 
         // 従属家が対等化を望む場合、義理が高いほどいきなり主家へ刃を向けず、
@@ -3688,12 +3693,12 @@ class DiplomacyManager {
                     (cfg.PeacefulActionBaseChance + excessDesire * cfg.PeacefulActionDesireScale)
                     * (0.5 + disposition.peacefulPreference / 200)
                 );
-                if (Math.random() < actionChance) {
+                if (actionChance > 0) {
                     const allianceThreshold = window.AIParams.AI.AllianceThreshold;
                     if (Number(rel.sentiment || 0) < allianceThreshold) {
-                        return { action: 'goodwill', gold: 300, reason: 'vassal_peaceful_upgrade' };
+                        add('goodwill', 300, actionChance, { reason: 'vassal_peaceful_upgrade' });
                     }
-                    return { action: 'alliance', gold: 0, reason: 'vassal_peaceful_upgrade' };
+                    else add('alliance', 0, actionChance, { reason: 'vassal_peaceful_upgrade' });
                 }
             }
         }
@@ -3743,29 +3748,20 @@ class DiplomacyManager {
             if (!isAttackTarget) {
                 const truceProb = Math.min(1, (enemyCount - 1) * 0.2) * sendProbModifier
                     * this.getAIClosingFrontMultiplier(myClanId, targetClanId, expansionFrontier, 'truce');
-                if (Math.random() < truceProb) {
-                    if (courtTrust >= 500) {
-                        return { action: 'court_truce', gold: 2000 };
-                    } else {
-                        // 申し込む動機・条件の重さ・条件受諾を同じ前線圧力で評価する。
-                        // 別々の式では、二正面で拮抗する相手との和睦が候補に上がらず、
-                        // 本来選ばれるはずの縁組条件へ到達できなくなる。
-                        const truceScore = this._getAITrucePressureScore(myClanId, targetClanId);
-                        if (truceScore >= 60) {
-                            return { action: 'truce', gold: 0, score: truceScore };
-                        }
-                    }
+                if (truceProb > 0) {
+                    // 和睦の緊急性は前線圧力の既存正本を利用する。朝廷和睦も評価には使うが、保存形式は変えない。
+                    const truceScore = this._getAITrucePressureScore(myClanId, targetClanId, directNeighborClanIds);
+                    if (courtTrust >= 500) add('court_truce', 2000, truceProb, { score: truceScore });
+                    else if (truceScore >= 60) add('truce', 0, truceProb, { score: truceScore });
                 }
             }
         }
 
-        // 劣勢の家だけが通常婚姻を検討する。和睦の緊急判断は優先し、
-        // 成功見込みがなければ親善・同盟など既存の外交へ進む。
+        // 劣勢の家だけが通常婚姻を候補にする。既存の資格・成功見込みは維持する。
         const marriagePair = this.getAIMarriagePair(myClanId, targetClanId, myPower, targetClanTotal);
-        if (marriagePair && this.getDiplomacyProb(myDaimyo.id, marriagePair.targetCastle.id, 'marriage') > 0
-            && Math.random() < smartness * sendProbModifier
-                * this.getAIClosingFrontMultiplier(myClanId, targetClanId, expansionFrontier, 'marriage')) {
-            return { action: 'marriage', gold: 0 };
+        if (marriagePair && this.getDiplomacyProb(myDaimyo.id, marriagePair.targetCastle.id, 'marriage') > 0) {
+            add('marriage', 0, smartness * sendProbModifier
+                * this.getAIClosingFrontMultiplier(myClanId, targetClanId, expansionFrontier, 'marriage'));
         }
 
         // 自分がどこかに従属しているかチェックします
@@ -3875,8 +3871,8 @@ class DiplomacyManager {
                 }
             }
 
-            if (isDirectlyAdjacent && isSafeToDominate && Math.random() < 0.05 * sendProbModifier * this.getAIClosingFrontMultiplier(myClanId, targetClanId, expansionFrontier, 'dominate')) { 
-                return { action: 'dominate', gold: 0 };
+            if (isDirectlyAdjacent && isSafeToDominate) {
+                add('dominate', 0, 0.05 * sendProbModifier * this.getAIClosingFrontMultiplier(myClanId, targetClanId, expansionFrontier, 'dominate'));
             }
         }
 
@@ -3892,7 +3888,9 @@ class DiplomacyManager {
         
         // ★修正：臣従を目指している場合も、外交の土俵に上がれるように条件に追加します
         if (myPower < perceivedTargetTotal * 0.8 || isStrategicPartner || isAimingVassalage) {
-            if (Math.random() < smartness * sendProbModifier) {
+            if (smartness * sendProbModifier > 0) {
+                const baseWeight = smartness * sendProbModifier;
+                let goodwillWeight = baseWeight;
                 const allianceThreshold = isStrategicPartner ? (window.AIParams.AI.AllianceThreshold) - 15 : (window.AIParams.AI.AllianceThreshold);
                 let goodwillThreshold = isStrategicPartner ? (window.AIParams.AI.GoodwillThreshold) + 20 : (window.AIParams.AI.GoodwillThreshold);
 
@@ -3904,7 +3902,6 @@ class DiplomacyManager {
                 if (rel.sentiment < goodwillThreshold) {
                      const ratio = perceivedTargetTotal / Math.max(1, myPower); 
                      
-                     let willGoodwill = true;
                      if (rel.sentiment <= 50) {
                          let skipProb = (50 - rel.sentiment) * 2; 
                          if (isStrategicPartner) { 
@@ -3919,13 +3916,11 @@ class DiplomacyManager {
                              skipProb = skipProb / 2;
                          }
 
-                         if (Math.random() * 100 < skipProb) {
-                             willGoodwill = false;
-                         }
+                         goodwillWeight *= 1 - Math.max(0, Math.min(1, skipProb / 100));
                      }
 
                      // ★追加：同盟・支配・従属相手への親善は、大名の義理が低いほどサボりやすくなります！
-                     if (willGoodwill && window.DiplomacyRules.isAllianceOrVassal(rel.status)) {
+                     if (window.DiplomacyRules.isAllianceOrVassal(rel.status)) {
                          // 義理100で1.0(100%実行)、義理0で0.5(50%の確率で実行)になる計算式です
                          let executeProb = 0.5 + (myDaimyoDuty / 200);
                          // ★追加：臣従を目指している時は、サボる確率を少し減らします（確率を+20%アップ）
@@ -3933,22 +3928,14 @@ class DiplomacyManager {
                              executeProb = Math.min(1.0, executeProb + 0.2);
                          }
 
-                         // サイコロを振って、確率より大きい数字が出たら親善をサボります
-                         if (Math.random() > executeProb) {
-                             willGoodwill = false;
-                         }
+                         // 従来の実行率を候補重みに反映する。
+                         goodwillWeight *= executeProb;
                      }
 
-                     if (!willGoodwill || (rel.sentiment <= 30 && ratio < 3.0 && !isStrategicPartner && !isAimingVassalage)) {
-                         return { action: 'none', gold: 0 };
-                     } else {
-                         // ★追加：関係値が100以上の時は親善しません（念のためのストッパーです）
-                         if (rel.sentiment >= 100) {
-                             return { action: 'none', gold: 0 };
-                         }
+                     if (goodwillWeight > 0 && rel.sentiment < 100 && !(rel.sentiment <= 30 && ratio < 3.0 && !isStrategicPartner && !isAimingVassalage)) {
 
                          const multiplier = this.getAIClosingFrontMultiplier(myClanId, targetClanId, expansionFrontier, 'goodwill');
-                         if (multiplier < 1 && Math.random() >= multiplier) return { action: 'none', gold: 0 };
+                         goodwillWeight *= multiplier;
 
                          let goodwillGold = 300; 
                          if (ratio >= 3.0) {
@@ -3987,19 +3974,20 @@ class DiplomacyManager {
                          // 0金で親善しないように最低額を200金に保証します
                          if (goodwillGold < 200) goodwillGold = 200; 
 
-                         return { action: 'goodwill', gold: goodwillGold };
+                         add('goodwill', goodwillGold, goodwillWeight);
                      }
-                } else if (rel.sentiment > allianceThreshold) {
+                }
+                if (rel.sentiment > allianceThreshold) {
                      // ★追加：すでに同盟や支配をしている相手には、新しく「同盟」の提案はしません
                      if (!window.DiplomacyRules.isAllianceOrVassal(rel.status)) {
                          const multiplier = this.getAIClosingFrontMultiplier(myClanId, targetClanId, expansionFrontier);
-                         if (multiplier === 1 || Math.random() < multiplier) return { action: 'alliance', gold: 0 };
+                         add('alliance', 0, baseWeight * multiplier);
                      }
                 }
             }
         }
 
-        return { action: 'none', gold: 0 };
+        return candidates;
     }
     
     // 大名家全体の構造的な攻撃余地。雪・兵力・行動済み・一時的な和睦や免疫は

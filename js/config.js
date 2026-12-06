@@ -10,7 +10,7 @@
  */
 window.GameConfig = {
     Meta: {
-        Version: 'r1168'
+        Version: 'r1170'
     },
 
     Ending: {
@@ -370,6 +370,11 @@ window.GameConfig = {
         AI: {
             // 従来のAI判断補正は現行値を維持。ユーザー難易度とは別に扱う。
             Difficulty: 'normal',
+            DecisionPresets: {
+                hard: { accuracy: 1.0, aggression: 1.2 },
+                normal: { accuracy: 0.85, aggression: 1.0 },
+                easy: { accuracy: 0.6, aggression: 0.7 }
+            },
             DifficultyModifiers: {
                 advanced: { maxPenalty: 0, minimum: 1, monthlyGrowthPercent: 100, estimateExtraError: 0 },
                 intermediate: { maxPenalty: 1, minimum: 1, monthlyGrowthPercent: 85, estimateExtraError: 0.05 },
@@ -380,6 +385,14 @@ window.GameConfig = {
             GunshiBiasFactor: 0.5,
             GunshiFairnessFactor: 0.01,
             DiplomacyChance: 0.3,
+            // 年率は最有力候補の重み1・競合なしの場合の立案確率。月次へ換算する。
+            DiplomacyPlanning: {
+                AnnualChance: { marriage: 0.35, alliance: 0.50, goodwill: 0.90, dominate: 0.80, vassal_peaceful_upgrade: 0.95 },
+                RoutineMonthlyCap: 0.25,
+                UrgentPressureFloor: 0.50,
+                MarriageNeedFloor: 0.40,
+                AllianceReadinessFloor: 0.15
+            },
             GoodwillThreshold: 69,
             AllianceThreshold: 70,
             BreakAllianceDutyFactor: 0.5,
