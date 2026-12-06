@@ -8113,14 +8113,13 @@ test('r376では伊賀を一枚岩にせず、越中国衆も1570時点の確度
     assert.strictEqual(kunishuById.get(72).daimyoRelations, '2:敵対:0|3:友好:100|19:友好:100', '椎名家は上杉離反後の武田・本願寺寄りを維持');
 });
 
-test('r375では空城と諸勢力の初期軍備を固定調整値として保持する', () => {
+test('現行1570シナリオの空城と諸勢力の初期軍備を保持する', () => {
     const { scenario } = getRuntimeData('1570_anegawa');
     const castleById = new Map(scenario.castlesState.map(row => [Number(row.id), row]));
     const kunishuById = new Map(scenario.kunishus.map(row => [Number(row.id), row]));
 
     const emptyExpected = new Map([
-        [19, { soldiers:2047, training:30, morale:30, gold:1188, rice:5833, ammo:1000, horses:0, guns:0 }],
-        [80, { soldiers:2257, training:30, morale:30, gold:1408, rice:5216, ammo:1000, horses:0, guns:0 }]
+        [80, { soldiers:2326, training:30, morale:30, gold:1408, rice:5216, ammo:1000, horses:0, guns:0 }]
     ]);
     for (const [id, expected] of emptyExpected) {
         const castle = castleById.get(id);
@@ -8152,6 +8151,33 @@ test('r375では空城と諸勢力の初期軍備を固定調整値として保�
     // 同じ喰代城をアンカーにする仁木家は、喰代城が六角領へ変わっても軍備を連動させない。
     assert.strictEqual(Number(castleById.get(43).soldiers), 2357, '通常大名領となった喰代城は通常城側の初期値');
     assert.strictEqual(Number(kunishuById.get(1).soldiers), 3000, '仁木家の固定兵数はアンカー城の兵数へ連動しない');
+});
+
+// r1155: 作者指定の大聖寺城の初期配置を、実際の開始データ結合と地図グラフで確認する。
+test('両シナリオで大聖寺城を本願寺領・杉浦玄任城主とし尾山御坊の軍団に接続する', () => {
+    const ctx = createContext();
+    for (const f of ['config','constants','models','family_system','data_manager','map_graph']) loadScript(ctx, `js/${f}.js`);
+    const C = key => vm.runInContext(key, ctx), dm = C('DataManager');
+    for (const folder of ['1560_okehazama','1570_anegawa']) {
+        const {common,scenario} = getRuntimeData(folder);
+        Object.assign(ctx.MainParams, {StartYear:scenario.scenario.startYear,StartMonth:scenario.scenario.startMonth});
+        const rows=(m,s,k,o)=>dm.mergeMasterAndState(m,s,folder,o).map(d=>new (C(k))(d));
+        const clans=rows(common.clansMaster,scenario.clansState,'Clan',{enabledOnly:true});
+        const castles=rows(common.castlesMaster,scenario.castlesState,'Castle',{enabledOnly:true});
+        const bushos=rows(common.warriorsMaster,scenario.warriorsState,'Busho',{requireAllMaster:true});
+        const princesses=rows(common.princessMaster,scenario.princessState,'Princess',{requireAllMaster:true});
+        const legions=scenario.legions.map(d=>new (C('Legion'))(d));
+        dm.joinData(clans,castles,bushos,princesses,legions);
+        const byCastle=id=>castles.find(c=>c.id===id), byBusho=id=>bushos.find(b=>b.id===id);
+        const castle=byCastle(19), lord=byBusho(1019046), retainer=byBusho(1019048), oyama=byCastle(74);
+        assert.equal(castle.name,'大聖寺城'); assert.equal(castle.ownerClan,19); assert.equal(castle.castellanId,lord.id);
+        assert.equal(lord.fullName,'杉浦玄任'); assert.equal(lord.clan,19); assert.equal(lord.castleId,19); assert.equal(lord.status,'active'); assert.equal(lord.isCastellan,true); assert.equal(lord.achievementTotal,300);
+        assert.equal(retainer.clan,19); assert.equal(retainer.castleId,19); assert.equal(retainer.status,'active'); assert.ok(castle.samuraiIds.includes(lord.id)&&castle.samuraiIds.includes(retainer.id));
+        assert.equal(oyama.ownerClan,19); assert.equal(castle.legionId,oyama.legionId);
+        const legion=legions.find(l=>l.clanId===19&&l.legionNo===castle.legionId); assert.ok(legion); const commander=byBusho(legion.commanderId); assert.equal(commander.clan,19); assert.equal(commander.castleId,oyama.id); assert.equal(commander.isCommander,true);
+        const graph=new (C('MapGraphService'))({castles,getCastle:byCastle}); assert.ok(graph.getOwnedConnectedIds(oyama,19).has(castle.id));
+        assert.equal(castle.training,50); assert.equal(castle.morale,50);
+    }
 });
 
 test('実データのシナリオ登録はindex.binを正本にし、シナリオ選択UIはレイアウト確認用に残す', () => {

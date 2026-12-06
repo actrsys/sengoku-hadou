@@ -1,3 +1,4 @@
+- [r1155 ユーザー更新共通・両シナリオの同期と大聖寺城配置](./r1155_user_master_scenario_sync_2026-12-06.md)
 - [r1154 永禄の変における滅亡家の人質担保解除](./r1154_eiroku_extinction_hostages_2026-12-06.md)
 - [r1153 謀反時の当主死亡・朝廷貢献度と官位威信の監査](./r1153_coup_daimyo_death_court_contribution_2026-12-06.md)
 - [r1152 武田信玄・上杉謙信の顔画像差し替え](./r1152_shingen_kenshin_faceicons_2026-12-06.md)
