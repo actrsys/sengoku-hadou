@@ -39251,92 +39251,98 @@ test('r777 離反時の逃亡・捕縛解放による退避先の仮城主が呼
 
 // A-104: 謀反勝利で旧当主と複数の忠臣が浪人化し、既に選んだ友好家へ逃れる。
 // 謀反の処分は通常の城主辞職や浪人移動の単発処理ではなく、一連の一括退避である。
-test('r778 謀反勝利後の敗残者一括逃亡は仮城主任命と浪人の二段階移動を作らない', async () => {
-    const ctx = createContext({
-        GameConstants: { BushoStatus: { ACTIVE: 'active', RONIN: 'ronin', UNBORN: 'unborn', DEAD: 'dead' } },
-        BushoStatusRules: { isActive: b => b.status === 'active', isRonin: b => b.status === 'ronin' },
-        LifeStatusRules: { isPresent: b => b.status === 'active' || b.status === 'ronin', isUnborn: b => b.status === 'unborn' },
-        WarParams: { Independence: {} },
-        PersonnelRules: { calcAffinityDiff: (a, b) => Math.min(Math.abs(a - b), 100 - Math.abs(a - b)) }
-    });
-    loadScript(ctx, 'js/affiliation_system.js');
-    loadScript(ctx, 'js/independence_system.js');
-    const Aff = vm.runInContext('AffiliationSystem', ctx);
-    const Indep = vm.runInContext('IndependenceSystem', ctx);
-    const castle = (id, name, ownerClan, castellanId, members, x, y, adjacentCastleIds = []) => ({
-        id, name, ownerClan, castellanId, samuraiIds: members, legionId: 0, x, y, adjacentCastleIds
-    });
-    const home = castle(11, '旧大名の本拠', 1, 101, [101, 102, 103, 105], 0, 0, [31]);
-    const revolt = castle(12, '謀反の城', 1, 104, [104], 2, 0, [11]);
-    const ally = castle(21, '友好勢力の逃亡先', 2, 201, [201], 10, 0, [11]);
-    const other = castle(31, '最寄りの敵対拠点', 3, 301, [301], 1, 0, [11]);
-    const member = (id, name, clan, castleId, extra = {}) => ({
-        id, name, fullName: name, clan, castleId, status: 'active', isDaimyo: false,
-        isCommander: false, isCastellan: false, isFactionLeader: false, isGunshi: false,
-        familyIds: [], factionId: 0, personality: 'balanced', affinity: 50, ambition: 70,
-        duty: 70, leadership: 70, strength: 70, intelligence: 70, politics: 70,
-        diplomacy: 70, charm: 70, loyalty: 90, achievementTotal: 100,
-        recognitionNeed: 0, wifeIds: [], nemesisIds: [], nemesisList: [],
-        arrivalTurn: 18700, stayHistory: [], ...extra
-    });
-    const oldDaimyo = member(101, '旧大名', 1, 11, {
-        isDaimyo: true, isCastellan: true, originalEndYear: 9999, deathFlag: false
-    });
-    const loyalA = member(102, '旧家の忠臣A', 1, 11, { factionId: 8 });
-    const loyalB = member(103, '旧家の忠臣B', 1, 11, { factionId: 8 });
-    const rebel = member(104, '謀反首魁', 1, 12, {
-        isCastellan: true, factionId: 5, personality: 'aggressive', loyalty: 10
-    });
-    const remaining = member(105, '反乱に呼応する家臣', 1, 11, { factionId: 5 });
-    const allyLord = member(201, '友好城主', 2, 21, { isCastellan: true, isDaimyo: true });
-    const enemyLord = member(301, '敵対城主', 3, 31, { isCastellan: true, isDaimyo: true });
-    const clans = [
-        { id: 1, name: '旧家', diplomacyValue: { 2: { status: '友好', sentiment: 100 }, 3: { status: '敵対', sentiment: 0 } } },
-        { id: 2, name: '友好家' }, { id: 3, name: '敵対家' }
-    ];
-    const bushos = [oldDaimyo, loyalA, loyalB, rebel, remaining, allyLord, enemyLord];
-    const castles = [home, revolt, ally, other];
-    const records = [], arrivals = [];
-    const game = {
-        year: 1570, month: 6, phase: 'game', playerClanId: 99, castles, bushos, clans, legions: [],
-        getBusho: id => bushos.find(b => b.id === Number(id)) || null,
-        getCastle: id => castles.find(c => c.id === Number(id)) || null,
-        getClan: id => clans.find(c => c.id === Number(id)) || null,
-        getClanBushos: id => bushos.filter(b => b.clan === Number(id)),
-        getCastleBushos: id => (game.getCastle(id)?.samuraiIds || []).map(id => game.getBusho(id)).filter(Boolean),
-        getClanCastles: id => castles.filter(c => c.ownerClan === Number(id)),
-        getClanDaimyo: id => bushos.find(b => b.clan === Number(id) && b.isDaimyo) || null,
-        getClanTotalSoldiers: () => 1000,
-        updateAllClanPrestige() {},
-        ui: { log() {}, async showDialogAsync() {}, renderMap() {},
-            showMapGuard() {}, hideMapGuard() {}, async playBattleBlink() { return true; } },
-        historySystem: { record(msg) { records.push(msg); } },
-        factionSystem: { updateFactions() {}, handleMove(b, from, to) { arrivals.push({ id: b.id, from, to }); } },
-        lifeSystem: { applyDaimyoNameAndFaceChange() { return null; } },
-        diplomacyManager: { reorganizeRelationsAfterRebellion() {} },
-        castleManager: { disbandLegion() {}, setOwnerIdRaw(c, id) { c.ownerClan = id; } }
-    };
-    game.affiliationSystem = new Aff(game);
-    game.affiliationSystem.updateUI = () => {};
-    game.updateCastleLord = c => game.affiliationSystem.updateCastleLord(c);
-    const independence = new Indep(game);
-    // 謀反成功というゲーム内の有効な戦闘結果を固定し、戦後は実際の独立・所属処理を走らせる。
-    independence.executeSecretFieldWar = async () => ({ result: 'rebel_win', deadAttacker: 0, deadDefender: 0 });
-    await independence.planCoupDetatOrRebellion(revolt, rebel, oldDaimyo, 'coup');
-    const escaped = [oldDaimyo, loyalA, loyalB];
-    assert.ok(escaped.every(b => b.clan === 0 && b.status === 'ronin' && b.castleId === ally.id),
-        '敗者全員が浪人となり、決定した友好勢力の拠点へ直接逃げる');
-    assert.deepStrictEqual(home.samuraiIds, [remaining.id], '元居城には呼応した残留家臣のみが在城');
-    assert.strictEqual(home.castellanId, remaining.id, '正式な城主は一連の逃亡後に一度だけ選ぶ');
-    assert.deepStrictEqual(records.filter(m => m.includes('【城主任命】') && m.includes(home.name)),
-        [`【城主任命】旧家は${remaining.fullName}を${home.name}の城主に任命しました。`],
-        '逃げる忠臣の仮任命を記録せず、実際に残る城主の正式任命だけを記録');
-    assert.strictEqual(arrivals.filter(m => escaped.some(b => b.id === m.id)).length, 3,
-        '同じ逃亡者を通常の浪人移動と謀反逃亡で二度移動させない');
-    assert.ok(escaped.every(b => arrivals.some(m => m.id === b.id && m.from === 0 && m.to === ally.id)),
-        '着任履歴は直接の逃亡先だけを一度記録する');
-    assert.ok(escaped.every(b => !other.samuraiIds.includes(b.id)),
-        '通常の浪人抽選で選ばれる最寄りの敵対拠点へ途中入城しない');
+test('r778/r1156 謀反勝利後の一括逃亡と新当主の革新性による城主選出・任命履歴', async () => {
+    for (const innovation of [0, 50, 100]) {
+        const ctx = createContext({
+            GameConstants: { BushoStatus: { ACTIVE: 'active', RONIN: 'ronin', UNBORN: 'unborn', DEAD: 'dead' } },
+            BushoStatusRules: { isActive: b => b.status === 'active', isRonin: b => b.status === 'ronin' },
+            LifeStatusRules: { isPresent: b => b.status === 'active' || b.status === 'ronin', isUnborn: b => b.status === 'unborn' },
+            WarParams: { Independence: {} },
+            PersonnelRules: { calcAffinityDiff: (a, b) => Math.min(Math.abs(a - b), 100 - Math.abs(a - b)) }
+        });
+        loadScript(ctx, 'js/affiliation_system.js');
+        loadScript(ctx, 'js/independence_system.js');
+        const Aff = vm.runInContext('AffiliationSystem', ctx);
+        const Indep = vm.runInContext('IndependenceSystem', ctx);
+        const castle = (id, name, ownerClan, castellanId, members, x, y, adjacentCastleIds = []) => ({
+            id, name, ownerClan, castellanId, samuraiIds: members, legionId: 0, x, y, adjacentCastleIds
+        });
+        const home = castle(11, '旧大名の本拠', 1, 101, [101, 102, 103, 105, 106], 0, 0, [31]);
+        const revolt = castle(12, '謀反の城', 1, 104, [104], 2, 0, [11]);
+        const ally = castle(21, '友好勢力の逃亡先', 2, 201, [201], 10, 0, [11]);
+        const other = castle(31, '最寄りの敵対拠点', 3, 301, [301], 1, 0, [11]);
+        const member = (id, name, clan, castleId, extra = {}) => ({
+            id, name, fullName: name, clan, castleId, status: 'active', isDaimyo: false,
+            isCommander: false, isCastellan: false, isFactionLeader: false, isGunshi: false,
+            familyIds: [], factionId: 0, personality: 'balanced', affinity: 50, ambition: 70,
+            duty: 70, leadership: 70, strength: 70, intelligence: 70, politics: 70,
+            diplomacy: 70, charm: 70, loyalty: 90, achievementTotal: 100,
+            recognitionNeed: 0, wifeIds: [], nemesisIds: [], nemesisList: [],
+            arrivalTurn: 18700, stayHistory: [], ...extra
+        });
+        const oldDaimyo = member(101, '旧大名', 1, 11, {
+            isDaimyo: true, isCastellan: true, originalEndYear: 9999, deathFlag: false
+        });
+        const loyalA = member(102, '旧家の忠臣A', 1, 11, { factionId: 8 });
+        const loyalB = member(103, '旧家の忠臣B', 1, 11, { factionId: 8 });
+        const rebel = member(104, '謀反首魁', 1, 12, {
+            isCastellan: true, factionId: 5, personality: 'aggressive', loyalty: 10, innovation, ambition: 100, duty: 40, clanNameStr: '新家', clanYomiStr: 'しんけ'
+        });
+        const remaining = member(105, '反乱に呼応する家臣', 1, 11, { factionId: 5, leadership: 95, strength: 95, intelligence: 95, politics: 95, diplomacy: 95, charm: 95, achievementTotal: 100 });
+        const merit = member(106, '功績重視候補', 1, 11, { factionId: 5, leadership: 50, strength: 50, intelligence: 50, politics: 50, diplomacy: 50, charm: 50, achievementTotal: 3000 });
+        const allyLord = member(201, '友好城主', 2, 21, { isCastellan: true, isDaimyo: true });
+        const enemyLord = member(301, '敵対城主', 3, 31, { isCastellan: true, isDaimyo: true });
+        const clans = [
+            { id: 1, name: '旧家', leaderId: 101, diplomacyValue: { 2: { status: '友好', sentiment: 100 }, 3: { status: '敵対', sentiment: 0 } } },
+            { id: 2, name: '友好家' }, { id: 3, name: '敵対家' }
+        ];
+        const bushos = [oldDaimyo, loyalA, loyalB, rebel, remaining, merit, allyLord, enemyLord];
+        const castles = [home, revolt, ally, other];
+        const records = [], arrivals = [];
+        const game = {
+            year: 1570, month: 6, phase: 'game', playerClanId: 99, castles, bushos, clans, legions: [],
+            getBusho: id => bushos.find(b => b.id === Number(id)) || null,
+            getCastle: id => castles.find(c => c.id === Number(id)) || null,
+            getClan: id => clans.find(c => c.id === Number(id)) || null,
+            getClanBushos: id => bushos.filter(b => b.clan === Number(id)),
+            getCastleBushos: id => (game.getCastle(id)?.samuraiIds || []).map(id => game.getBusho(id)).filter(Boolean),
+            getClanCastles: id => castles.filter(c => c.ownerClan === Number(id)),
+            getClanDaimyo: id => bushos.find(b => b.clan === Number(id) && b.isDaimyo) || null,
+            getClanTotalSoldiers: () => 1000,
+            updateAllClanPrestige() {},
+            ui: { log() {}, async showDialogAsync() {}, renderMap() {},
+                showMapGuard() {}, hideMapGuard() {}, async playBattleBlink() { return true; } },
+            historySystem: { record(msg) { records.push(msg); } },
+            factionSystem: { updateFactions() {}, handleMove(b, from, to) { arrivals.push({ id: b.id, from, to }); } },
+            lifeSystem: { applyDaimyoNameAndFaceChange() { return null; } },
+            diplomacyManager: { reorganizeRelationsAfterRebellion() {} },
+            castleManager: { disbandLegion() {}, setOwnerIdRaw(c, id) { c.ownerClan = id; } }
+        };
+        game.affiliationSystem = new Aff(game);
+        game.affiliationSystem.updateUI = () => {};
+        game.updateCastleLord = c => game.affiliationSystem.updateCastleLord(c);
+        const independence = new Indep(game);
+        // 謀反成功というゲーム内の有効な戦闘結果を固定し、戦後は実際の独立・所属処理を走らせる。
+        independence.executeSecretFieldWar = async () => ({ result: 'rebel_win', deadAttacker: 0, deadDefender: 0 });
+        await independence.planCoupDetatOrRebellion(revolt, rebel, oldDaimyo);
+        const escaped = [oldDaimyo, loyalA, loyalB];
+        assert.ok(escaped.every(b => b.clan === 0 && b.status === 'ronin' && b.castleId === ally.id),
+            '敗者全員が浪人となり、決定した友好勢力の拠点へ直接逃げる');
+        assert.deepStrictEqual(home.samuraiIds, [remaining.id, merit.id], '元居城には呼応した残留家臣のみが在城');
+        const expected = innovation === 100 ? remaining : merit;
+        assert.strictEqual(clans[0].leaderId, rebel.id);
+        assert.strictEqual(revolt.castellanId, rebel.id);
+        assert.strictEqual(home.castellanId, expected.id, '正式な城主は一連の逃亡後に一度だけ選ぶ');
+        assert.deepStrictEqual(records.filter(m => m.includes('【城主任命】') && m.includes(home.name)),
+            [`【城主任命】新家は${expected.fullName}を${home.name}の城主に任命しました。`],
+            '逃げる忠臣の仮任命を記録せず、実際に残る城主の正式任命だけを記録');
+        assert.strictEqual(arrivals.filter(m => escaped.some(b => b.id === m.id)).length, 3,
+            '同じ逃亡者を通常の浪人移動と謀反逃亡で二度移動させない');
+        assert.ok(escaped.every(b => arrivals.some(m => m.id === b.id && m.from === 0 && m.to === ally.id)),
+            '着任履歴は直接の逃亡先だけを一度記録する');
+        assert.ok(escaped.every(b => !other.samuraiIds.includes(b.id)),
+            '通常の浪人抽選で選ばれる最寄りの敵対拠点へ途中入城しない');
+    }
 });
 
 

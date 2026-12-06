@@ -1,3 +1,5 @@
+- [r1157 ユーザー更新両シナリオ・本願寺拠点軍備同期](./r1157_user_honganji_scenario_sync_2026-12-06.md)
+- [r1156 大聖寺城配置独立監査・謀反後の新当主確定と城主選出順序](./r1156_coup_new_daimyo_castellan_2026-12-06.md)
 - [r1155 ユーザー更新共通・両シナリオの同期と大聖寺城配置](./r1155_user_master_scenario_sync_2026-12-06.md)
 - [r1154 永禄の変における滅亡家の人質担保解除](./r1154_eiroku_extinction_hostages_2026-12-06.md)
 - [r1153 謀反時の当主死亡・朝廷貢献度と官位威信の監査](./r1153_coup_daimyo_death_court_contribution_2026-12-06.md)

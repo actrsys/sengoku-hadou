@@ -1330,13 +1330,6 @@ class IndependenceSystem {
                     }
                 });
 
-                // 敗残者・急遽元服した一門の配置がすべて確定してから、
-                // 同一の拠点を一度だけ再選出する。移動・在城名簿は所属Systemが正本。
-                displacedCastleIds.forEach(id => {
-                    const affectedCastle = this.game.getCastle(id);
-                    if (affectedCastle) this.game.updateCastleLord(affectedCastle);
-                });
-
                 // ★安全装置：反乱リーダーが新しい大名になるため、軍団長バッジや派閥などの過去の役職を綺麗にリセットします！
                 this.game.affiliationSystem.resetFactionData(rebellionLeader);
                 rebellionLeader.isDaimyo = true;
@@ -1401,6 +1394,14 @@ class IndependenceSystem {
                         );
                     }
                 }
+                // 新当主・勢力名・最終在城名簿が確定してから城主を一度ずつ選出する。
+                // 新当主の居城も含め、革新性による選考と任命履歴は所属Systemを正本とする。
+                displacedCastleIds.add(Number(rebellionLeader.castleId));
+                displacedCastleIds.forEach(id => {
+                    const affectedCastle = this.game.getCastle(id);
+                    if (affectedCastle) this.game.updateCastleLord(affectedCastle);
+                });
+
                 // 一括逃亡中は旧主家の派閥を途中選挙しない。
                 // 新大名の就任が確定した最終名簿でのみ、所属と派閥主を一度再編する。
                 this._rebuildFactionsAfterRebellion(oldClanId);
