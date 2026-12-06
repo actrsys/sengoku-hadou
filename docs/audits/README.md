@@ -1,3 +1,4 @@
+- [r1187 AI内政の完了処理共通化](./r1187_ai_domestic_completion_cleanup_2026-12-07.md)
 - [r1186 通常内政の効果反映・実増分の共通化](./r1186_domestic_improvement_rules_cleanup_2026-12-07.md)
 - [r1185 プレイヤー内政の実行後処理共通化](./r1185_player_domestic_completion_cleanup_2026-12-07.md)
 - [r1184 国主任命先・所領分配メニューの拠点資格共通化](./r1184_legion_castle_candidate_cleanup_2026-12-06.md)

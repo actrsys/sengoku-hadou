@@ -29132,7 +29132,8 @@ function runActualAIDraftPopulation(soldiers, populations) {
     const run = new Function('candidate','availableGold','castle','reachableMyCastles','doer','DomesticRules',
         'let actionDoneInThisStep=false; for (const action of [candidate]) {'+body+'}\n'
         +'return actionDoneInThisStep;');
-    const done = run.call({game:{factionSystem:null}},
+    const Engine = new Function(source + '\nreturn AIEngine;')();
+    const done = run.call(new Engine({factionSystem:null}),
         {type:'draft',cost:soldiers},50000,castle,castles,doer,DomesticRules);
     assert.strictEqual(done,true);
     assert.strictEqual(doer.isActionDone,true);

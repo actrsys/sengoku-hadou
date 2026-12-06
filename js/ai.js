@@ -265,9 +265,7 @@ class AIEngine {
         castle.gold -= window.MainParams.CommandCost.Repair;
         const val = DomesticRules.calcRepair(doer, 1.0, true);
         const actualVal = DomesticRules.applyImprovement(castle, 'repair', val);
-        PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
-        if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
-        doer.isActionDone = true;
+        this._completeDomesticAction(doer, Math.floor(actualVal * 0.5), 10);
     }
 
     _executeDomesticCharity(castle, doer) {
@@ -275,8 +273,13 @@ class AIEngine {
         const val = DomesticRules.calcCharity(doer, 1.0, true);
         castle.peoplesLoyalty = Math.min(100, castle.peoplesLoyalty + val);
         // 施しの功績は従来どおり上限適用前の効果量で算出する。
-        PersonnelRules.addAchievement(doer, Math.floor(val * 0.5));
-        if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 15);
+        this._completeDomesticAction(doer, Math.floor(val * 0.5), 15);
+    }
+
+    // 内政成功後の確定順序を統一する。功績量・承認欲求量は命令固有の計算に従う。
+    _completeDomesticAction(doer, achievement, recognition) {
+        PersonnelRules.addAchievement(doer, achievement);
+        if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, recognition);
         doer.isActionDone = true;
     }
 
@@ -2826,10 +2829,8 @@ class AIEngine {
                         castle.soldiers += soldiers;
                         
                         // 頑張ったご褒美をあげます
-                        PersonnelRules.addAchievement(doer, 5);
-                        if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
+                        this._completeDomesticAction(doer, 5, 10);
                         
-                        doer.isActionDone = true; 
                         actionDoneInThisStep = true; 
                         break;
                     } else {
@@ -2839,37 +2840,29 @@ class AIEngine {
                 if (action.type === 'training') {
                     const val = DomesticRules.calcTraining(doer, castle.soldiers, 1.0, true);
                     const actualVal = DomesticRules.applyImprovement(castle, action.type, val);
-                    PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
-                    if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
-                    
-                    doer.isActionDone = true; actionDoneInThisStep = true; break;
+                    this._completeDomesticAction(doer, Math.floor(actualVal * 0.5), 10);
+                    actionDoneInThisStep = true; break;
                 }
                 if (action.type === 'soldier_charity' && castle.rice >= window.MainParams.CommandCost.SoldierCharity) {
                     castle.rice -= window.MainParams.CommandCost.SoldierCharity;
                     const val = DomesticRules.calcSoldierCharity(doer, castle.soldiers, 1.0, true);
                     const actualVal = DomesticRules.applyImprovement(castle, action.type, val);
-                    PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
-                    if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
-                    
-                    doer.isActionDone = true; actionDoneInThisStep = true; break;
+                    this._completeDomesticAction(doer, Math.floor(actualVal * 0.5), 10);
+                    actionDoneInThisStep = true; break;
                 }
                 if (action.type === 'farm' && availableGold >= window.MainParams.CommandCost.Farm) {
                     castle.gold -= window.MainParams.CommandCost.Farm;
                     const val = DomesticRules.calcDevelopment(doer, 1.0, true);
                     const actualVal = DomesticRules.applyImprovement(castle, action.type, val);
-                    PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
-                    if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
-                    
-                    doer.isActionDone = true; actionDoneInThisStep = true; break;
+                    this._completeDomesticAction(doer, Math.floor(actualVal * 0.5), 10);
+                    actionDoneInThisStep = true; break;
                 }
                 if (action.type === 'commerce' && availableGold >= window.MainParams.CommandCost.Commerce) {
                     castle.gold -= window.MainParams.CommandCost.Commerce;
                     const val = DomesticRules.calcDevelopment(doer, 1.0, true);
                     const actualVal = DomesticRules.applyImprovement(castle, action.type, val);
-                    PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
-                    if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
-                    
-                    doer.isActionDone = true; actionDoneInThisStep = true; break;
+                    this._completeDomesticAction(doer, Math.floor(actualVal * 0.5), 10);
+                    actionDoneInThisStep = true; break;
                 }
                 
                 // 特殊行動群
