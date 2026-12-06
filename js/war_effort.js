@@ -1266,13 +1266,10 @@ Object.assign(WarManager.prototype, {
                         }
 
                         // 智謀による見誤り率（最大エラー率）の計算
-                        const maxError = WarSystem.calcDefenseEstimateErrorRange(evaluatorInt);
+                        const maxError = this._getAIDefenseEstimateErrorRange(defCastle, evaluatorInt);
 
                         // 乱数で見積もりをブレさせる関数
-                        const getPerceived = (val) => {
-                            const err = (Math.random() * 2 - 1.0) * maxError;
-                            return val * (1.0 + err);
-                        };
+                        const getPerceived = (val) => val * GameMath.calcEstimateErrorRate(Math.random(), maxError);
 
                         // 各種数値の見積もり。野戦へ打って出られる本隊兵数は、実際に率いる武将数×共通部隊上限まで。
                         // 籠城時の城兵在庫そのものは減らさず、野戦を選ぶ判断だけ現実の出撃可能兵数へ合わせる。
@@ -3535,7 +3532,7 @@ Object.assign(WarManager.prototype, {
             const castellan = this.game.getBusho(defCastle.castellanId);
             if (castellan) evaluatorInt = castellan.intelligence;
             
-            const maxError = WarSystem.calcDefenseEstimateErrorRange(evaluatorInt);
+            const maxError = this._getAIDefenseEstimateErrorRange(defCastle, evaluatorInt);
 
             // 全候補を元の順に評価し、最高点の最初の候補だけ保持する。
             let best = null;
@@ -3586,7 +3583,7 @@ Object.assign(WarManager.prototype, {
                 const probError = (Math.random() * 2 - 1.0) * (maxError * 100);
                 const perceivedProb = Math.max(0, Math.min(100, realProb + probError));
                 
-                const forceError = 1.0 + (Math.random() * 2 - 1.0) * maxError;
+                const forceError = GameMath.calcEstimateErrorRate(Math.random(), maxError);
                 const perceivedSoldiers = candidate.force.soldiers * forceError;
                 
                 // 期待値 = 見誤った兵数 × (見誤った確率 / 100)
@@ -3609,6 +3606,12 @@ Object.assign(WarManager.prototype, {
             isSelf: true
         });
         onComplete(selfReinfData);
+    },
+
+    // 迎撃・他勢力援軍の見積もりで独立諸勢力を大名家IDと混同しない。
+    // 基本式・難易度の数値・抽選は既存の正本に委ね、現在の設定を毎回参照する。
+    _getAIDefenseEstimateErrorRange(defCastle, evaluatorInt) {
+        return GameMath.applyAIEstimateDifficulty(WarSystem.calcDefenseEstimateErrorRange(evaluatorInt), defCastle.isKunishu ? null : defCastle.ownerClan, this.game.playerClanId, window.UserSettings?.difficulty, window.GameConfig?.AI?.AI?.DifficultyModifiers);
     },
 
     // 守備側の援軍評価と実要請で同じ現時点の戦力を使う。編成前後で再計算する。

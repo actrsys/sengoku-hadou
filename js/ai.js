@@ -138,7 +138,7 @@ class AIEngine {
     // 緊急判断は城壁・民忠だけ、通常内政では訓練・士気も独立に抽選する。
     // 旧処理と同じ抽選順・上限・演算順を維持し、誤差幅が0でも抽選を省かない。
     _estimateDomesticCondition(castle, castellan, includeMilitary) {
-        const maxError = GameMath.calcOfficerEstimateErrorRange(castellan.intelligence, 0.3);
+        const maxError = GameMath.applyAIEstimateDifficulty(GameMath.calcOfficerEstimateErrorRange(castellan.intelligence, 0.3), castle.ownerClan, this.game.playerClanId, window.UserSettings?.difficulty, window.GameConfig?.AI?.AI?.DifficultyModifiers);
         const errDefense = castle.maxDefense * (Math.random() * maxError);
         const errLoyalty = 100 * (Math.random() * maxError);
         const errTraining = includeMilitary ? 100 * (Math.random() * maxError) : 0;
@@ -149,6 +149,28 @@ class AIEngine {
         const perceivedTraining = Math.min(window.WarParams.Military.MaxTrainingNormal, castle.training + errTraining);
         const perceivedMorale = Math.min(window.WarParams.Military.MaxMoraleNormal, castle.morale + errMorale);
         return { perceivedDefense, perceivedLoyalty, perceivedTraining, perceivedMorale };
+    }
+
+    // 緊急・通常内政の確定処理。実行資格と予算の判定は各呼出元に残す。
+    _executeDomesticRepair(castle, doer) {
+        castle.gold -= window.MainParams.CommandCost.Repair;
+        const val = DomesticRules.calcRepair(doer, 1.0, true);
+        const oldVal = castle.defense;
+        castle.defense = Math.min(castle.maxDefense, castle.defense + val);
+        const actualVal = castle.defense - oldVal;
+        PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
+        if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
+        doer.isActionDone = true;
+    }
+
+    _executeDomesticCharity(castle, doer) {
+        castle.rice -= window.MainParams.CommandCost.Charity;
+        const val = DomesticRules.calcCharity(doer, 1.0, true);
+        castle.peoplesLoyalty = Math.min(100, castle.peoplesLoyalty + val);
+        // 施しの功績は従来どおり上限適用前の効果量で算出する。
+        PersonnelRules.addAchievement(doer, Math.floor(val * 0.5));
+        if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 15);
+        doer.isActionDone = true;
     }
 
     async execAI(castle) {
@@ -395,29 +417,10 @@ class AIEngine {
             let emergencyActionDone = false;
             // ★修正：思い込みステータスで緊急事態かどうかを判断させます
             if (perceivedDefenseEmg <= castle.maxDefense / 4 && castle.gold >= window.MainParams.CommandCost.Repair) {
-                // 城壁修復
-                castle.gold -= window.MainParams.CommandCost.Repair;
-                const val = DomesticRules.calcRepair(castellan, 1.0, true);
-                const oldVal = castle.defense;
-                castle.defense = Math.min(castle.maxDefense, castle.defense + val);
-                
-                const actualVal = castle.defense - oldVal;
-                PersonnelRules.addAchievement(castellan, Math.floor(actualVal * 0.5));
-                if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(castellan, 10);
-                
-                castellan.isActionDone = true;
+                this._executeDomesticRepair(castle, castellan);
                 emergencyActionDone = true;
             } else if (perceivedLoyaltyEmg <= 70 && castle.rice >= window.MainParams.CommandCost.Charity) {
-                // 施し
-                castle.rice -= window.MainParams.CommandCost.Charity;
-                const val = DomesticRules.calcCharity(castellan, 1.0, true);
-                
-                castle.peoplesLoyalty = Math.min(100, castle.peoplesLoyalty + val);
-                
-                PersonnelRules.addAchievement(castellan, Math.floor(val * 0.5));
-                if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(castellan, 15);
-                
-                castellan.isActionDone = true;
+                this._executeDomesticCharity(castle, castellan);
                 emergencyActionDone = true;
             }
 
@@ -804,7 +807,7 @@ class AIEngine {
                 const trueEnemyPower = this.getClanPrestige(clanId);
                 
                 // ★智謀によって敵の威信を見誤る魔法（智謀95以上ならほぼ正確！）
-                const errorRange = GameMath.calcStrategicEstimateErrorRange(evaluatorInt);
+                const errorRange = GameMath.applyAIEstimateDifficulty(GameMath.calcStrategicEstimateErrorRange(evaluatorInt), myClanId, this.game.playerClanId, window.UserSettings?.difficulty, window.GameConfig?.AI?.AI?.DifficultyModifiers);
                 const errorRate = GameMath.calcEstimateErrorRate(Math.random(), errorRange);
                 const perceivedEnemyPower = trueEnemyPower * errorRate;
                 
@@ -905,7 +908,7 @@ class AIEngine {
                 // 対象拠点ごとの乱数呼び出し回数・順序は従来の全国走査と同じままにする。
                 myClanCastles.forEach(c => {
                     if (c.ownerClan === myCastle.ownerClan && c.id !== myCastle.id && c.soldiers >= 1000) {
-                        const errorRange = GameMath.calcStrategicEstimateErrorRange(myGeneral.intelligence);
+                        const errorRange = GameMath.applyAIEstimateDifficulty(GameMath.calcStrategicEstimateErrorRange(myGeneral.intelligence), myCastle.ownerClan, this.game.playerClanId, window.UserSettings?.difficulty, window.GameConfig?.AI?.AI?.DifficultyModifiers);
                         const errorRate = GameMath.calcEstimateErrorRate(Math.random(), errorRange);
                         myReinfPower += (c.soldiers * window.WarParams.Reinforcement.SelfSoldierRatio) * errorRate;
                     }
@@ -993,7 +996,7 @@ class AIEngine {
             
             // 知略が低いほど、敵の数を見誤る（誤差が出る）計算
             const int = myGeneral.intelligence;
-            const errorRange = GameMath.calcStrategicEstimateErrorRange(int);
+            const errorRange = GameMath.applyAIEstimateDifficulty(GameMath.calcStrategicEstimateErrorRange(int), myCastle.ownerClan, this.game.playerClanId, window.UserSettings?.difficulty, window.GameConfig?.AI?.AI?.DifficultyModifiers);
             const errorRate = GameMath.calcEstimateErrorRate(Math.random(), errorRange);
 
             // =========================================================================
@@ -1389,9 +1392,9 @@ class AIEngine {
 
     // 通常出陣・諸勢力鎮圧で同じAI武将評価、足切り、航海士選定を使う。
     // 指名総大将と出撃資源の確定は共通の出撃準備へ、個別の開戦は各呼出元へ委ねる。
-    _selectAttackBushos(bushos, general, checkSeaRoute) {
+    _selectAttackBushos(bushos, general, checkSeaRoute, actorClanId) {
         // 1. 城主(general)の智謀によって、どれくらい戦闘力を見誤るか（誤差）を決めます
-        const maxError = GameMath.calcOfficerEstimateErrorRange(general.intelligence, 0.2);
+        const maxError = GameMath.applyAIEstimateDifficulty(GameMath.calcOfficerEstimateErrorRange(general.intelligence, 0.2), actorClanId, this.game.playerClanId, window.UserSettings?.difficulty, window.GameConfig?.AI?.AI?.DifficultyModifiers);
 
         // 2. 各武将の戦闘力を見積もります
         const evaluatedBushos = bushos.map(b => {
@@ -1466,7 +1469,7 @@ class AIEngine {
         }
 
         const bushos = this._getAttackEligibleBushos(source);
-        let sorted = this._selectAttackBushos(bushos, general, checkSeaRoute);
+        let sorted = this._selectAttackBushos(bushos, general, checkSeaRoute, source.ownerClan);
         if (designatedCommanderId) {
             const commander = bushos.find(b => b.id === designatedCommanderId);
             if (commander) {
@@ -2401,7 +2404,7 @@ class AIEngine {
                         }
 
                         // ★追加：リーダーの智謀による「見誤り」の最大誤差を決めます
-                        const maxError = GameMath.calcOfficerEstimateErrorRange(leader.intelligence, 0.3);
+                        const maxError = GameMath.applyAIEstimateDifficulty(GameMath.calcOfficerEstimateErrorRange(leader.intelligence, 0.3), castle.ownerClan, this.game.playerClanId, window.UserSettings?.difficulty, window.GameConfig?.AI?.AI?.DifficultyModifiers);
                         
                         if (this.game.writeAIDiagnostic) this.game.writeAIDiagnostic(castle, `internal:strategy_scan:${enemyBushos.length}`);
 
@@ -2718,30 +2721,12 @@ class AIEngine {
                 }
                 
                 if (action.type === 'repair' && availableGold >= window.MainParams.CommandCost.Repair) {
-                    castle.gold -= window.MainParams.CommandCost.Repair;
-                    const val = DomesticRules.calcRepair(doer, 1.0, true);
-                    const oldVal = castle.defense;
-                    castle.defense = Math.min(castle.maxDefense, castle.defense + val);
-                    
-                    // ★プレイヤーと同じ！上がった分だけご褒美をあげます
-                    const actualVal = castle.defense - oldVal;
-                    PersonnelRules.addAchievement(doer, Math.floor(actualVal * 0.5));
-                    if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 10);
-                    
-                    doer.isActionDone = true; actionDoneInThisStep = true; break;
+                    this._executeDomesticRepair(castle, doer);
+                    actionDoneInThisStep = true; break;
                 }
                 if (action.type === 'charity' && castle.rice >= window.MainParams.CommandCost.Charity) {
-                    castle.rice -= window.MainParams.CommandCost.Charity;
-                    
-                    const val = DomesticRules.calcCharity(doer, 1.0, true);
-                    
-                    const oldVal = castle.peoplesLoyalty;
-                    castle.peoplesLoyalty = Math.min(100, castle.peoplesLoyalty + val);
-                    
-                    PersonnelRules.addAchievement(doer, Math.floor(val * 0.5));
-                    if (this.game.factionSystem && this.game.factionSystem.updateRecognition) this.game.factionSystem.updateRecognition(doer, 15);
-                    
-                    doer.isActionDone = true; actionDoneInThisStep = true; break;
+                    this._executeDomesticCharity(castle, doer);
+                    actionDoneInThisStep = true; break;
                 }
                 // ★改善：実行する時も、対象になるお城がある時だけ行います！
                 if (action.type === 'draft' && availableGold >= action.cost) {

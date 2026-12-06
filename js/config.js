@@ -10,7 +10,7 @@
  */
 window.GameConfig = {
     Meta: {
-        Version: 'r1166'
+        Version: 'r1168'
     },
 
     Ending: {
@@ -371,9 +371,9 @@ window.GameConfig = {
             // 従来のAI判断補正は現行値を維持。ユーザー難易度とは別に扱う。
             Difficulty: 'normal',
             DifficultyModifiers: {
-                advanced: { maxPenalty: 0, minimum: 1, monthlyGrowthPercent: 100 },
-                intermediate: { maxPenalty: 1, minimum: 1, monthlyGrowthPercent: 85 },
-                beginner: { maxPenalty: 2, minimum: 0, monthlyGrowthPercent: 70 }
+                advanced: { maxPenalty: 0, minimum: 1, monthlyGrowthPercent: 100, estimateExtraError: 0 },
+                intermediate: { maxPenalty: 1, minimum: 1, monthlyGrowthPercent: 85, estimateExtraError: 0.05 },
+                beginner: { maxPenalty: 2, minimum: 0, monthlyGrowthPercent: 70, estimateExtraError: 0.10 }
             },
             AbilityBase: 50,
             AbilitySensitivity: 3.0,

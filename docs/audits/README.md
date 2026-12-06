@@ -1,3 +1,5 @@
+- [r1168 難易度別AI見積もり独立監査・防衛見積もり共通化](./r1168_ai_defense_estimate_cleanup_2026-12-06.md)
+- [r1167 AI内政実行共通化・難易度別見積もり](./r1167_ai_difficulty_estimate_2026-12-06.md)
 - [r1166 AI内政の認識値計算一元化](./r1166_ai_domestic_condition_cleanup_2026-12-06.md)
 - [r1165 AI見積もり誤差倍率の一元化](./r1165_ai_estimate_rate_cleanup_2026-12-06.md)
 - [r1164 AI内政・武将評価の智謀誤差曲線一元化](./r1164_ai_officer_estimate_curve_cleanup_2026-12-06.md)

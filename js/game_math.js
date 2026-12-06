@@ -41,6 +41,15 @@ class GameMath {
         return maximumError * (95 - intelligence) / 45;
     }
 
+    // 上級の誤差幅を正本とし、他家AIだけ難易度の追加誤差を一度適用する。
+    // null は大名家とID体系が異なる独立諸勢力。0（中立）や不明な所属は補正しない。
+    // 設定・所属・乱数は呼出元が渡す。自家と上級は元の値をそのまま返す。
+    static applyAIEstimateDifficulty(baseError, actorClanId, playerClanId, difficulty, modifiers) {
+        if (actorClanId !== null && (!(Number(actorClanId) > 0) || Number(actorClanId) === Number(playerClanId))) return baseError;
+        const extra = modifiers?.[difficulty]?.estimateExtraError;
+        return extra > 0 ? Math.min(1, baseError + extra) : baseError;
+    }
+
     // 見積もりの対称誤差倍率。抽選の有無・回数・順序は各判断側で決める。
     static calcEstimateErrorRate(randomValue, errorRange) {
         return 1.0 + (randomValue - 0.5) * 2 * errorRange;

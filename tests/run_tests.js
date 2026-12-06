@@ -26281,6 +26281,94 @@ test('AI内政の共通認識値は緊急時2回・通常時4回の抽選と旧�
     assert.ok(source.includes('this._estimateDomesticCondition(castle, castellan, true)'));
 });
 
+test('AI緊急・通常内政の修復と施しは共通実行で上限・功績・認知・行動済みを維持する', () => {
+    const math = Object.create(Math);
+    math.random = () => { throw new Error('修復・施しでは乱数を消費しない'); };
+    const ctx = createContext({Math: math});
+    loadScript(ctx, 'js/config.js');
+    loadScript(ctx, 'js/domestic_rules.js');
+    loadScript(ctx, 'js/ai.js');
+    const AI = vm.runInContext('AIEngine', ctx);
+    for (const action of ['Repair', 'Charity']) {
+        for (const gap of [0, 1, 4, 100]) {
+            const castle = {gold: 1000, rice: 1000, maxDefense: 1600, defense: 1600-gap, peoplesLoyalty: 100-gap};
+            const doer = {politics: 80, charm: 70, loyalty: 90, clan: 1, clanTenureMonths: 60, achievementTotal: 0, expPolitics: 3};
+            const calc = ctx.DomesticRules['calc'+action](doer, 1.0, false);
+            let seen = 0;
+            const ai = new AI({factionSystem: {updateRecognition(person, amount) {
+                assert.strictEqual(person, doer);
+                assert.strictEqual(amount, action === 'Repair' ? 10 : 15);
+                assert.strictEqual(person.isActionDone, undefined);
+                seen++;
+            }}});
+            ai['_executeDomestic'+action](castle, doer);
+            assert.strictEqual(castle.gold, 1000 - (action === 'Repair' ? ctx.MainParams.CommandCost.Repair : 0));
+            assert.strictEqual(castle.rice, 1000 - (action === 'Charity' ? ctx.MainParams.CommandCost.Charity : 0));
+            assert.strictEqual(castle.defense, 1600-gap + (action === 'Repair' ? Math.min(gap, calc) : 0));
+            assert.strictEqual(castle.peoplesLoyalty, 100-gap + (action === 'Charity' ? Math.min(gap, calc) : 0));
+            assert.strictEqual(doer.achievementTotal, Math.floor((action === 'Repair' ? Math.min(gap, calc) : calc)*0.5));
+            assert.strictEqual(doer.expPolitics, action === 'Repair' ? 13 : 8);
+            assert.strictEqual(doer.isActionDone, true);
+            assert.strictEqual(seen, 1);
+        }
+    }
+    const source = read('js/ai.js');
+    for (const action of ['Repair', 'Charity']) {
+        assert.strictEqual((source.match(new RegExp('DomesticRules\\.calc'+action+'\\(', 'g')) || []).length, 1);
+        assert.ok(source.includes('this._executeDomestic'+action+'(castle, castellan)'));
+        assert.ok(source.includes('this._executeDomestic'+action+'(castle, doer)'));
+    }
+});
+
+test('難易度のAI見積もりは上級と自家を維持し他家のみ段階補正する', () => {
+    const math = Object.create(Math); let draws = 0;
+    math.random = () => { draws++; return 0.9; };
+    const ctx = createContext({Math: math});
+    for (const file of ['config','user_settings','ai','war']) loadScript(ctx, `js/${file}.js`);
+    const mods = ctx.GameConfig.AI.AI.DifficultyModifiers;
+    const G = ctx.GameMath, W = vm.runInContext('WarSystem', ctx);
+    const ai = vm.runInContext('new AIEngine({playerClanId: 1})', ctx);
+    for (let intelligence = 0; intelligence <= 120; intelligence++) {
+        for (const base of [G.calcStrategicEstimateErrorRange(intelligence), G.calcOfficerEstimateErrorRange(intelligence, 0.2), G.calcOfficerEstimateErrorRange(intelligence, 0.3), W.calcDefenseEstimateErrorRange(intelligence)]) {
+            for (const difficulty of ['advanced','intermediate','beginner']) {
+                const extra = mods[difficulty].estimateExtraError;
+                for (const [actor, player, foreign] of [[1,1,false],['1',1,false],[2,1,true],[2,0,true],[null,1,true],[0,0,false]]) {
+                    assert.strictEqual(G.applyAIEstimateDifficulty(base, actor, player, difficulty, mods), foreign && extra ? Math.min(1,base+extra) : base);
+                }
+            }
+        }
+    }
+    assert.strictEqual(draws,0);
+    assert.ok(mods.advanced.estimateExtraError===0 && mods.intermediate.estimateExtraError>0 && mods.beginner.estimateExtraError>mods.intermediate.estimateExtraError);
+    const castle = {ownerClan:2,maxDefense:1000,defense:200,peoplesLoyalty:30,training:30,morale:30};
+    const general = {id:1,intelligence:95,leadership:80,strength:80};
+    const other = {id:2,intelligence:80,leadership:81,strength:81};
+    const scores = [];
+    for (const difficulty of ['advanced','intermediate','beginner']) {
+        ctx.UserSettings.setDifficulty(difficulty);
+        for (const ownerClan of [1,2]) {
+            for (const includeMilitary of [false,true]) {
+                draws=0;
+                const result=ai._estimateDomesticCondition({...castle,ownerClan},general,includeMilitary);
+                const extra=ownerClan===1?0:mods[difficulty].estimateExtraError;
+                assert.strictEqual(result.perceivedDefense,200+1000*(0.9*extra));
+                assert.strictEqual(result.perceivedLoyalty,30+100*(0.9*extra));
+                assert.strictEqual(draws,includeMilitary?4:2);
+                if(includeMilitary) assert.strictEqual(result.perceivedTraining,30+100*(0.9*extra));
+            }
+            draws=0;
+            const ids=Array.from(ai._selectAttackBushos([general,other],general,()=>false,ownerClan),b=>b.id);
+            assert.strictEqual(draws,1);
+            if(ownerClan===1) assert.deepStrictEqual(ids,[1,2]);
+            else scores.push(ids);
+        }
+    }
+    assert.deepStrictEqual(scores,[[1,2],[1,2],[2,1]]);
+    for(const [file,count] of [['ai.js',6],['ai_operation.js',1],['war_effort.js',1]]) {
+        assert.strictEqual((read('js/'+file).match(/GameMath\.applyAIEstimateDifficulty\(/g)||[]).length,count);
+    }
+});
+
 test('AI見積もりの対称誤差倍率は旧演算順を維持し抽選を呼出元に残す', () => {
     const math = Object.create(Math);
     math.random = () => { throw new Error('共通倍率は乱数を消費しない'); };
@@ -26288,8 +26376,9 @@ test('AI見積もりの対称誤差倍率は旧演算順を維持し抽選を呼
     const rolls = [0, Number.EPSILON, 0.1, 0.49999999999999994, 0.5, 0.5000000000000001, 0.9, 1 - Number.EPSILON];
     for (const roll of rolls) for (const range of [0, 0.01, 0.15, 0.2, 0.3, 0.6, NaN]) {
         assert.strictEqual(ctx.GameMath.calcEstimateErrorRate(roll, range), 1.0 + (roll - 0.5) * 2 * range);
+        assert.strictEqual(ctx.GameMath.calcEstimateErrorRate(roll, range), 1.0 + (roll * 2 - 1.0) * range);
     }
-    for (const [file, count] of [['ai.js', 6], ['ai_operation.js', 1], ['war_effort.js', 1]]) {
+    for (const [file, count] of [['ai.js', 6], ['ai_operation.js', 1], ['war_effort.js', 3]]) {
         const source = read(`js/${file}`);
         assert.strictEqual((source.match(/GameMath\.calcEstimateErrorRate\(Math\.random\(\), /g) || []).length, count);
         assert.ok(!source.includes('1.0 + (Math.random() - 0.5) * 2 *'));
@@ -26305,8 +26394,28 @@ test('AI防衛の智謀誤差幅は迎撃判断・援軍要請で共通化して
         [50,0.15],[72.5,0.15-(22.5*(0.14/45))],[94,0.15-(44*(0.14/45))],[95,0.01],[100,0.01]]) {
         assert.strictEqual(W.calcDefenseEstimateErrorRange(intelligence), expected);
     }
+    loadScript(ctx, 'js/config.js');
+    loadScript(ctx, 'js/user_settings.js');
+    loadScript(ctx, 'js/war_effort.js');
+    const war = vm.runInContext('new WarManager({playerClanId: 1})', ctx);
+    const mods = ctx.GameConfig.AI.AI.DifficultyModifiers;
+    for (const difficulty of ['advanced', 'intermediate', 'beginner']) {
+        ctx.UserSettings.setDifficulty(difficulty);
+        for (const playerClanId of [1, -100]) {
+            war.game.playerClanId = playerClanId;
+            for (const defCastle of [{ownerClan:1}, {ownerClan:2}, {ownerClan:0}, {ownerClan:1,isKunishu:true}, {ownerClan:-1,isKunishu:true}]) {
+                for (const intelligence of [0, 5, 6, 49, 50, 72.5, 94, 95, 100, 120]) {
+                    const base = W.calcDefenseEstimateErrorRange(intelligence);
+                    const extra = mods[difficulty].estimateExtraError;
+                    const eligible = defCastle.isKunishu || (defCastle.ownerClan > 0 && defCastle.ownerClan !== playerClanId);
+                    assert.strictEqual(war._getAIDefenseEstimateErrorRange(defCastle, intelligence), eligible && extra ? Math.min(1,base+extra) : base);
+                }
+            }
+        }
+    }
     const src = read('js/war_effort.js');
-    assert.strictEqual((src.match(/WarSystem\.calcDefenseEstimateErrorRange\(evaluatorInt\)/g)||[]).length, 2);
+    assert.strictEqual((src.match(/WarSystem\.calcDefenseEstimateErrorRange\(evaluatorInt\)/g)||[]).length, 1);
+    assert.strictEqual((src.match(/this\._getAIDefenseEstimateErrorRange\(defCastle, evaluatorInt\)/g)||[]).length, 2);
 });
 
 test('AI周辺威信の集計は警戒対象だけを対象とし候補別の評価・乱数順を維持する', () => {

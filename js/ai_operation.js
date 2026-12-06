@@ -810,7 +810,7 @@ class AIOperationManager {
             const isProtected = rel && this.game.diplomacyManager.isNonAggression(rel.status);
             if (!isProtected) {
                 const trueEnemyPower = this.game.aiEngine.getClanPrestige(targetClanId);
-                const errorRange = GameMath.calcStrategicEstimateErrorRange(myDaimyo.intelligence);
+                const errorRange = GameMath.applyAIEstimateDifficulty(GameMath.calcStrategicEstimateErrorRange(myDaimyo.intelligence), myClanId, this.game.playerClanId, window.UserSettings?.difficulty, window.GameConfig?.AI?.AI?.DifficultyModifiers);
                 const errorRate = GameMath.calcEstimateErrorRate(Math.random(), errorRange);
                 const perceivedPower = trueEnemyPower * errorRate;
                 enemyThreatPowers.set(targetClanId, perceivedPower);
