@@ -1047,14 +1047,6 @@ class LifeSystem {
         // ★追加ここまで！
     }
 
-    // 国主席の正本は軍団側の commanderId。人物の isCommander は派生フラグにすぎない。
-    _findCommanderLegion(busho) {
-        if (!busho) return null;
-        return (this.game.legions || []).find(l =>
-            Number(l.clanId) === Number(busho.clan)
-            && Number(l.commanderId) === Number(busho.id)) || null;
-    }
-
     // お別れの処理をするところです
     async executeDeath(busho, context = {}) { // ★修正：イベントの指示（context）を受け取れるようにします
         // ★高速化：最後に所属を0へ変更する前の勢力IDを覚えておきます。
@@ -1252,7 +1244,7 @@ class LifeSystem {
         }
 
         // ★もし国主だったら、後任を決めます
-        if (busho.isCommander || this._findCommanderLegion(busho)) {
+        if (busho.isCommander || PersonnelRules.findCommanderLegion(this.game?.legions, busho)) {
             await this.handleCommanderDeath(busho, context.excludedSuccessionCandidateIds, context);
         }
         this.game.affiliationSystem.setClanIdRaw(busho, 0);
@@ -1501,7 +1493,7 @@ class LifeSystem {
     
     // ★国主が亡くなった時の後任選びです
     async handleCommanderDeath(commander, excludedSuccessionCandidateIds = [], options = {}) {
-        const legion = this._findCommanderLegion(commander);
+        const legion = PersonnelRules.findCommanderLegion(this.game?.legions, commander);
         if (!legion) {
             commander.isCommander = false;
             return; 

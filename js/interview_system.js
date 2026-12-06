@@ -443,11 +443,7 @@ class InterviewSystem {
         return rows;
     }
 
-    _getCommanderLegion(busho) {
-        if (!busho || !this.game || !Array.isArray(this.game.legions)) return null;
-        return this.game.legions.find(l => Number(l.clanId) === Number(busho.clan)
-            && Number(l.commanderId) === Number(busho.id)) || null;
-    }
+
 
     _getOperationTargetName(operation) {
         if (!operation || operation.type !== '攻撃') return '';
@@ -510,7 +506,7 @@ class InterviewSystem {
         const clanId = Number(busho.clan);
         if (busho.isGunshi) return this.game.getClanCastles ? this.game.getClanCastles(clanId) : [];
 
-        const legion = this._getCommanderLegion(busho);
+        const legion = PersonnelRules.findCommanderLegion(this.game?.legions, busho);
         if (legion && this.game.getClanCastles) {
             return this.game.getClanCastles(clanId).filter(c => Number(c.legionId) === Number(legion.legionNo));
         }
@@ -527,7 +523,7 @@ class InterviewSystem {
             return best ? best.op : null;
         }
 
-        const legion = this._getCommanderLegion(busho);
+        const legion = PersonnelRules.findCommanderLegion(this.game?.legions, busho);
         let legionId = legion ? Number(legion.legionNo) : null;
         if (legionId === null) {
             const castle = this.game.getCastle ? this.game.getCastle(Number(busho.castleId)) : null;

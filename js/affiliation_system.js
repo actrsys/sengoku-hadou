@@ -20,19 +20,12 @@ class AffiliationSystem {
         return wasGunshi;
     }
 
-    /** 現役国主席の正本は Legion.commanderId。isCommander は表示用の補助状態。 */
-    _findCommanderLegion(busho) {
-        if (!busho || !Array.isArray(this.game?.legions)) return null;
-        return this.game.legions.find(legion => Number(legion.commanderId) === Number(busho.id)
-            && Number(legion.clanId) === Number(busho.clan)) || null;
-    }
-
     /** この城の軍団を指揮する国主かどうか。城主再選出にも同じ正本を用いる。 */
     _isCommanderInCastle(busho, castle) {
         if (!castle || !busho || Number(castle.ownerClan) !== Number(busho.clan)) return false;
         const legionNo = Number(castle.legionId);
         if (!(legionNo > 0)) return false;
-        const legion = this._findCommanderLegion(busho);
+        const legion = PersonnelRules.findCommanderLegion(this.game?.legions, busho);
         return !!legion && legionNo === Number(legion.legionNo);
     }
 
@@ -562,7 +555,7 @@ class AffiliationSystem {
         
         // 国主の在職は軍団データが正本。ただしAI人事の新設中は、先に席だけ確保して
         // 直轄城から移動し、最後に所領を割り当てる。その暫定席はここで解散しない。
-        const myLegion = this._findCommanderLegion(busho);
+        const myLegion = PersonnelRules.findCommanderLegion(this.game?.legions, busho);
         const oldCastle = this.game.getCastle(previousCastleId);
         const wasSeatedCommander = !!myLegion && (busho.isCommander === true
             || (oldCastle && this._isCommanderInCastle(busho, oldCastle)));

@@ -634,7 +634,7 @@ class UIInfoManager {
         if (!info) return;
 
         // ★ここで「情報系画面」かどうかをタグ付け（判定）します
-        const isInfoScreen = ['daimyo_detail', 'busho_detail', 'delegate_setting', 'kunishu_detail', 'castle_detail'].includes(info.pageType);
+        const isInfoScreen = ['daimyo_detail', 'busho_detail', 'kunishu_detail', 'castle_detail'].includes(info.pageType);
 
         // ★枠の大元で、スクロールバーの表示/非表示をクラスで一括管理します
         const listWrapper = document.getElementById('selector-list-wrapper');
@@ -681,8 +681,6 @@ class UIInfoManager {
         else if (info.pageType === 'diplo_list') this._renderDiplomacyList(...info.args, info.scrollPos);
         else if (info.pageType === 'faction_list') this._renderFactionList(...info.args, info.scrollPos);
         else if (info.pageType === 'princess_list') this._renderPrincessList(...info.args, info.scrollPos);
-        else if (info.pageType === 'delegate_list') this._renderDelegateList(...info.args, info.scrollPos);
-        else if (info.pageType === 'delegate_setting') this._renderDelegateSetting(...info.args, info.scrollPos);
         else if (info.pageType === 'history_list') this._renderHistoryList(...info.args, info.scrollPos);
         else if (info.pageType === 'kunishu_list') this._renderKunishuList(...info.args, info.scrollPos);
         else if (info.pageType === 'kunishu_detail') this._renderKunishuDetail(...info.args, info.scrollPos);
@@ -2471,147 +2469,6 @@ class UIInfoManager {
         const selectedId = this.commonSelectedIds[0];
         
         this.game.commandSystem.handleBushoSelection('marriage_princess', [selectedId], targetCastleId, { doerId: doerId });
-    }
-    
-    // ==========================================
-    // ★城主委任リストの魔法（共通モーダル対応版）
-    // ==========================================
-    showDelegateListModal() {
-        this.closeCommonModal(); 
-        this.pushModal('delegate_list', []);
-    }
-
-    _renderDelegateList(scrollPos = 0) {
-        // 大名が出陣中でも、家の居城を委任対象へ出さない。
-        const daimyoHome = this.game.getDaimyoHomeCastle(this.game.playerClanId);
-        const daimyoCastleId = daimyoHome ? Number(daimyoHome.id) : -1;
-        const myCastles = this.game.getClanCastles(this.game.playerClanId).filter(c => Number(c.id) !== daimyoCastleId);
-
-        const isAllDelegated = myCastles.length > 0 && myCastles.every(c => c.isDelegated);
-        let toggleBtnClass = isAllDelegated ? "btn-toggle-delegated" : "btn-toggle-direct";
-
-        const contextHtml = `<button id="btn-toggle-all-delegate" data-se="choice.ogg" class="btn-secondary btn-small ${toggleBtnClass}">一括</button>`;
-
-        let items = [];
-        myCastles.forEach(c => {
-            const statusClass = c.isDelegated ? 'text-blue' : 'text-red';
-            const statusText = c.isDelegated ? '委任' : '直轄';
-            const attackText = c.allowAttack ? '許可' : '不可';
-            const attackClass = c.allowAttack ? 'text-blue' : 'text-gray';
-            const moveText = c.allowMove ? '許可' : '不可';
-            const moveClass = c.allowMove ? 'text-blue' : 'text-gray';
-            const attackDisplay = c.isDelegated ? `<span class="${attackClass}">${attackText}</span>` : `<span class="text-gray"></span>`;
-            const moveDisplay = c.isDelegated ? `<span class="${moveClass}">${moveText}</span>` : `<span class="text-gray"></span>`;
-
-            items.push({
-                onClick: this._withChoiceSound(() => this.showDelegateSettingModal(c.id)),
-                cells: [
-                    `<span class="col-castle-name col-name-left list-text-strong">${this._escapePlainText(c.name)}</span>`,
-                    attackDisplay,
-                    moveDisplay,
-                    `<span class="${statusClass} list-text-strong">${statusText}</span>`
-                ]
-            });
-        });
-
-        this._renderListModal({
-            title: "委任設定",
-            contextHtml: contextHtml,
-            headers: ["拠点名", "城攻", "武将移動", "状態"],
-            headerClass: "delegate-list-header",
-            itemClass: "delegate-list-item",
-            listClass: "delegate-list-container",
-            items: items,
-            emptyHtml: '<div class="list-empty-message">委任できる拠点がありません。</div>',
-            scrollPos: scrollPos,
-            gridTemplateSp: "1.5fr 1fr 1fr 1fr",
-            gridTemplatePc: "200px 100px 100px 100px"
-        });
-
-        // contextHtml は _renderListModal() 内で同期生成済みなので、旧timerを挟まず現在DOMへ直接bindする。
-        // 画面を素早く切り替えた時に古い委任一覧のクロージャが次の固定DOMへ結び付く経路を作らない。
-        const toggleAllBtn = document.getElementById('btn-toggle-all-delegate');
-        if (toggleAllBtn) {
-            toggleAllBtn.onclick = () => {
-                const newState = !isAllDelegated;
-                myCastles.forEach(c => c.isDelegated = newState);
-                const listContainer = document.getElementById('selector-list');
-                this._renderDelegateList(listContainer ? listContainer.scrollTop : 0);
-            };
-        }
-    }
-
-    showDelegateSettingModal(castleId) {
-        const home = this.game.getDaimyoHomeCastle(this.game.playerClanId);
-        if (home && Number(home.id) === Number(castleId)) return;
-        this.pushModal('delegate_setting', [castleId]);
-    }
-
-    _renderDelegateSetting(castleId, scrollPos = 0) {
-        const castle = this.game.getCastle(castleId);
-        if (!castle) return;
-        // 開いた後に居城移転した場合も旧画面から委任させない。
-        const home = this.game.getDaimyoHomeCastle(this.game.playerClanId);
-        if (home && Number(home.id) === Number(castle.id)) return;
-
-        const shell = this._openInfoShell(`${castle.name}の委任設定`);
-        if (!shell) return;
-        const { listContainer } = shell;
-
-        if (listContainer) {
-            listContainer.className = 'list-container hide-native-scroll';
-            listContainer.style.display = 'block';
-            listContainer.innerHTML = `
-                <div class="delegate-setting-panel">
-                    <div class="delegate-setting-mode-buttons">
-                        <button id="btn-direct-control" data-se="choice.ogg" class="delegate-btn ${!castle.isDelegated ? 'active' : ''}">直轄</button>
-                        <button id="btn-delegate-control" data-se="choice.ogg" class="delegate-btn ${castle.isDelegated ? 'active' : ''}">委任</button>
-                    </div>
-                    
-                    <div id="delegate-options" class="delegate-options ${castle.isDelegated ? 'is-enabled' : 'is-disabled'}">
-                        <div class="delegate-option-row">
-                            <span class="delegate-option-label">城攻め：</span>
-                            <button id="btn-attack-deny" data-se="choice.ogg" class="delegate-sub-btn ${!castle.allowAttack ? 'active' : ''}" ${!castle.isDelegated ? 'disabled' : ''}>不可</button>
-                            <button id="btn-attack-allow" data-se="choice.ogg" class="delegate-sub-btn ${castle.allowAttack ? 'active-allow' : ''}" ${!castle.isDelegated ? 'disabled' : ''}>許可</button>
-                        </div>
-                        <div>
-                            <span class="delegate-option-label">武将移動：</span>
-                            <button id="btn-move-deny" data-se="choice.ogg" class="delegate-sub-btn ${!castle.allowMove ? 'active' : ''}" ${!castle.isDelegated ? 'disabled' : ''}>不可</button>
-                            <button id="btn-move-allow" data-se="choice.ogg" class="delegate-sub-btn ${castle.allowMove ? 'active-allow' : ''}" ${!castle.isDelegated ? 'disabled' : ''}>許可</button>
-                        </div>
-                    </div>
-                </div>
-            `;
-
-            const updateView = () => this._renderDelegateSetting(castleId, listContainer.scrollTop);
-
-            document.getElementById('btn-direct-control').onclick = () => {
-                castle.isDelegated = false;
-                updateView();
-            };
-            document.getElementById('btn-delegate-control').onclick = () => {
-                const latestHome = this.game.getDaimyoHomeCastle(this.game.playerClanId);
-                if (latestHome && Number(latestHome.id) === Number(castle.id)) return;
-                castle.isDelegated = true;
-                updateView();
-            };
-            document.getElementById('btn-attack-deny').onclick = () => {
-                castle.allowAttack = false;
-                updateView();
-            };
-            document.getElementById('btn-attack-allow').onclick = () => {
-                castle.allowAttack = true;
-                updateView();
-            };
-            document.getElementById('btn-move-deny').onclick = () => {
-                castle.allowMove = false;
-                updateView();
-            };
-            document.getElementById('btn-move-allow').onclick = () => {
-                castle.allowMove = true;
-                updateView();
-            };
-        }
     }
     
     // 大名確認は固定ボタンにシナリオ開始callbackを保持する。

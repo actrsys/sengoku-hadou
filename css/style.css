@@ -2195,32 +2195,6 @@ body:not(.is-pc) .daimyo-detail-container > div:last-child {
     height: 100%;
 }
 
-.delegate-setting-panel {
-    padding: 20px;
-    text-align: center;
-}
-.delegate-setting-mode-buttons {
-    margin: 20px 0;
-    display: flex;
-    justify-content: center;
-    gap: 20px;
-}
-.delegate-options {
-    margin-bottom: 20px;
-    padding: 15px;
-    background: #f9f9f9;
-    border-radius: 8px;
-    text-align: left;
-    transition: opacity 0.3s;
-}
-.delegate-options.is-enabled { opacity: 1; }
-.delegate-options.is-disabled { opacity: 0.5; }
-.delegate-option-row { margin-bottom: 15px; }
-.delegate-option-label {
-    font-weight: bold;
-    display: inline-block;
-    width: 100px;
-}
 .history-empty-msg {
     padding: 10px;
     text-align: center;

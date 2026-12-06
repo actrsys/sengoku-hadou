@@ -1,3 +1,7 @@
+- [r1181 国主席検索一元化・通常監査](./r1181_commander_seat_lookup_cleanup_2026-12-06.md)
+- [r1180 未使用委任画面撤去・通常監査](./r1180_obsolete_delegation_view_cleanup_2026-12-06.md)
+- [r1179 攻城戦操作資格の一元化・通常監査](./r1179_siege_control_authority_cleanup_2026-12-06.md)
+- [r1178 列伝タブ判定一元化・旧選択終了処理撤去](./r1178_biography_tab_predicate_selector_cleanup_2026-12-06.md)
 - [r1177 旧攻城コマンド・地方ハイライト撤去](./r1177_obsolete_siege_commands_map_highlight_cleanup_2026-12-06.md)
 - [r1176 廃止済み右クリックメニュー撤去・通常監査](./r1176_obsolete_context_menu_cleanup_2026-12-06.md)
 - [r1175 単独前線の抗戦優先・和睦抑制](./r1175_ai_single_front_truce_restraint_2026-12-06.md)

@@ -103,7 +103,7 @@ function loadScript(context, relativePath) {
     if (relativePath === 'js/personnel_rules.js' && context.__autoLoadedPersonnelRules === true) return;
     if ((['js/models.js', 'js/life_system.js', 'js/kunishu_system.js', 'js/affiliation_system.js',
          'js/event/common_events.js', 'js/event/historical_event.js', 'js/diplomacy.js', 'js/ai.js', 'js/ai_staffing.js', 'js/strategy_system.js',
-         'js/command_system.js', 'js/courtRank_system.js', 'js/faction_system.js', 'js/turn_manager.js'].includes(relativePath))
+         'js/command_system.js', 'js/courtRank_system.js', 'js/faction_system.js', 'js/turn_manager.js', 'js/interview_system.js'].includes(relativePath))
         && typeof context.PersonnelRules === 'undefined') {
         const dependency = path.join(ROOT, 'js/personnel_rules.js');
         vm.runInContext(fs.readFileSync(dependency, 'utf8'), context, { filename: dependency });
@@ -114,6 +114,9 @@ function loadScript(context, relativePath) {
         for (const name of ['getClanTenureMonths', 'addAchievement', 'advanceClanTenure']) {
             if (typeof context.PersonnelRules[name] !== 'function') context.PersonnelRules[name] = global.PersonnelRules[name];
         }
+    }
+    if (context.PersonnelRules && typeof context.PersonnelRules.findCommanderLegion !== 'function') {
+        context.PersonnelRules.findCommanderLegion = global.PersonnelRules.findCommanderLegion;
     }
     // 本番の共通状態RulesはModel・各専門Systemより先にロードされる。
     if (['js/models.js','js/kunishu_system.js'].includes(relativePath)
@@ -9928,7 +9931,8 @@ test('通常buttonのSEは共通監視を正本とし特殊音はdata-seへ寄�
     assert.ok(ui.includes("const explicitSe = btn.dataset ? btn.dataset.se : ''"), '共通button監視がdata-seを正本として扱う');
     assert.ok(!ui.includes('["一括", "直轄", "委任", "不可", "許可"].includes(text)'), '文言による場当たり的なSE除外を残さない');
     assert.ok(selector.includes("backBtn.dataset.se = 'cancel.ogg'"), '共通Selectorの戻る音はView側の宣言だけにする');
-    assert.ok(info.includes('data-se="choice.ogg" class="delegate-btn'), '委任切替はdata-seで選択音を宣言する');
+    const council = read('js/legion_council_view.js');
+    assert.ok(council.includes('data-se="choice.ogg" class="ui-toggle-btn'), '現行の評定命令切替はdata-seで選択音を宣言する');
     assert.ok(!info.includes("if (window.AudioManager) window.AudioManager.playSE('decision.ogg');"), '情報画面の標準buttonでdecisionを重ねて鳴らさない');
     assert.ok(!busho.includes("if (window.AudioManager) window.AudioManager.playSE('decision.ogg');"), '武将詳細の標準buttonでdecisionを重ねて鳴らさない');
     assert.ok(!kyoten.includes("if (window.AudioManager) window.AudioManager.playSE('decision.ogg');"), '拠点詳細の標準buttonでdecisionを重ねて鳴らさない');
@@ -11342,7 +11346,7 @@ test('結果画面との引き渡しは結果を先に表示し背景復帰も�
     assert.ok(showBlock.indexOf('this.prepareCoveredViewForOpen(this.resultModal)') < showBlock.indexOf("typeof updateBehindCover === 'function'"), '結果公開と旧会話引継ぎ後に背景更新する');
     assert.ok(showBlock.indexOf("typeof updateBehindCover === 'function'") < showBlock.indexOf('this.pauseBackgroundUpdates()'), '背景更新は結果画面の覆いの下・背景停止前に行う');
 
-    const closeEnd = ui.indexOf('\n    closeSelector() {', closeStart);
+    const closeEnd = ui.indexOf('\n    showCutin(msg)', closeStart);
     const closeBlock = ui.slice(closeStart, closeEnd);
     assert.ok(closeBlock.includes('this.closeCoveredViewAfterRecovery(this.resultModal'), '結果画面自身を背景復帰中のcoverとして保持する');
     assert.ok(closeBlock.includes('recoverUnderCover: () => this.resumeBackgroundUpdates()'), '結果画面の下で背景復帰を開始する');
@@ -12938,14 +12942,16 @@ test('武将詳細の列伝タブは空欄・全角換算10文字以下を表示
     const ctx = createContext({ UIInfoManager });
     loadScript(ctx, 'js/ui_info_busho.js');
     const info = new UIInfoManager();
-    assert.strictEqual(info._hasDisplayableBushoBiography({ biography: '' }), false);
-    assert.strictEqual(info._hasDisplayableBushoBiography({ biography: '田村家臣。' }), false);
-    assert.strictEqual(info._hasDisplayableBushoBiography({ biography: '阿波国衆。白地城主。' }), false);
-    assert.strictEqual(info._hasDisplayableBushoBiography({ biography: 'あ'.repeat(10) }), false);
-    assert.strictEqual(info._hasDisplayableBushoBiography({ biography: 'あ'.repeat(11) }), true);
-    assert.strictEqual(info._hasDisplayableBushoBiography({ biography: '12345678901234567890' }), false);
-    assert.strictEqual(info._hasDisplayableBushoBiography({ biography: '123456789012345678901' }), true);
-    assert.strictEqual(info._hasDisplayableBushoBiography({ biography: 'あああああ　あああああ\n' }), false);
+    const hasBiography = busho => info._hasDisplayableBushoBiography(info._getBushoBiographyText(busho));
+    assert.ok(read('js/ui_info_busho.js').includes('const hasBiography = this._hasDisplayableBushoBiography(biographyText);'), '実画面も同じ判定を使う');
+    assert.strictEqual(hasBiography({ biography: '' }), false);
+    assert.strictEqual(hasBiography({ biography: '田村家臣。' }), false);
+    assert.strictEqual(hasBiography({ biography: '阿波国衆。白地城主。' }), false);
+    assert.strictEqual(hasBiography({ biography: 'あ'.repeat(10) }), false);
+    assert.strictEqual(hasBiography({ biography: 'あ'.repeat(11) }), true);
+    assert.strictEqual(hasBiography({ biography: '12345678901234567890' }), false);
+    assert.strictEqual(hasBiography({ biography: '123456789012345678901' }), true);
+    assert.strictEqual(hasBiography({ biography: 'あああああ　あああああ\n' }), false);
 });
 
 test('武将詳細の列伝は条件付きタブ・スマホ短縮名・基本タブ同高の表示枠を使う', () => {
@@ -15748,17 +15754,6 @@ test('共通会話は強制モーダルリセットを世代境界として古�
     assert.ok(resetBlock.includes('this._currentEventClickHandler = null;'), '旧イベント送りhandlerの固定DOM参照を解放する');
 });
 
-test('委任一覧の一括ボタンは遅延bindせず現在の固定DOMへ直接結び付ける', () => {
-    const info = read('js/ui_info.js');
-    const start = info.indexOf('\n    _renderDelegateList(scrollPos = 0)');
-    const end = info.indexOf('\n    showDelegateSettingModal(', start);
-    const block = info.slice(start, end);
-    assert.ok(block.includes("const toggleAllBtn = document.getElementById('btn-toggle-all-delegate');"));
-    assert.ok(block.includes('toggleAllBtn.onclick = () => {'));
-    assert.ok(!block.includes('setTimeout('), '同期生成済みの一括ボタンへ旧timer経由でbindしない');
-});
-
-
 test('カットインは固定overlayの旧timerを世代境界で次画面へ作用させない', () => {
     const ui = read('js/ui.js');
     assert.ok(ui.includes('this._cutinGeneration = 0;'), 'カットイン世代をUIManagerが所有する');
@@ -16763,7 +16758,7 @@ test('月初浪人移動は隣接索引を使い旧候補順と乱数契約を�
             return rolls[draws++];
         };
         const ctx = vm.createContext({ window: {}, Math: math });
-        for (const file of ['js/constants.js', 'js/map_graph.js', 'js/faction_system.js', 'js/affiliation_system.js']) {
+        for (const file of ['js/constants.js', 'js/map_graph.js', 'js/personnel_rules.js', 'js/faction_system.js', 'js/affiliation_system.js']) {
             vm.runInContext(read(file), ctx);
         }
         vm.runInContext(`globalThis.sortCalls = 0;
@@ -18675,7 +18670,8 @@ test('操作不能状態では通常コマンドUIを入口で遮断し、情報
     const warLockAt = warBlock.indexOf("this.warControls.classList.toggle('disabled-area', !isMyTurn);");
     const warRebuildAt = warBlock.indexOf("this.warControls.innerHTML = '';");
     assert.ok(warLockAt >= 0 && warRebuildAt > warLockAt, '攻城戦はAI/観戦遮蔽をコマンドDOM再構築より先に確定する');
-    assert.ok(warBlock.includes('if (this.game.isWatchMode) isMyTurn = false;'), '観戦中は攻城戦コマンドを操作可能扱いにしない');
+    assert.ok(warBlock.includes('const isMyTurn = this.game.warManager.checkIsMyTurn(s) && !this.game.isWatchMode;'), '攻城戦の操作資格はWarManagerに委ね、観戦中は操作可能扱いにしない');
+    assert.ok(!warBlock.slice(0, warLockAt).includes('.isDelegated'), '画面側で委任や所属による操作資格を再実装しない');
 
     const processingAssignments = [...turn.matchAll(/game\.isProcessingAI = true;/g)].map(m => m.index);
     assert.ok(processingAssignments.length >= 2, '月初とAIターン開始の操作不能境界が存在する');
@@ -19453,32 +19449,6 @@ test('r446 所領分配の選択画面は現在地ではなく居城を除外す
     ui._renderListModal = params => { rows = params.items; };
     ui._renderAllotFief(1);
     assert.strictEqual(JSON.stringify(rows.map(x => x.cells[1].includes('出陣先') ? 2 : 3)), '[2,3]', '居城は選択できず前線は選択できる');
-});
-
-test('r446 出陣中の居城は委任一覧・個別委任の対象にならない', () => {
-    const ctx = createContext({ document: { getElementById: () => null },
-        UIInfoManager: class UIInfoManager {} });
-    loadScript(ctx, 'js/ui_info.js');
-    const UI = vm.runInContext('UIInfoManager', ctx);
-    const homes = [
-        { id: 1, name: '居城', ownerClan: 4, isDelegated: false },
-        { id: 2, name: '前線', ownerClan: 4, isDelegated: false }
-    ];
-    const ui = Object.create(UI.prototype);
-    ui.game = { playerClanId: 4, getDaimyoHomeCastle: () => homes[0],
-        getClanCastles: () => homes, getCastle: id => homes.find(c => c.id === id) };
-    ui._withChoiceSound = fn => fn;
-    let shown;
-    ui._renderListModal = data => { shown = data.items; };
-    ui._renderDelegateList();
-    assert.strictEqual(shown.length, 1);
-    assert.ok(shown[0].cells[0].includes('前線'));
-    let chosen = 0;
-    ui.pushModal = () => chosen++;
-    ui.showDelegateSettingModal(1);
-    assert.strictEqual(chosen, 0, '本拠を直接指定しても委任設定を開かない');
-    ui.showDelegateSettingModal(2);
-    assert.strictEqual(chosen, 1, '他の拠点は設定を開ける');
 });
 
 test('r446 AI配置の本拠地評価は出陣先ではなく居城を参照する', () => {
@@ -53153,6 +53123,24 @@ test('r1172 AI外交の資金不足では計画を保持し、実行・対人提
         assert.strictEqual(f.exec(),'waiting');
         f.ai.execAIDiplomacy(f.castles[0],f.sender,plan);assert.strictEqual(calls,1);
     }
+});
+
+test('国主席の共通検索は同家・数値ID・軍団側の正本と検索順を維持する', () => {
+    const a = { clanId: 1, commanderId: 20, legionNo: 1 };
+    const b = { clanId: '2', commanderId: '20', legionNo: 1 };
+    const c = { clanId: 2, commanderId: 20, legionNo: 2 };
+    const rows = [a, b, c];
+    const officer = { clan: 2, id: 20, isCommander: false };
+    assert.strictEqual(PersonnelRules.findCommanderLegion(rows, officer), b);
+    b.commanderId = 21;
+    assert.strictEqual(PersonnelRules.findCommanderLegion(rows, officer), c);
+    c.commanderId = 22;
+    officer.isCommander = true;
+    assert.strictEqual(PersonnelRules.findCommanderLegion(rows, officer), null);
+    assert.strictEqual(PersonnelRules.findCommanderLegion(rows, { clan: '1', id: '20' }), a);
+    assert.strictEqual(PersonnelRules.findCommanderLegion([], officer), null);
+    assert.strictEqual(PersonnelRules.findCommanderLegion(undefined, officer), null);
+    assert.strictEqual(PersonnelRules.findCommanderLegion(rows, null), null);
 });
 
 Promise.all(pendingTests).then(() => {

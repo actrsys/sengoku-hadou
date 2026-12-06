@@ -30,8 +30,7 @@ Object.assign(UIInfoManager.prototype, {
         return length;
     },
 
-    _hasDisplayableBushoBiography(busho) {
-        const text = this._getBushoBiographyText(busho);
+    _hasDisplayableBushoBiography(text) {
         return text !== '' && this._getBushoBiographyFullWidthLength(text) > 10;
     },
 
@@ -77,7 +76,7 @@ Object.assign(UIInfoManager.prototype, {
 
         if (!this.bushoDetailCurrentTab) this.bushoDetailCurrentTab = 'status';
         const biographyText = this._getBushoBiographyText(busho);
-        const hasBiography = biographyText !== '' && this._getBushoBiographyFullWidthLength(biographyText) > 10;
+        const hasBiography = this._hasDisplayableBushoBiography(biographyText);
         if (this.bushoDetailCurrentTab === 'biography' && !hasBiography) {
             this.bushoDetailCurrentTab = 'status';
         }

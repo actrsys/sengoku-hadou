@@ -3,6 +3,13 @@
  * 登用・相性・褒美など人事／調略計算を一元管理する。
  */
 class PersonnelRules {
+    // 同家の国主席は軍団側の commanderId が正本。派生バッジや軍団番号で検索しない。
+    static findCommanderLegion(legions, busho) {
+        if (!busho || !Array.isArray(legions)) return null;
+        return legions.find(legion => Number(legion.clanId) === Number(busho.clan)
+            && Number(legion.commanderId) === Number(busho.id)) || null;
+    }
+
     // 死亡時継承とAI新規任命に共通する基礎適性。年齢・経験値による現在能力は参照しない。
     static getCommanderBaseAbility(candidate) {
         const cfg = GameConfig.Main.CommanderQualification;

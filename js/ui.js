@@ -2796,15 +2796,6 @@ class UIManager {
         });
     }
     
-    closeSelector() { 
-        if (this.selectorModal) this.selectorModal.classList.add('hidden'); 
-        this.restoreAIGuard(); 
-        if (this.selectorConfirmBtn) {
-            this.selectorConfirmBtn.disabled = false;
-            this.selectorConfirmBtn.style.opacity = 1.0;
-        }
-    }
-    
     showCutin(msg) { 
         // 同じ固定overlayを使い回すため、先に開始したカットインのtimerは世代で無効化する。
         // 強制リセットや次のカットイン後に、旧timerが新しい表示をfade-out/hiddenへ戻してはいけない。
@@ -4821,24 +4812,12 @@ class UIManager {
         }
     }
 
-    // ui.js の renderWarControls をまるごと以下に差し替え！
-
     renderWarControls(isAtkTurn) {
         if (!this.warControls) return;
-        
+
         const s = this.game.warManager.state;
-        const pid = Number(this.game.playerClanId);
-        
-        // ★修正: 自分が操作できる部隊かどうかを、それぞれの役割ごとに厳密にチェックします！
-        // これにより、自分がメイン軍の時に友軍を操作したり、自分が援軍の時にメイン軍を操作してしまうのを防ぎます。
-        let isMyTurn = false;
-        if (s.turn === 'attacker' && Number(s.attacker.ownerClan) === pid && !s.sourceCastle.isDelegated) isMyTurn = true;
-        if (s.turn === 'attacker_self_reinf' && Number(s.selfReinforcement.castle.ownerClan) === pid && !s.selfReinforcement.castle.isDelegated) isMyTurn = true;
-        if (s.turn === 'attacker_ally_reinf' && Number(s.reinforcement.castle.ownerClan) === pid && !s.reinforcement.castle.isDelegated) isMyTurn = true;
-        if (s.turn === 'defender' && Number(s.defender.ownerClan) === pid && !s.defender.isDelegated) isMyTurn = true;
-        if (s.turn === 'defender_self_reinf' && Number(s.defSelfReinforcement.castle.ownerClan) === pid && !s.defSelfReinforcement.castle.isDelegated) isMyTurn = true;
-        if (s.turn === 'defender_ally_reinf' && Number(s.defReinforcement.castle.ownerClan) === pid && !s.defReinforcement.castle.isDelegated) isMyTurn = true;
-        if (this.game.isWatchMode) isMyTurn = false;
+        // 操作部隊の資格はWarManagerを正本とし、観戦中のUI遮蔽は維持する。
+        const isMyTurn = this.game.warManager.checkIsMyTurn(s) && !this.game.isWatchMode;
 
         // 操作不可ターンでは、旧プレイヤー用コマンドDOMを書き換える前に遮蔽状態を確定する。
         // 観戦・AIターンへの切替時に一瞬だけ操作ボタンが露出する余地を作らない。
