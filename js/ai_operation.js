@@ -859,7 +859,7 @@ class AIOperationManager {
         const urgent = candidates.filter(c => c.action === 'truce' || c.action === 'court_truce');
         let selected = null;
         const urgentWeight = c => c.weight * (cfg.UrgentPressureFloor + (1 - cfg.UrgentPressureFloor)
-            * Math.max(0, Math.min(1, (c.score - 60) / (cfg.TrucePressureMax - 60))));
+            * Math.max(0, Math.min(1, (c.score - cfg.TrucePressureThreshold) / (cfg.TrucePressureMax - cfg.TrucePressureThreshold))));
         if (urgent.length && Math.random() < Math.max(...urgent.map(urgentWeight))) {
             selected = weightedPick(urgent, urgentWeight, Math.random());
         }

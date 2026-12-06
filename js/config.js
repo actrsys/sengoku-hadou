@@ -10,7 +10,7 @@
  */
 window.GameConfig = {
     Meta: {
-        Version: 'r1173'
+        Version: 'r1175'
     },
 
     Ending: {
@@ -391,6 +391,9 @@ window.GameConfig = {
                 RoutineMonthlyCap: 0.25,
                 UrgentPressureFloor: 0.50,
                 TrucePressureMax: 120,
+                TrucePressureThreshold: 60,
+                TruceFrontChance: 0.20,
+                SingleFrontTruceMultiplier: 0.10, // 単独前線は抗戦を原則とし、和睦を例外的に検討する。
                 MilitaryReliefWeight: { alliance: 0.5, marriage: 0.5, truce: 1, court_truce: 1 },
                 MarriageNeedFloor: 0.40,
                 AllianceReadinessFloor: 0.15

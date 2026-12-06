@@ -3012,8 +3012,9 @@ test('AI和睦は現在直接隣接している敵対勢力だけを対象にす
 });
 
 test('AI和睦は計画時と実行直前の両方で直接隣接を再確認する', () => {
-    const diplomacy = read('js/diplomacy.js');
-    assert.ok(diplomacy.includes('if (canAttemptTruce && enemyCount >= 2)'), '月次外交計画で非隣接相手を和睦対象にしない');
+    const monthly = makeAIExpansionFixture();
+    monthly.set(1,2,'敵対',20); monthly.set(1,3,'敵対',20); monthly.set(1,4,'敵対',20);
+    assert.ok(!monthly.dm.collectAIDiplomacyCandidates(1,4,10000,10000,10000,50,0,false,0).some(c=>['truce','court_truce'].includes(c.action)), '月次外交計画で非隣接相手を和睦対象にしない');
     for (const action of ['truce','court_truce']) {
         const f=makeAIOrdinaryMarriageFixture();
         f.dm.changeStatus(1,2,'敵対');
@@ -49028,6 +49029,32 @@ function makeAIExpansionFixture() {
     const connect=(a,b)=>{game.getCastle(a).adjacentCastleIds.push(b);game.mapGraph.invalidate();};
     return {ctx,game,dm,leaders,castles,set,connect,roll:n=>{roll=n;},locals:a=>{locals=a;}};
 }
+
+test('r1175 単独前線は抗戦を原則として和睦を弱く検討し、複数前線の基礎率を維持する',()=>{
+    const f=makeAIExpansionFixture();const {dm,set,game,ctx}=f;
+    set(1,2,'敵対',20);set(1,3,'普通',50);
+    const cfg=ctx.GameConfig.AI.AI.DiplomacyPlanning;
+    let power=10000;game.getClanTotalSoldiers=id=>Number(id)===2?power:10000;
+    const get=()=>dm.collectAIDiplomacyCandidates(1,2,10000,10000,10000,50,0,false,0).find(c=>['truce','court_truce'].includes(c.action));
+    assert.strictEqual(get(),undefined,'拮抗する単独前線は和睦候補にしない');
+    power=20000;const mild=get();assert.ok(mild&&mild.weight>0);
+    power=30000;const severe=get();assert.ok(severe.weight>mild.weight);
+    const oldWeight=cfg.TruceFrontChance*(severe.score-cfg.TrucePressureThreshold)/(cfg.TrucePressureMax-cfg.TrucePressureThreshold)*dm.getAIClosingFrontMultiplier(1,2,null,'truce');
+    assert.ok(cfg.SingleFrontTruceMultiplier>0&&cfg.SingleFrontTruceMultiplier<1,'単独和睦は例外的に残し、基礎率を抑える');
+    const expected=oldWeight*cfg.SingleFrontTruceMultiplier;
+    assert.ok(Math.abs(severe.weight-expected)<1e-12);
+    const op=new (vm.runInContext('AIOperationManager',ctx))(game);
+    ctx.Math.random=()=>0;assert.strictEqual(op._selectMonthlyDiplomacyPlan([{...severe,targetId:2}]).action,'truce');
+    const pressureFactor=cfg.UrgentPressureFloor+(1-cfg.UrgentPressureFloor)*(severe.score-cfg.TrucePressureThreshold)/(cfg.TrucePressureMax-cfg.TrucePressureThreshold);
+    ctx.Math.random=()=>pressureFactor*(oldWeight+expected)/2;
+    assert.strictEqual(op._selectMonthlyDiplomacyPlan([{...severe,targetId:2}]),null,'旧版なら成立する乱数で単独和睦を見送る');
+    ctx.Math.random=()=>0.99;assert.strictEqual(op._selectMonthlyDiplomacyPlan([{...severe,targetId:2}]),null);
+    game.clans[0].courtTrust=500;assert.strictEqual(get().action,'court_truce');
+    power=10000;assert.strictEqual(get(),undefined,'朝廷和睦も単独低圧力で増やさない');
+    set(1,3,'敵対',20);assert.ok(Math.abs(get().weight-cfg.TruceFrontChance*dm.getAIClosingFrontMultiplier(1,2,null,'truce'))<1e-12);
+    game.aiOperationManager={operations:{1:{0:{type:'攻撃',attackTargets:[{targetId:20}]}}}};
+    assert.strictEqual(get(),undefined,'攻撃作戦の対象は従来どおり除外');
+});
 
 test('r1014 外交閉塞は大名家全体の国境で判定し、空き城・通常関係・和睦・敵対諸勢力を区別する',()=>{
     const f=makeAIExpansionFixture();const {dm,set,game,castles}=f;

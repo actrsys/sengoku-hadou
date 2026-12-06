@@ -3743,7 +3743,7 @@ class DiplomacyManager {
         const myClan = this.game.getClan(myClanId);
         const courtTrust = myClan ? (myClan.courtTrust || 0) : 0;
 
-        if (canAttemptTruce && enemyCount >= 2) {
+        if (canAttemptTruce) {
             let isAttackTarget = false;
             if (this.game.aiOperationManager && this.game.aiOperationManager.operations[myClanId]) {
                 const ops = this.game.aiOperationManager.operations[myClanId];
@@ -3761,13 +3761,16 @@ class DiplomacyManager {
                 }
             }
             if (!isAttackTarget) {
-                const truceProb = Math.min(1, (enemyCount - 1) * 0.2) * sendProbModifier
+                const cfg = window.AIParams.AI.DiplomacyPlanning;
+                const truceScore = this._getAITrucePressureScore(myClanId, targetClanId, directNeighborClanIds);
+                // 多正面の基礎率は維持。単独前線は抗戦を原則とし、高圧力でも和睦立案を弱くする。
+                const frontNeed = enemyCount > 1 ? enemyCount - 1
+                    : Math.max(0, (truceScore - cfg.TrucePressureThreshold) / (cfg.TrucePressureMax - cfg.TrucePressureThreshold)) * cfg.SingleFrontTruceMultiplier;
+                const truceProb = Math.min(1, frontNeed * cfg.TruceFrontChance) * sendProbModifier
                     * this.getAIClosingFrontMultiplier(myClanId, targetClanId, expansionFrontier, 'truce');
                 if (truceProb > 0) {
-                    // 和睦の緊急性は前線圧力の既存正本を利用する。朝廷和睦も評価には使うが、保存形式は変えない。
-                    const truceScore = this._getAITrucePressureScore(myClanId, targetClanId, directNeighborClanIds);
                     if (courtTrust >= 500) add('court_truce', 2000, truceProb, { score: truceScore });
-                    else if (truceScore >= 60) add('truce', 0, truceProb, { score: truceScore });
+                    else if (truceScore >= cfg.TrucePressureThreshold) add('truce', 0, truceProb, { score: truceScore });
                 }
             }
         }

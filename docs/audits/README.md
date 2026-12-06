@@ -1,3 +1,5 @@
+- [r1175 単独前線の抗戦優先・和睦抑制](./r1175_ai_single_front_truce_restraint_2026-12-06.md)
+- [r1174 単独の強敵への生存外交・和睦立案](./r1174_ai_single_front_truce_2026-12-06.md)
 - [r1173 今川氏真・島津義久・島津義弘の顔グラフィック更新](./r1173_portrait_sync_2026-12-06.md)
 - [r1172 AI月次外交計画の一計画一交渉化](./r1172_ai_diplomacy_plan_consumption_2026-12-06.md)
 - [r1171 AI外交実行の兵力充足率・徴兵余力・前線圧力評価](./r1171_ai_diplomacy_readiness_2026-12-06.md)
