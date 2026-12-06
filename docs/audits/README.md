@@ -1,3 +1,4 @@
+- [r1166 AI内政の認識値計算一元化](./r1166_ai_domestic_condition_cleanup_2026-12-06.md)
 - [r1165 AI見積もり誤差倍率の一元化](./r1165_ai_estimate_rate_cleanup_2026-12-06.md)
 - [r1164 AI内政・武将評価の智謀誤差曲線一元化](./r1164_ai_officer_estimate_curve_cleanup_2026-12-06.md)
 - [r1163 AI戦略・防衛見積もり誤差幅の一元化](./r1163_ai_estimate_error_cleanup_2026-12-06.md)

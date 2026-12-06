@@ -134,6 +134,23 @@ class AIEngine {
         return Math.max(0.05, Math.min(1.0, prob));
     }
     
+    // 城主の内政判断では城の状態を実際より高く見積もる。
+    // 緊急判断は城壁・民忠だけ、通常内政では訓練・士気も独立に抽選する。
+    // 旧処理と同じ抽選順・上限・演算順を維持し、誤差幅が0でも抽選を省かない。
+    _estimateDomesticCondition(castle, castellan, includeMilitary) {
+        const maxError = GameMath.calcOfficerEstimateErrorRange(castellan.intelligence, 0.3);
+        const errDefense = castle.maxDefense * (Math.random() * maxError);
+        const errLoyalty = 100 * (Math.random() * maxError);
+        const errTraining = includeMilitary ? 100 * (Math.random() * maxError) : 0;
+        const errMorale = includeMilitary ? 100 * (Math.random() * maxError) : 0;
+        const perceivedDefense = Math.min(castle.maxDefense, castle.defense + errDefense);
+        const perceivedLoyalty = Math.min(100, castle.peoplesLoyalty + errLoyalty);
+        if (!includeMilitary) return { perceivedDefense, perceivedLoyalty };
+        const perceivedTraining = Math.min(window.WarParams.Military.MaxTrainingNormal, castle.training + errTraining);
+        const perceivedMorale = Math.min(window.WarParams.Military.MaxMoraleNormal, castle.morale + errMorale);
+        return { perceivedDefense, perceivedLoyalty, perceivedTraining, perceivedMorale };
+    }
+
     async execAI(castle) {
         const turnFlowContext = this._captureTurnFlowContext(castle);
         const isCurrentTurnFlow = () => this._isTurnFlowContextCurrent(turnFlowContext);
@@ -371,16 +388,8 @@ class AIEngine {
                 }
             }
 
-            // ★追加：城主の智謀によって、城の状況を「十分足りている」と高めに見誤る魔法です！
-            const maxErrorEmg = GameMath.calcOfficerEstimateErrorRange(castellan.intelligence, 0.3);
-            
-            // サイコロを振って「勘違いして高く見積もる」分を計算します
-            const errDefenseEmg = castle.maxDefense * (Math.random() * maxErrorEmg);
-            const errLoyaltyEmg = 100 * (Math.random() * maxErrorEmg);
-            
-            // 実際の数値に「勘違い分」を足した「AIの思い込みステータス」を作ります
-            const perceivedDefenseEmg = Math.min(castle.maxDefense, castle.defense + errDefenseEmg);
-            const perceivedLoyaltyEmg = Math.min(100, castle.peoplesLoyalty + errLoyaltyEmg);
+            const { perceivedDefense: perceivedDefenseEmg, perceivedLoyalty: perceivedLoyaltyEmg } =
+                this._estimateDomesticCondition(castle, castellan, false);
 
             // ★追加：外交や戦争を考えるよりも先に、城防御上げや民忠上げを優先します！
             let emergencyActionDone = false;
@@ -1692,20 +1701,8 @@ class AIEngine {
             let actions = [];
             const canTrade = tradeCount < 5;
 
-            // ★追加：城主の智謀によって、城の状況を「十分足りている」と高めに見誤る魔法です！
-            const maxError = GameMath.calcOfficerEstimateErrorRange(castellan.intelligence, 0.3);
-            
-            // サイコロを振って「勘違いして高く見積もる」分を計算します
-            const errDefense = castle.maxDefense * (Math.random() * maxError);
-            const errLoyalty = 100 * (Math.random() * maxError);
-            const errTraining = 100 * (Math.random() * maxError);
-            const errMorale = 100 * (Math.random() * maxError);
-            
-            // 実際の数値に「勘違い分」を足した「AIの思い込みステータス」を作ります
-            const perceivedDefense = Math.min(castle.maxDefense, castle.defense + errDefense);
-            const perceivedLoyalty = Math.min(100, castle.peoplesLoyalty + errLoyalty);
-            const perceivedTraining = Math.min(window.WarParams.Military.MaxTrainingNormal, castle.training + errTraining);
-            const perceivedMorale = Math.min(window.WarParams.Military.MaxMoraleNormal, castle.morale + errMorale);
+            const { perceivedDefense, perceivedLoyalty, perceivedTraining, perceivedMorale } =
+                this._estimateDomesticCondition(castle, castellan, true);
 
             // ★追加：お金や兵糧の目標値を計算するための「基準兵数」を決めます（兵士0でも活動できるように最低2000を保証します）
             const baseSoldiers = Math.max(2000, castle.soldiers);

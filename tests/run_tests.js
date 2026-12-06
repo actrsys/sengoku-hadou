@@ -26244,10 +26244,41 @@ test('AI内政・武将評価の智謀誤差曲線は最大誤差の差と演算
         }
     }
     const ai = read('js/ai.js');
-    assert.strictEqual((ai.match(/GameMath\.calcOfficerEstimateErrorRange\(/g) || []).length, 4);
+    assert.strictEqual((ai.match(/GameMath\.calcOfficerEstimateErrorRange\(/g) || []).length, 3);
     assert.ok(ai.includes('calcOfficerEstimateErrorRange(general.intelligence, 0.2)'));
     assert.ok(ai.includes('calcOfficerEstimateErrorRange(leader.intelligence, 0.3)'));
-    assert.strictEqual((ai.match(/calcOfficerEstimateErrorRange\(castellan\.intelligence, 0\.3\)/g) || []).length, 2);
+    assert.strictEqual((ai.match(/calcOfficerEstimateErrorRange\(castellan\.intelligence, 0\.3\)/g) || []).length, 1);
+});
+
+test('AI内政の共通認識値は緊急時2回・通常時4回の抽選と旧上限を維持する', () => {
+    const math = Object.create(Math);
+    const rolls = [0.1, 0.9, 0.25, 0.75];
+    let calls = 0;
+    math.random = () => rolls[calls++];
+    const ctx = createContext({Math: math});
+    loadScript(ctx, 'js/config.js');
+    loadScript(ctx, 'js/ai.js');
+    const ai = vm.runInContext('new AIEngine({})', ctx);
+    const castle = {maxDefense: 1600, defense: 350, peoplesLoyalty: 80, training: 110, morale: 60};
+    for (const intelligence of [50, 72.5, 95, 100]) {
+        const maxError = ctx.GameMath.calcOfficerEstimateErrorRange(intelligence, 0.3);
+        for (const includeMilitary of [false, true]) {
+            calls = 0;
+            const result = ai._estimateDomesticCondition(castle, {intelligence}, includeMilitary);
+            assert.strictEqual(result.perceivedDefense, Math.min(castle.maxDefense, castle.defense + castle.maxDefense * (rolls[0] * maxError)));
+            assert.strictEqual(result.perceivedLoyalty, Math.min(100, castle.peoplesLoyalty + 100 * (rolls[1] * maxError)));
+            assert.strictEqual(calls, includeMilitary ? 4 : 2);
+            if (includeMilitary) {
+                assert.strictEqual(result.perceivedTraining, Math.min(ctx.WarParams.Military.MaxTrainingNormal, castle.training + 100 * (rolls[2] * maxError)));
+                assert.strictEqual(result.perceivedMorale, Math.min(ctx.WarParams.Military.MaxMoraleNormal, castle.morale + 100 * (rolls[3] * maxError)));
+            } else {
+                assert.ok(!('perceivedTraining' in result) && !('perceivedMorale' in result));
+            }
+        }
+    }
+    const source = read('js/ai.js');
+    assert.ok(source.includes('this._estimateDomesticCondition(castle, castellan, false)'));
+    assert.ok(source.includes('this._estimateDomesticCondition(castle, castellan, true)'));
 });
 
 test('AI見積もりの対称誤差倍率は旧演算順を維持し抽選を呼出元に残す', () => {
