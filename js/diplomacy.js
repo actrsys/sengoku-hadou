@@ -3585,7 +3585,22 @@ class DiplomacyManager {
         const extraWarPressure = Math.min(12, Math.max(0, totalEnemyCount - directEnemyIds.length) * 4);
         const castleCount = this.game.getClanCastles ? this.game.getClanCastles(clanId).length : 0;
         const survivalPressure = castleCount > 0 && castleCount <= 2 ? 10 : 0;
-        return Math.max(0, Math.min(120, directFrontPressure + powerPressure + extraWarPressure + survivalPressure));
+        return Math.max(0, Math.min(window.AIParams.AI.DiplomacyPlanning.TrucePressureMax, directFrontPressure + powerPressure + extraWarPressure + survivalPressure));
+    }
+
+    // 兵力不足による外交実行抑制を、現在の前線圧力に応じて緩和する。
+    // 和睦は交渉相手の前線、同盟・婚姻は現在の敵前線の最大圧力を参照する。
+    // 平和的主従対等化や平時外交は軍事上の緩和対象にしない。
+    getAIDiplomacyMilitaryRelief(clanId, plan) {
+        const cfg = window.AIParams.AI.DiplomacyPlanning;
+        const weight = cfg.MilitaryReliefWeight[plan.action] || 0;
+        if (!weight || plan.reason === 'vassal_peaceful_upgrade') return 0;
+        const neighbors = this.getDirectNeighborClanIds(clanId);
+        const enemyIds = neighbors.filter(id => this.canAttemptAITruce(clanId, id, neighbors));
+        const opponents = plan.action === 'truce' || plan.action === 'court_truce'
+            ? enemyIds.filter(id => Number(id) === Number(plan.targetId)) : enemyIds;
+        const pressure = opponents.reduce((max, id) => Math.max(max, this._getAITrucePressureScore(clanId, id, neighbors)), 0);
+        return weight * pressure / cfg.TrucePressureMax;
     }
 
     _getAITruceConditionAcceptanceProb(requestClanId, targetClanId, option) {

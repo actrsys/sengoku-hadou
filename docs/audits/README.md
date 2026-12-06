@@ -1,3 +1,5 @@
+- [r1172 AI月次外交計画の一計画一交渉化](./r1172_ai_diplomacy_plan_consumption_2026-12-06.md)
+- [r1171 AI外交実行の兵力充足率・徴兵余力・前線圧力評価](./r1171_ai_diplomacy_readiness_2026-12-06.md)
 - [r1170 AI外交の年率・候補比較化](./r1170_ai_diplomacy_annual_planning_2026-12-06.md)
 - [r1169 AI判断プリセット一元化・未使用引数撤去](./r1169_ai_decision_preset_cleanup_2026-12-06.md)
 - [r1168 難易度別AI見積もり独立監査・防衛見積もり共通化](./r1168_ai_defense_estimate_cleanup_2026-12-06.md)

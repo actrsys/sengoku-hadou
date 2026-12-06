@@ -149,6 +149,117 @@ class AIEngine {
         return { perceivedDefense, perceivedLoyalty, perceivedTraining, perceivedMorale };
     }
 
+    // 徴兵計画と外交実行で、連結範囲・資源余力・目標兵力を共用する。
+    _getDomesticReachableCastles(castle) {
+        // 自領の連結一覧は幅優先探索のキューを兼ね、発見順をそのまま候補順に使う。
+        const reachableMyCastles = [castle];
+        const visitedCastles = new Set([castle.id]);
+        let searchHead = 0;
+        while (searchHead < reachableMyCastles.length) {
+            const current = reachableMyCastles[searchHead++];
+            const firstAdded = reachableMyCastles.length;
+            if (current.adjacentCastleIds) {
+                current.adjacentCastleIds.forEach(adjId => {
+                    const c = this.game.getCastle(adjId);
+                    // 直轄は他軍団の自領も通過できる。従来の隣接記載順を維持する。
+                    if (c && c.ownerClan === castle.ownerClan && (c.legionId === castle.legionId || castle.legionId === 0) && !visitedCastles.has(c.id)) {
+                        reachableMyCastles.push(c);
+                    }
+                });
+            }
+            // 元の探索と同じく、この拠点の隣接走査が完了した時点で訪問済みにする。
+            for (let i = firstAdded; i < reachableMyCastles.length; i++) {
+                visitedCastles.add(reachableMyCastles[i].id);
+            }
+        }
+
+        return reachableMyCastles;
+    }
+
+    _getDomesticDraftNeighbors(castle) {
+        // お隣の敵のお城を調べておきます（徴兵の判断用）
+        const neighbors = [];
+        if (castle.adjacentCastleIds) {
+            castle.adjacentCastleIds.forEach(adjId => {
+                const c = this.game.getCastle(adjId);
+                if (c && c.ownerClan !== 0 && c.ownerClan !== castle.ownerClan) {
+                    neighbors.push(c);
+                }
+            });
+        }
+
+        return neighbors;
+    }
+
+    _getDomesticReserveBaseSoldiers(castle) {
+        return Math.max(2000, castle.soldiers);
+    }
+
+    _getDomesticDraftCapacity(castle, castellan, reachableMyCastles, baseSoldiers, availableGold) {
+        const draftTargetRice = Math.floor(baseSoldiers * 2.5);
+        const draftTargetGold = Math.floor(baseSoldiers * 1.0);
+        const draftSurplusGold = Math.max(0, availableGold - draftTargetGold);
+        const affordByRice = Math.floor(Math.max(0, castle.rice - draftTargetRice) / 3.5);
+        let actualTotalPopPlan = 0;
+        if (draftSurplusGold > 0 && affordByRice > 0) {
+            for (const c of reachableMyCastles) {
+                const population = c.population;
+                if (population >= 3000) actualTotalPopPlan += population;
+            }
+        }
+
+        if (actualTotalPopPlan <= 0) return null;
+        const unitPrice = DomesticRules.calcDraftUnitPrice(castellan, castle.peoplesLoyalty, castle.population);
+        const affordByGold = Math.floor(draftSurplusGold / unitPrice);
+        const maxDraft = Math.min(Math.max(0, Math.min(affordByGold, affordByRice)), actualTotalPopPlan);
+        const desiredDraft = Math.max(500, castle.soldiers * 0.3);
+        return { unitPrice, maxDraft, desiredDraft };
+    }
+
+    _getDomesticDraftTarget(castle, totalLegionKokudaka, neighbors) {
+        // ===== 目標兵力の計算 =====
+        // 自分の軍団全体の「総石高」を調べます！
+
+        // 石高をベースにした新しい計算式で、目標にする兵士の数を決めます
+        const kokudakaBonus = 1 + (Math.sqrt(totalLegionKokudaka) / 100) + (Math.sqrt(castle.kokudaka) / 10);
+        let targetSoldiers = Math.floor(2000 + (castle.kokudaka / 4) * kokudakaBonus);
+
+        // ★追加：攻撃作戦の立案に必要な兵士数（√石高×175）を確実に満たせるように目標を引き上げます！
+        // 出撃に必要な最低ラインに、少しのお留守番の余裕（1.2倍）を持たせます
+        const requiredForAttack = Math.floor(Math.sqrt(castle.kokudaka) * 175);
+        if (targetSoldiers < requiredForAttack * 1.2) {
+            targetSoldiers = Math.floor(requiredForAttack * 1.2);
+        }
+
+        // 周りの敵を調べて、もし敵の方がずっと強かったら目標を引き上げます
+        let enemyMaxSoldiers = 0;
+        neighbors.forEach(n => {
+            if (n.soldiers > enemyMaxSoldiers) enemyMaxSoldiers = n.soldiers;
+        });
+        targetSoldiers = Math.max(targetSoldiers, Math.floor(enemyMaxSoldiers * 1.2));
+        
+        return targetSoldiers;
+    }
+
+    // 徴兵可能な不足分に応じて平時外交を抑制する。軍事上有益な外交は既存の前線圧力で緩和。
+    // 現在値のみを使用し、見積もり誤差・外交成功率・月初の立案頻度には変更を加えない。
+    _getDiplomacyReadinessMultiplier(castle, castellan, plan) {
+        const totalLegionKokudaka = this.game.getClanCastles(castle.ownerClan)
+            .reduce((sum, c) => c.legionId === castle.legionId ? sum + c.kokudaka : sum, 0);
+        const target = this._getDomesticDraftTarget(castle, totalLegionKokudaka, this._getDomesticDraftNeighbors(castle));
+        const shortage = Math.max(0, target - castle.soldiers);
+        if (shortage === 0) return 1;
+        const capacity = this._getDomesticDraftCapacity(castle, castellan,
+            this._getDomesticReachableCastles(castle), this._getDomesticReserveBaseSoldiers(castle),
+            EconomyRules.calcAvailableGoldForAI(castle, this.game));
+        if (!capacity || !(capacity.maxDraft > 0)) return 1;
+        // 実行可能な徴兵が存在するときにだけ、目標充足率に応じた軍備優先を適用。
+        const shortageRatio = shortage / target;
+        const recruitmentFeasibility = Math.min(1, capacity.maxDraft / Math.min(shortage, capacity.desiredDraft));
+        const relief = this.game.diplomacyManager.getAIDiplomacyMilitaryRelief(castle.ownerClan, plan);
+        return 1 - shortageRatio * recruitmentFeasibility * (1 - relief);
+    }
+
     // 緊急・通常内政の確定処理。実行資格と予算の判定は各呼出元に残す。
     _executeDomesticRepair(castle, doer) {
         castle.gold -= window.MainParams.CommandCost.Repair;
@@ -465,15 +576,9 @@ class AIEngine {
                         diplomacyChance *= 2;
                     }
                     
-                    // お城がピンチ（兵士が少ない等）の時は、内政（徴兵など）を優先したくて外交確率を下げます！
-                    if (castle.soldiers <= 1000) {
-                        diplomacyChance = 0; // 兵士1000以下の超ピンチなら、外交してる場合じゃない！
-                    } else if (castle.soldiers <= 3000) {
-                        // 1000〜3000の間なら、兵士が少ないほど外交確率が下がっていく魔法です！
-                        const penaltyRatio = (castle.soldiers - 1000) / 2000; // 0(少ない) 〜 1(多い) になります
-                        diplomacyChance = diplomacyChance * penaltyRatio; 
-                    }
-                    
+                    // 目標兵力・徴兵余力・外交の軍事的必要性に基づく相対評価。
+                    diplomacyChance *= this._getDiplomacyReadinessMultiplier(castle, castellan, myClan.currentDiplomacyTarget);
+
                     // 確率がマイナス（0%より下）にならないように、最低でも0にしておきます
                     diplomacyChance = Math.max(0, diplomacyChance);
 
@@ -1555,27 +1660,7 @@ class AIEngine {
         const targetMaxTraining = Math.min(castleTrainingCap, normalTrainingCap, Math.max(Math.floor(50 + (leader.strength / 2)), gunshiCap));
         const targetMaxMorale = Math.min(normalMoraleCap, Math.max(Math.floor(50 + (leader.leadership / 2)), gunshiCap));
 
-        // 自領の連結一覧は幅優先探索のキューを兼ね、発見順をそのまま候補順に使う。
-        const reachableMyCastles = [castle];
-        const visitedCastles = new Set([castle.id]);
-        let searchHead = 0;
-        while (searchHead < reachableMyCastles.length) {
-            const current = reachableMyCastles[searchHead++];
-            const firstAdded = reachableMyCastles.length;
-            if (current.adjacentCastleIds) {
-                current.adjacentCastleIds.forEach(adjId => {
-                    const c = this.game.getCastle(adjId);
-                    // 直轄は他軍団の自領も通過できる。従来の隣接記載順を維持する。
-                    if (c && c.ownerClan === castle.ownerClan && (c.legionId === castle.legionId || castle.legionId === 0) && !visitedCastles.has(c.id)) {
-                        reachableMyCastles.push(c);
-                    }
-                });
-            }
-            // 元の探索と同じく、この拠点の隣接走査が完了した時点で訪問済みにする。
-            for (let i = firstAdded; i < reachableMyCastles.length; i++) {
-                visitedCastles.add(reachableMyCastles[i].id);
-            }
-        }
+        const reachableMyCastles = this._getDomesticReachableCastles(castle);
 
         // ★リーダーの城と「自領で地続き」で繋がっているかをリストから一瞬で判断します！
         let isConnected = false;
@@ -1622,16 +1707,7 @@ class AIEngine {
         const isConservative = castellan.personality === 'conservative';
         const isAggressive = castellan.personality === 'aggressive';
 
-        // お隣の敵のお城を調べておきます（徴兵の判断用）
-        const neighbors = [];
-        if (castle.adjacentCastleIds) {
-            castle.adjacentCastleIds.forEach(adjId => {
-                const c = this.game.getCastle(adjId);
-                if (c && c.ownerClan !== 0 && c.ownerClan !== castle.ownerClan) {
-                    neighbors.push(c);
-                }
-            });
-        }
+        const neighbors = this._getDomesticDraftNeighbors(castle);
 
         // ★追加：取引の回数を数えるカウンター
         let tradeCount = 0;
@@ -1703,7 +1779,7 @@ class AIEngine {
                 this._estimateDomesticCondition(castle, castellan, true);
 
             // ★追加：お金や兵糧の目標値を計算するための「基準兵数」を決めます（兵士0でも活動できるように最低2000を保証します）
-            const baseSoldiers = Math.max(2000, castle.soldiers);
+            const baseSoldiers = this._getDomesticReserveBaseSoldiers(castle);
 
             // 1. 城壁修復（最大値の1/4以下なら超優先！）
             const repairBaseScore = AIDomesticPriorityRules.calcRepairBaseScore(castle, perceivedDefense);
@@ -1833,46 +1909,11 @@ class AIEngine {
             }
 
             // 3. 徴兵（資源余力があり、人口3000以上の連結拠点がある場合だけ計画する）
-            const draftTargetRice = Math.floor(baseSoldiers * 2.5);
-            const draftTargetGold = Math.floor(baseSoldiers * 1.0);
-            const draftSurplusGold = Math.max(0, availableGold - draftTargetGold);
-            const affordByRice = Math.floor(Math.max(0, castle.rice - draftTargetRice) / 3.5);
-            let actualTotalPopPlan = 0;
-            if (draftSurplusGold > 0 && affordByRice > 0) {
-                for (const c of reachableMyCastles) {
-                    const population = c.population;
-                    if (population >= 3000) actualTotalPopPlan += population;
-                }
-            }
+            const draftCapacity = this._getDomesticDraftCapacity(castle, castellan, reachableMyCastles, baseSoldiers, availableGold);
+            if (draftCapacity) {
+                const { unitPrice, maxDraft, desiredDraft } = draftCapacity;
+                const targetSoldiers = this._getDomesticDraftTarget(castle, totalLegionKokudaka, neighbors);
 
-            // 人口負担の重み付けは実行時の配分で扱う。計画では実人口の上限だけが必要。
-            if (actualTotalPopPlan > 0) {
-                const unitPrice = DomesticRules.calcDraftUnitPrice(castellan, castle.peoplesLoyalty, castle.population);
-                const affordByGold = Math.floor(draftSurplusGold / unitPrice);
-                const maxDraft = Math.min(Math.max(0, Math.min(affordByGold, affordByRice)), actualTotalPopPlan);
-
-                // ===== 目標兵力の計算 =====
-                // 自分の軍団全体の「総石高」を調べます！
-                const totalKokudaka = totalLegionKokudaka;
-
-                // 石高をベースにした新しい計算式で、目標にする兵士の数を決めます
-                const kokudakaBonus = 1 + (Math.sqrt(totalKokudaka) / 100) + (Math.sqrt(castle.kokudaka) / 10);
-                let targetSoldiers = Math.floor(2000 + (castle.kokudaka / 4) * kokudakaBonus);
-
-                // ★追加：攻撃作戦の立案に必要な兵士数（√石高×175）を確実に満たせるように目標を引き上げます！
-                // 出撃に必要な最低ラインに、少しのお留守番の余裕（1.2倍）を持たせます
-                const requiredForAttack = Math.floor(Math.sqrt(castle.kokudaka) * 175);
-                if (targetSoldiers < requiredForAttack * 1.2) {
-                    targetSoldiers = Math.floor(requiredForAttack * 1.2);
-                }
-
-                // 周りの敵を調べて、もし敵の方がずっと強かったら目標を引き上げます
-                let enemyMaxSoldiers = 0;
-                neighbors.forEach(n => {
-                    if (n.soldiers > enemyMaxSoldiers) enemyMaxSoldiers = n.soldiers;
-                });
-                targetSoldiers = Math.max(targetSoldiers, Math.floor(enemyMaxSoldiers * 1.2));
-                
                 // 「最低でもこれだけは急いで集めたい！」という非常事態のラインを、目標の3分の1にします
                 const minTarget = Math.floor(targetSoldiers / 3);
 
@@ -1892,7 +1933,7 @@ class AIEngine {
                 // スコアが十分にあり、1人以上集められるなら候補に入れます
                 if (scoreDraft > 50 && maxDraft > 0) {
                     // 一気に集めすぎないように、今の兵士の3割くらい、または最低でも500人くらいで調整します
-                    let plannedDraft = Math.min(maxDraft, Math.max(500, castle.soldiers * 0.3));
+                    let plannedDraft = Math.min(maxDraft, desiredDraft);
                     
                     // 使う予定のお金をメモしておきます
                     let plannedCost = Math.ceil(plannedDraft * unitPrice);
@@ -3078,116 +3119,64 @@ class AIEngine {
         }
     }
     
-    // ★今回変更：相手を探すのはやめて、渡された記憶の通りに実行するだけにしました！
+    // 月初の勢力単位の計画を、実交渉に着手する時だけ一度消費する。
     execAIDiplomacy(castle, castellan, targetData) {
-        const targetClanId = targetData.targetId;
+        const clan = this.game.getClan(castle.ownerClan);
+        if (!targetData || !clan || clan.currentDiplomacyTarget !== targetData
+            || Number(castellan.clan) !== Number(castle.ownerClan) || castellan.isActionDone) return;
+        const { action, targetId: targetClanId } = targetData;
+        const diplomacy = this.game.diplomacyManager;
 
-        // 月初に立てた和睦目標でも、実行までに落城などで前線が離れることがある。
-        // 通常和睦・朝廷和睦とも、実行直前に「現在も直接隣接する敵対相手か」を再確認する。
-        if ((targetData.action === 'truce' || targetData.action === 'court_truce')
-            && this.game.diplomacyManager
-            && !this.game.diplomacyManager.canAttemptAITruce(castle.ownerClan, targetClanId)) {
-            const clan = this.game.getClan(castle.ownerClan);
-            if (clan && clan.currentDiplomacyTarget && Number(clan.currentDiplomacyTarget.targetId) === Number(targetClanId)) {
-                clan.currentDiplomacyTarget = null;
-            }
+        // 月初から前線が変化していた場合は、失効した和睦計画を破棄する。
+        if ((action === 'truce' || action === 'court_truce')
+            && !diplomacy.canAttemptAITruce(castle.ownerClan, targetClanId)) {
+            clan.currentDiplomacyTarget = null;
             return;
         }
-        
-        // 相手の大名（殿様）を探して、その人がいるお城をターゲットにします
+
         const targetDaimyo = this.game.getClanDaimyo(targetClanId);
-        let targetCastle = null;
-        if (targetDaimyo) {
-            targetCastle = this.game.getCastle(targetDaimyo.castleId);
+        let targetCastle = targetDaimyo ? this.game.getCastle(targetDaimyo.castleId) : null;
+        if (!targetCastle) targetCastle = this.game.getClanCastles(targetClanId)[0];
+        if (!targetCastle || Number(targetCastle.ownerClan) !== Number(targetClanId)) return;
+
+        // 手段固有の既存資格・資金判定。未着手なら計画を保持する。
+        let gold = 0;
+        switch (action) {
+            case 'goodwill': {
+                const currentRel = this.game.getRelation(castle.ownerClan, targetClanId);
+                if (currentRel && currentRel.sentiment >= 100) return;
+                const availableGold = EconomyRules.calcAvailableGoldForAI(castle, this.game);
+                if (targetData.gold > availableGold / 5 || !(availableGold >= targetData.gold)) return;
+                gold = targetData.gold;
+                break;
+            }
+            case 'court_truce':
+                if (!(EconomyRules.calcAvailableGoldForAI(castle, this.game) >= targetData.gold)) return;
+                gold = targetData.gold;
+                break;
+            case 'marriage':
+                // 婚姻固有の再評価・成否確定は外交部署が所有する。未着手はfalse。
+                if (!diplomacy.executeAIMarriage(castellan.id, targetCastle.id)) return;
+                break;
+            case 'alliance':
+            case 'dominate':
+            case 'truce':
+                break;
+            default:
+                return;
         }
-        // 万が一お殿様が見つからなかった時は、とりあえず見つかった相手の城にします
-        if (!targetCastle) {
-            const neighbors = this.game.getClanCastles(targetClanId);
-            if (neighbors.length > 0) targetCastle = neighbors[0];
-        }
-        if (!targetCastle) return;
-        
-        const targetCastleId = targetCastle.id;
-        
-        // 記憶されていた作戦（親善、同盟、支配）を実行します！
-        if (targetData.action === 'marriage') {
-            // 失効した計画を再実行しない。成否を問わず、一計画につき一度だけ交渉する。
-            const clan = this.game.getClan(castle.ownerClan);
-            if (!clan || clan.currentDiplomacyTarget !== targetData
-                || Number(castellan.clan) !== Number(castle.ownerClan)) return;
-            const attempted = Number(targetCastle.ownerClan) === Number(targetClanId)
-                && this.game.diplomacyManager.executeAIMarriage(castellan.id, targetCastleId);
-            if (attempted && clan.currentDiplomacyTarget === targetData) clan.currentDiplomacyTarget = null;
-        } else if (targetData.action === 'dominate') {
-            if (Number(targetClanId) === Number(this.game.playerClanId)) {
-                this.game.diplomacyManager.proposeDiplomacyToPlayer(castellan, targetClanId, 'dominate', 0, () => {
-                    castellan.isActionDone = true;
-                    this.game.finishTurn(); 
-                });
-                return 'waiting';
-            } else {
-                this.game.diplomacyManager.executeDiplomacy(castellan.id, targetCastleId, 'dominate'); 
+
+        // 婚姻成立等で既に消費された場合も、新しい計画を上書きしない。
+        if (clan.currentDiplomacyTarget === targetData) clan.currentDiplomacyTarget = null;
+        if (action === 'marriage') return;
+        if (action !== 'court_truce' && Number(targetClanId) === Number(this.game.playerClanId)) {
+            diplomacy.proposeDiplomacyToPlayer(castellan, targetClanId, action, gold, () => {
                 castellan.isActionDone = true;
-            }
-        } else if (targetData.action === 'goodwill') {
-            // ★追加：直前に関係値が100になっていたら、お金の無駄になるのでキャンセルします！
-            const currentRel = this.game.getRelation(castle.ownerClan, targetClanId);
-            if (currentRel && currentRel.sentiment >= 100) return;
-            
-            // ★追加：AIが安全に使えるお金（給金と余裕分を引いた額）を計算します！
-            const availableGold = EconomyRules.calcAvailableGoldForAI(castle, this.game);
-
-            // 使うお金が、お城の貯金箱の5分の1（20%）より多い時は、高すぎるのでキャンセルします！
-            if (targetData.gold > availableGold / 5) return;
-
-            if (availableGold >= targetData.gold) {
-                if (Number(targetClanId) === Number(this.game.playerClanId)) {
-                    this.game.diplomacyManager.proposeDiplomacyToPlayer(castellan, targetClanId, 'goodwill', targetData.gold, () => {
-                        castellan.isActionDone = true;
-                        this.game.finishTurn();
-                    });
-                    return 'waiting';
-                } else {
-                    this.game.diplomacyManager.executeDiplomacy(castellan.id, targetCastleId, 'goodwill', targetData.gold);
-                    castellan.isActionDone = true;
-                }
-            }
-        } else if (targetData.action === 'alliance') {
-             // 同盟交渉は成否にかかわらず一計画一回。実行前に消費して他拠点からの再提案を防ぐ。
-             const clan = this.game.getClan(castle.ownerClan);
-             if (!clan || clan.currentDiplomacyTarget !== targetData
-                 || Number(castellan.clan) !== Number(castle.ownerClan)
-                 || Number(targetCastle.ownerClan) !== Number(targetClanId)) return;
-             clan.currentDiplomacyTarget = null;
-             if (Number(targetClanId) === Number(this.game.playerClanId)) {
-                 this.game.diplomacyManager.proposeDiplomacyToPlayer(castellan, targetClanId, 'alliance', 0, () => {
-                     castellan.isActionDone = true;
-                     this.game.finishTurn();
-                 });
-                 return 'waiting';
-             } else {
-                 this.game.diplomacyManager.executeDiplomacy(castellan.id, targetCastleId, 'alliance');
-                 castellan.isActionDone = true;
-             }
-        } else if (targetData.action === 'truce') {
-             // ★追加：AI大名がプレイヤー（あなた）に通常和睦を申し込んできた時のバトンタッチ回路
-             if (Number(targetClanId) === Number(this.game.playerClanId)) {
-                 this.game.diplomacyManager.proposeDiplomacyToPlayer(castellan, targetClanId, 'truce', 0, () => {
-                     castellan.isActionDone = true;
-                     this.game.finishTurn();
-                 }, targetData.score || 0);
-                 return 'waiting';
-             } else {
-                 // AI同士で通常和睦を行う場合
-                 this.game.diplomacyManager.executeDiplomacy(castellan.id, targetCastleId, 'truce');
-                 castellan.isActionDone = true;
-             }// 差し替え後
-        } else if (targetData.action === 'court_truce') {
-             const availableGold = EconomyRules.calcAvailableGoldForAI(castle, this.game);
-             if (availableGold >= targetData.gold) {
-                 this.game.diplomacyManager.executeDiplomacy(castellan.id, targetCastleId, 'court_truce', targetData.gold);
-                 castellan.isActionDone = true;
-             }
+                this.game.finishTurn();
+            }, action === 'truce' ? (targetData.score || 0) : 0);
+            return 'waiting';
         }
+        diplomacy.executeDiplomacy(castellan.id, targetCastle.id, action, gold);
+        castellan.isActionDone = true;
     }
 }

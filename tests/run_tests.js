@@ -3013,10 +3013,22 @@ test('AI和睦は現在直接隣接している敵対勢力だけを対象にす
 
 test('AI和睦は計画時と実行直前の両方で直接隣接を再確認する', () => {
     const diplomacy = read('js/diplomacy.js');
-    const ai = read('js/ai.js');
     assert.ok(diplomacy.includes('if (canAttemptTruce && enemyCount >= 2)'), '月次外交計画で非隣接相手を和睦対象にしない');
-    assert.ok(ai.includes("targetData.action === 'truce' || targetData.action === 'court_truce'"), '実行対象として通常和睦・朝廷和睦を再確認する');
-    assert.ok(ai.includes('!this.game.diplomacyManager.canAttemptAITruce(castle.ownerClan, targetClanId)'), '落城などで前線が離れた場合は実行直前に中止する');
+    for (const action of ['truce','court_truce']) {
+        const f=makeAIOrdinaryMarriageFixture();
+        f.dm.changeStatus(1,2,'敵対');
+        assert.strictEqual(f.dm.canAttemptAITruce(1,2),true);
+        const plan=f.clans[0].currentDiplomacyTarget={targetId:2,action,gold:2000};
+        // 接する拠点を失った月の、まだ残っている和睦計画。
+        f.castles[0].adjacentCastleIds=[];f.castles[1].adjacentCastleIds=[];
+        assert.strictEqual(f.dm.canAttemptAITruce(1,2),false);
+        f.dm.executeDiplomacy=()=>assert.fail('失効した和睦を実行しない');
+        f.exec();assert.strictEqual(f.clans[0].currentDiplomacyTarget,null);
+        assert.ok(!f.sender.isActionDone);
+        const replacement=f.clans[0].currentDiplomacyTarget={targetId:2,action:'goodwill',gold:100};
+        f.ai.execAIDiplomacy(f.castles[0],f.sender,plan);
+        assert.strictEqual(f.clans[0].currentDiplomacyTarget,replacement);
+    }
 });
 
 test('AI同士の条件付き和睦は提示条件を申し込んだ側が再判定する', () => {
@@ -3047,6 +3059,7 @@ test('AI同士の条件付き和睦は提示条件を申し込んだ側が再判
 
 test('AI和睦の条件受諾率は条件の重さと戦況を反映する', () => {
     const ctx = createContext();
+    loadScript(ctx, 'js/config.js');
     loadScript(ctx, 'js/constants.js');
     loadScript(ctx, 'js/diplomacy.js');
     vm.runInContext('this.DiplomacyManager = DiplomacyManager;', ctx);
@@ -50310,7 +50323,8 @@ test('AI徴兵計画は資源不足時の走査を省き、人口3000境界と�
     const castle = {id:1, soldiers:1000, rice:100000, population:3001, peoplesLoyalty:100, kokudaka:10000};
     const evaluate = (gold, rice) => {
         reads = 0; unitCalls = 0; castle.rice = rice;
-        return run(castles, castle, 2000, gold, rules, {}, 10000, []);
+        const Engine = new Function('DomesticRules', source + '\nreturn AIEngine;')(rules);
+        return run.call(new Engine({}), castles, castle, 2000, gold, rules, {}, 10000, []);
     };
     for (const [gold,rice] of [[2000,100000],[100000,5000],[100000,5003]]) {
         assert.deepStrictEqual(evaluate(gold,rice),[]);
@@ -50475,7 +50489,9 @@ test('AI内政の連結順と積雪除外を維持し、輸送先抽出を繰り
     const rows=[[1,1,0,1,[3,2,5]],[2,1,2,2,[1,4]],[3,1,0,3,[1,4]],[4,1,0,1,[2,3]],[5,2,0,1,[1,6]],[6,1,0,1,[5]]];
     const castles=rows.map(([id,ownerClan,legionId,p,adjacentCastleIds])=>({id,ownerClan,legionId,adjacentCastleIds,get provinceId(){reads++;return p;}}));
     const game={getCastle:id=>castles.find(c=>c.id===id),provinces:[{id:3,statusEffects:['heavySnow']}]};
-    const run=(castle,steps)=>evaluate.call({game},castle,steps);
+    const Engine=new Function(src+'\nreturn AIEngine;')();
+    const ai=new Engine(game);
+    const run=(castle,steps)=>evaluate.call(ai,castle,steps);
     assert.deepStrictEqual(run(castles[0],4),{reachable:[1,3,2,4],outputs:[[2,4],[2,4],[2,4],[2,4]]});
     assert.strictEqual(reads,4,'起点1回と輸送先3件を一度だけ参照');
     assert.ok(!inner);assert.ok(!src.slice(start,end).includes('const searchQueue = '));assert.ok(!src.slice(start,end).includes('const adjMyCastles = '));
@@ -53026,6 +53042,95 @@ test('r1170 AI同盟は成立・不成立・プレイヤーへの提案を問わ
     const plan=f.clans[0].currentDiplomacyTarget={targetId:2,action:'alliance',gold:0};
     assert.strictEqual(f.exec(),'waiting');assert.strictEqual(f.clans[0].currentDiplomacyTarget,null);
     f.ai.execAIDiplomacy(f.castles[0],f.sender,plan);assert.strictEqual(calls,1);
+});
+
+// r1171: 外交の実行判断は徴兵目標の正本と現在の前線圧力を使用する。
+test('r1171 AI外交実行は兵力充足率と徴兵余力・前線圧力で連続補正する', () => {
+    const ctx=createContext({DomesticRules:{calcDraftUnitPrice:()=>2},EconomyRules:{calcAvailableGoldForAI:c=>c.gold}});
+    loadScript(ctx,'js/config.js');loadScript(ctx,'js/constants.js');loadScript(ctx,'js/ai.js');loadScript(ctx,'js/diplomacy.js');
+    const AI=vm.runInContext('AIEngine',ctx), DM=vm.runInContext('DiplomacyManager',ctx);
+    const c={id:10,ownerClan:1,legionId:0,kokudaka:100,soldiers:1000,population:50000,peoplesLoyalty:100,gold:100000,rice:100000,adjacentCastleIds:[20]};
+    const enemy={id:20,ownerClan:2,legionId:0,kokudaka:100,soldiers:5000,adjacentCastleIds:[10]};
+    const clans=[{id:1,diplomacyValue:{2:{status:'敵対',sentiment:10}}},{id:2,diplomacyValue:{1:{status:'敵対',sentiment:10}}}];
+    const castles=[c,enemy];
+    const game={clans,castles,getClan:id=>clans.find(x=>x.id===Number(id)),getClanCastles:id=>castles.filter(x=>x.ownerClan===Number(id)),getCastle:id=>castles.find(x=>x.id===Number(id)),getClanTotalSoldiers:id=>castles.filter(x=>x.ownerClan===Number(id)).reduce((sum,x)=>sum+x.soldiers,0)};
+    game.diplomacyManager=new DM(game);const ai=new AI(game);
+    const check=(action,reason='')=>ai._getDiplomacyReadinessMultiplier(c,{}, {action,targetId:2,reason});
+    const target=ai._getDomesticDraftTarget(c,100,[enemy]);assert.strictEqual(target,6000);
+    const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-12,`${a} != ${b}`);
+    for(const soldiers of [0,500,1000,1500,2000,3000,5999,6000,8000]){
+        c.soldiers=soldiers;const fill=Math.min(1,soldiers/target);
+        near(check('goodwill'),fill);near(check('dominate'),fill);
+        const truce=check('truce'),marriage=check('marriage');
+        assert.ok(truce>=marriage && marriage>=fill && truce<=1);
+        near(check('court_truce'),truce);near(check('alliance'),marriage);
+        near(check('alliance','vassal_peaceful_upgrade'),fill);
+    }
+    c.soldiers=1000;enemy.soldiers=10000;near(check('goodwill'),1/12);
+    // 不足量を放置していても、徴兵に必要な資源・人口がなければ外交を抑制しない。
+    c.gold=0;near(check('goodwill'),1);near(check('truce'),1);
+    c.gold=2002;near(check('goodwill'),1-(11/12)/500);c.gold=100000;
+    c.rice=0;near(check('goodwill'),1);c.rice=100000;
+    c.population=2999;near(check('goodwill'),1);c.population=50000;
+    // 平和になったら軍事的緩和は即座に消える。新たな乱数消費を行わない。
+    clans[0].diplomacyValue[2].status='普通';clans[1].diplomacyValue[1].status='普通';
+    near(check('alliance'),check('goodwill'));near(check('truce'),check('goodwill'));
+});
+
+// r1172: 外交計画は成否ではなく実交渉への着手で消費する。
+test('r1172 AI親善・通常和睦・支配要求は成否を問わず一計画一交渉', async () => {
+    for (const action of ['goodwill','truce','dominate']) {
+        for (const success of [false,true]) {
+            const f=makeAIOrdinaryMarriageFixture();
+            f.ctx.EconomyRules={calcAvailableGoldForAI:c=>c.gold};
+            f.castles[0].gold=10000;
+            f.castles[0].soldiers=50000;
+            if(action==='truce') f.dm.changeStatus(1,2,'敵対');
+            else f.dm.updateSentiment(1,2,10);
+            f.dm.getDiplomacyProb=()=>50;
+            f.random.random=()=>success?0:0.999;
+            const plan=f.clans[0].currentDiplomacyTarget={targetId:2,action,gold:100};
+            f.exec();await Promise.resolve();
+            assert.strictEqual(f.clans[0].currentDiplomacyTarget,null,action);
+            assert.strictEqual(f.sender.isActionDone,true,action);
+            assert.strictEqual(f.entries.length,1,action);
+            const envoy={...f.sender,id:102,castleId:11,isDaimyo:false,isActionDone:false};
+            const castle={id:11,ownerClan:1,soldiers:5000,gold:10000};
+            f.game.bushos.push(envoy);f.castles.push(castle);
+            f.ai.execAIDiplomacy(castle,envoy,plan);await Promise.resolve();
+            assert.strictEqual(f.entries.length,1,action);
+            assert.strictEqual(envoy.isActionDone,false,action);
+        }
+    }
+});
+test('r1172 AI外交の資金不足では計画を保持し、実行・対人提案でのみ消費する', async () => {
+    for(const action of ['goodwill','court_truce']) {
+        const f=makeAIOrdinaryMarriageFixture();
+        f.ctx.EconomyRules={calcAvailableGoldForAI:c=>c.gold};
+        f.castles[0].gold=0;
+        if(action==='court_truce') f.dm.changeStatus(1,2,'敵対');
+        const plan=f.clans[0].currentDiplomacyTarget={targetId:2,action,gold:2000};
+        let calls=0;
+        f.dm.executeDiplomacy=()=>{calls++;};
+        f.exec();assert.strictEqual(f.clans[0].currentDiplomacyTarget,plan);
+        assert.strictEqual(calls,0);assert.ok(!f.sender.isActionDone);
+        f.castles[0].gold=10000;f.exec();
+        assert.strictEqual(calls,1);assert.strictEqual(f.clans[0].currentDiplomacyTarget,null);
+    }
+    for(const action of ['goodwill','alliance','dominate','truce']) {
+        const f=makeAIOrdinaryMarriageFixture();f.game.playerClanId=2;
+        f.ctx.EconomyRules={calcAvailableGoldForAI:c=>c.gold};f.castles[0].gold=10000;
+        if(action==='truce') f.dm.changeStatus(1,2,'敵対');
+        const plan=f.clans[0].currentDiplomacyTarget={targetId:2,action,gold:100,score:97};
+        let calls=0;
+        f.dm.proposeDiplomacyToPlayer=(_d,_t,a,g,_onComplete,score)=>{
+            calls++;assert.strictEqual(a,action);assert.strictEqual(g,action==='goodwill'?100:0);
+            if(action==='truce')assert.strictEqual(score,97);
+            assert.strictEqual(f.clans[0].currentDiplomacyTarget,null);
+        };
+        assert.strictEqual(f.exec(),'waiting');
+        f.ai.execAIDiplomacy(f.castles[0],f.sender,plan);assert.strictEqual(calls,1);
+    }
 });
 
 Promise.all(pendingTests).then(() => {

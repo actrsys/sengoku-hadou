@@ -10,7 +10,7 @@
  */
 window.GameConfig = {
     Meta: {
-        Version: 'r1170'
+        Version: 'r1172'
     },
 
     Ending: {
@@ -390,6 +390,8 @@ window.GameConfig = {
                 AnnualChance: { marriage: 0.35, alliance: 0.50, goodwill: 0.90, dominate: 0.80, vassal_peaceful_upgrade: 0.95 },
                 RoutineMonthlyCap: 0.25,
                 UrgentPressureFloor: 0.50,
+                TrucePressureMax: 120,
+                MilitaryReliefWeight: { alliance: 0.5, marriage: 0.5, truce: 1, court_truce: 1 },
                 MarriageNeedFloor: 0.40,
                 AllianceReadinessFloor: 0.15
             },
