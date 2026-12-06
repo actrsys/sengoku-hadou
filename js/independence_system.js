@@ -1210,18 +1210,20 @@ class IndependenceSystem {
                 
                 // ★ここから修正：旧大名が討死するか追放されるかを判定します
                 const currentYear = this.game.year;
+                const oldDaimyoCastleId = Number(oldDaimyo.castleId);
                 const isDaimyoDead = oldDaimyo.deathFlag === true || currentYear >= oldDaimyo.originalEndYear;
 
-                // 勝手に後継ぎが選ばれて大名が2人にならないように、先に大名の印を外しておきます
-                oldDaimyo.isDaimyo = false;
+                // 討死時は大名としての死亡処理を維持し、通常の家督相続だけを省略する。
+                // 追放時は死亡処理を通らないため、役職をここで解除する。
 
                 if (isDaimyoDead) {
                     this._logIndependence(`反乱軍が勝利し、${oldDaimyo.name}は討死しました。`, [oldClanId]);
                     // 大名死亡処理（life_systemにお任せします）
-                    await this.game.lifeSystem.executeDeath(oldDaimyo);
+                    await this.game.lifeSystem.executeDeath(oldDaimyo, { skipDaimyoSuccession: true, deferFactionUpdate: true, deferCastleLordUpdate: true });
                     if (!isCurrentFlow()) return;
                 } else {
                     this._logIndependence(`反乱軍が勝利し、${oldDaimyo.name}は追放されました。`, [oldClanId]);
+                    oldDaimyo.isDaimyo = false;
                     // 追放の場合は後で他の家臣と一緒に浪人として逃亡させます
                 }
 
@@ -1275,7 +1277,7 @@ class IndependenceSystem {
                 
                 // ★変更：主家側として戦って負けた武将たちを全員「浪人」にして、逃亡先に移動させます！（討死した大名本人は除外）
                 const roninBushos = []; // 後で一門の子どもたちを探すためのメモ帳です
-                const displacedCastleIds = new Set([Number(escapeCastleId)]);
+                const displacedCastleIds = new Set([Number(escapeCastleId), oldDaimyoCastleId]);
                 daimyoMembers.forEach(b => {
                     if (b.id !== oldDaimyo.id || !isDaimyoDead) {
                         if (b.castleId) displacedCastleIds.add(Number(b.castleId));

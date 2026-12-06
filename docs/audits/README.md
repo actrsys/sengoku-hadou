@@ -1,3 +1,4 @@
+- [r1153 謀反時の当主死亡・朝廷貢献度と官位威信の監査](./r1153_coup_daimyo_death_court_contribution_2026-12-06.md)
 - [r1152 武田信玄・上杉謙信の顔画像差し替え](./r1152_shingen_kenshin_faceicons_2026-12-06.md)
 - [r1151 復元時の現行威信再計算・外交評価の独立監査](./r1151_restore_current_prestige_2026-12-06.md)
 - [r1150 最高官位のみの威信ボーナス・再叙任継続監査](./r1150_highest_court_rank_prestige_2026-12-06.md)
