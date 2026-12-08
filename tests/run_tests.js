@@ -13744,6 +13744,21 @@ test('第三者の忠誠・不満所見は高精度でも内心を断定しな�
 
 
 
+test('共通一覧の利用者ソートは復元位置を渡さず先頭描画を使用する', () => {
+    const sources = ['js/ui_info.js', 'js/ui_info_busho.js', 'js/ui_info_kyoten.js'].map(file => read(file));
+    const callbacks = sources.flatMap(source => [...source.matchAll(/onSortClick: \(sortKey\) => \{([\s\S]*?)\n            \}/g)]);
+    assert.strictEqual(callbacks.length, 7);
+    for (const [, body] of callbacks) {
+        assert.ok(!/scrollTop|_getListResumePosition|\bscrollPos\b|\bscroll\b/.test(body), 'ソートでは旧表示位置を参照しない');
+        const call = body.match(/this\.(_render\w+)\(([^)]*)\);/);
+        assert.ok(call, '既存一覧描画を直接使う');
+        const signature = sources.map(source => source.match(new RegExp(`\\b${call[1]}\\(([^)]*scrollPos = 0)\\) \\{`))).find(Boolean);
+        assert.ok(signature, '既存の先頭描画既定値を利用する');
+        assert.strictEqual(call[2].split(',').length, signature[1].split(',').length - 1, '復元位置引数を省略する');
+    }
+    assert.ok(sources[0].includes('this.currentModalInfo.scrollPos = this._getListResumePosition(listEl)'), '詳細への遷移では位置を保存する');
+});
+
 test('旧端末安全モードの共通一覧は件数にかかわらず最初から完全表示行数でページ送りを使う', () => {
     const info = read('js/ui_info.js');
     const selector = read('js/selector_modal_view.js');
@@ -13769,6 +13784,17 @@ test('旧端末安全モードの共通一覧は件数にかかわらず最初�
     assert.ok(info.includes('&& totalItems > 0);'));
     assert.ok(info.includes("listContainer.classList.add('low-memory-paged-list')"));
     assert.ok(info.includes('data-action-index'));
+    // 描画方式ごとに見出し・補完行のテンプレートを複製しない。
+    const renderListBlock = info.slice(info.indexOf('    _renderListModal(config) {'));
+    assert.strictEqual((renderListBlock.match(/config\.headers\.map\(h => h\.trim\(\)/g) || []).length, 1);
+    assert.strictEqual((renderListBlock.match(/is-static is-placeholder-row/g) || []).length, 1);
+    // ソート可否の既存契約を使い、呼出側にはレイアウト固有クラスだけを残す。
+    assert.strictEqual((renderListBlock.match(/' sortable-header'/g) || []).length, 1);
+    for (const source of [info, read('js/ui_info_busho.js'), read('js/ui_info_kyoten.js')]) {
+        assert.ok(!/headerClass(?:Str)?\s*[:=]\s*["`][^"`]*sortable-header/.test(source));
+    }
+    assert.ok(renderListBlock.includes('totalItems > 0 || config.onSortClick'));
+
     assert.ok(info.includes('LOW_MEMORY_PAGE_RESUME_UNIT = 1000'));
     assert.ok(info.includes('_getListResumePosition(listEl)'));
     assert.ok(css.includes('.list-container.low-memory-paged-list'));
@@ -13777,6 +13803,11 @@ test('旧端末安全モードの共通一覧は件数にかかわらず最初�
     const html = read('index.html');
     assert.ok(html.includes('id="selector-list-pager"'), 'ページ送りはスクロール領域の外へ専用領域を持つ');
     assert.ok(info.includes('pagerEl.innerHTML = `<button'), '前/次ボタンは専用ページャーへ描画する');
+    assert.strictEqual((renderListBlock.match(/class="low-memory-page-btn low-memory-page-prev"/g) || []).length, 1, '計測用・実表示用ページャーの構造を複製しない');
+    assert.strictEqual((renderListBlock.match(/listContainer\.classList\.add\('low-memory-paged-list'\)/g) || []).length, 1, 'ページ切替ごとに一覧クラスを再設定しない');
+    assert.strictEqual((renderListBlock.match(/pagerEl\.classList\.remove\('hidden'\)/g) || []).length, 1, 'ページャーの表示は一覧開始時のみ');
+    const pagedBlock = renderListBlock.slice(renderListBlock.indexOf('if (useLowMemoryPaging) {'), renderListBlock.indexOf('if (!config.disableVirtualization'));
+    assert.strictEqual((pagedBlock.match(/listContainer\.style\.display = 'block'/g) || []).length, 1, 'ページ送り一覧の表示指定は計測開始時だけ');
     assert.ok(info.includes('class="low-memory-page-btn low-memory-page-prev"'), '前ボタンはモーダル内専用の軽量ボタンを使う');
     assert.ok(info.includes('class="low-memory-page-btn low-memory-page-next"'), '次ボタンはモーダル内専用の軽量ボタンを使う');
     assert.ok(!info.includes('class="btn-secondary low-memory-page-prev"'), 'モーダル外操作用の装飾ボタンをページャーへ流用しない');
@@ -13833,7 +13864,12 @@ test('武将複数選択の補助ボタンは決定と戻るの間に置き、�
     assert.ok(selector.includes("assistBtn.classList.toggle('hidden', !visible)"));
     assert.ok(selector.includes("assistBtn.classList.add('hidden')"));
     assert.ok(busho.includes("onAssist: isMulti && !isViewMode ? () => this._handleBushoAssistSelection() : null"));
-    assert.ok(busho.includes('onItemsRendered: isMulti && !isViewMode ? () => this._updateBushoSelectorUI() : null'), 'ページ/仮想スクロールで後から描画した行も選択状態を同期する');
+    assert.ok(busho.includes('const onItemsRendered = isMulti && !isViewMode ? () => this._updateBushoSelectorUI() : null'), 'ページ/仮想スクロールで後から描画した行も選択状態を同期する');
+    assert.ok(busho.includes('if (!onItemsRendered) this._updateBushoSelectorUI();'), '描画完了通知による同期と末尾の同期を重複させない');
+    const listSource = read('js/ui_info.js');
+    const emptyStart = listSource.indexOf('if (totalItems === 0) {', listSource.indexOf('_renderListModal(config) {'));
+    const emptyBlock = listSource.slice(emptyStart, listSource.indexOf('// 一覧の描画予約', emptyStart));
+    assert.ok(emptyStart >= 0 && emptyBlock.indexOf('config.onItemsRendered();') > 0 && emptyBlock.indexOf('config.onItemsRendered();') < emptyBlock.indexOf('return;'), '空一覧も同じ描画完了通知を使う');
 });
 
 test('共通一覧は詳細遷移・終了時に仮想スクロールの参照と旧DOMを先に解放する', () => {
@@ -13865,6 +13901,7 @@ test('共通一覧の行クリックは古いWebView非対応のProxyを使わ�
     assert.ok(!info.includes('new Proxy('));
     assert.ok(info.includes('_createDelegatedListEvent(nativeEvent, currentTarget)'));
     assert.ok(info.includes('item.onClick(this._createDelegatedListEvent(e, targetItem));'));
+    assert.ok(!/eventDelegated|event-delegated/.test(info), '新規一覧ラッパーへの一度の登録に不要な状態を持たせない');
 });
 
 test('共通一覧終了時は全描画方式の保留フレームとtimerを解除する', () => {

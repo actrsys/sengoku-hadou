@@ -1007,7 +1007,7 @@ class UIInfoManager {
             contextHtml: contextHtml,
             tabsHtml: tabsHtml,
             headers: headers,
-            headerClass: "sortable-header daimyo-list-header",
+            headerClass: "daimyo-list-header",
             itemClass: "daimyo-list-item",
             listClass: "daimyo-list-container",
             items: items,
@@ -1033,9 +1033,7 @@ class UIInfoManager {
                 const newState = this._toggleSortState(this.daimyoCurrentSortKey, this.isDaimyoSortAsc, sortKey, defaultAscKeys);
                 this.daimyoCurrentSortKey = newState.key;
                 this.isDaimyoSortAsc = newState.isAsc;
-                const listEl = document.getElementById('selector-list');
-                const scroll = listEl ? listEl.scrollTop : 0;
-                this._renderDaimyoList(isSelectMode, onSelect, onBack, scroll);
+                this._renderDaimyoList(isSelectMode, onSelect, onBack);
             }
         });
 
@@ -1389,7 +1387,7 @@ class UIInfoManager {
             title: `${name} 外交関係`,
             tabsHtml: tabsHtml,
             headers: customHeaderCols,
-            headerClass: "sortable-header diplo-list-header",
+            headerClass: "diplo-list-header",
             itemClass: "diplo-list-item",
             listClass: "diplo-list-container",
             items: items,
@@ -1408,9 +1406,7 @@ class UIInfoManager {
                 const newState = this._toggleSortState(this.diploCurrentSortKey, this.isDiploSortAsc, sortKey, defaultAscKeys);
                 this.diploCurrentSortKey = newState.key;
                 this.isDiploSortAsc = newState.isAsc;
-                const listEl = document.getElementById('selector-list');
-                const scroll = listEl ? listEl.scrollTop : 0;
-                this._renderDiplomacyList(id, name, type, onClose, scroll);
+                this._renderDiplomacyList(id, name, type, onClose);
             }
         });
     }
@@ -1549,7 +1545,7 @@ class UIInfoManager {
                 `<span class="col-hoshin" data-sort="hoshin">思想${getSortMark('hoshin')}</span>`,
                 `<span></span>`
             ],
-            headerClass: "sortable-header faction-list-header",
+            headerClass: "faction-list-header",
             itemClass: "faction-list-item",
             listClass: "faction-list-container",
             items: items,
@@ -1561,9 +1557,7 @@ class UIInfoManager {
                 const newState = this._toggleSortState(this.factionCurrentSortKey, this.isFactionSortAsc, sortKey, defaultAscKeys);
                 this.factionCurrentSortKey = newState.key;
                 this.isFactionSortAsc = newState.isAsc;
-                const listEl = document.getElementById('selector-list');
-                const scroll = listEl ? listEl.scrollTop : 0;
-                this._renderFactionList(clanId, isDirect, scroll);
+                this._renderFactionList(clanId, isDirect);
             }
         });
     }
@@ -1748,6 +1742,17 @@ class UIInfoManager {
         const totalItems = hasLazyItems ? Math.max(0, Number(config.itemCount) || 0) : ((config.items && config.items.length) || 0);
         const getItemAt = (index) => hasLazyItems ? config.getItem(index) : config.items[index];
 
+        // 見出しのクラスは共通描画が所有する。ソート対応一覧の空表示も従来の外観を維持し、
+        // 空一覧にはクリックを登録しない。
+        const headerHtml = config.headers && config.headers.length > 0
+            ? `<div class="list-header${(totalItems > 0 || config.onSortClick) ? ' sortable-header' : ''} ${config.headerClass || ''}">${config.headers.map(h => h.trim().startsWith('<') ? h : `<span>${h}</span>`).join('')}</div>`
+            : '';
+        const buildPlaceholderRows = count => {
+            if (count <= 0) return '';
+            const emptyCells = config.headers ? config.headers.map(() => '<span></span>').join('') : '';
+            return `<div class="select-item ${config.itemClass || ''} is-static is-placeholder-row">${emptyCells}</div>`.repeat(count);
+        };
+
         const buildItemHtml = (item, index) => {
             if (!item) return '';
             const extraClass = item.itemClass || '';
@@ -1768,14 +1773,10 @@ class UIInfoManager {
         };
 
         if (totalItems === 0) {
-            let emptyHtml = '';
-            if (config.headers && config.headers.length > 0) {
-                const headerCols = config.headers.map(h => h.trim().startsWith('<') ? h : `<span>${h}</span>`).join('');
-                emptyHtml += `<div class="list-header ${config.headerClass || ''}">${headerCols}</div>`;
-            }
-            emptyHtml += config.emptyHtml || '<div class="list-empty-message">データがありません。</div>';
+            const emptyHtml = headerHtml + (config.emptyHtml || '<div class="list-empty-message">データがありません。</div>');
             listContainer.innerHTML = `<div class="list-inner-wrapper${wrapperClass}"${wrapperStyle}>${emptyHtml}</div>`;
             listContainer.style.display = 'block';
+            if (typeof config.onItemsRendered === 'function') config.onItemsRendered();
             return;
         }
 
@@ -1863,10 +1864,8 @@ class UIInfoManager {
             });
         };
 
-        // ★一つ一つの行にクリックの監視をつけるのではなく、リストの大元に1つだけ監視をつけます！（イベントデリゲーション）
+        // 各描画方式が新規生成した一覧ラッパーに、一度だけ行クリックを委譲する。
         const attachDelegatedClick = (innerWrapper) => {
-            if (innerWrapper.dataset.eventDelegated) return;
-            innerWrapper.dataset.eventDelegated = "true";
             innerWrapper.addEventListener('click', (e) => {
                 const targetItem = e.target.closest('[data-action-index]');
                 if (targetItem) {
@@ -1889,6 +1888,7 @@ class UIInfoManager {
                         const key = e.currentTarget.getAttribute('data-sort');
                         if (!key) return;
                         if (window.AudioManager) window.AudioManager.playSE('choice.ogg');
+                        // 並び替えは新しい並びの先頭から描画する。履歴からの復元とは別経路。
                         config.onSortClick(key);
                     };
                 });
@@ -1906,17 +1906,14 @@ class UIInfoManager {
         if (useLowMemoryPaging) {
             // ページャーを先に表示し、その分を差し引いた「実際の一覧viewport」を確定してから
             // 1ページの行数を決める。固定10行を押し込まず、端末ごとの高さで完全に見える行だけを使う。
-            if (pagerEl) {
-                pagerEl.innerHTML = '<button type="button" class="low-memory-page-btn low-memory-page-prev" disabled>前</button><span class="low-memory-page-label">1 / 1</span><button type="button" class="low-memory-page-btn low-memory-page-next" disabled>次</button>';
-                pagerEl.classList.remove('hidden');
-            }
+            const renderPager = (pageIndex, totalPages) => {
+                if (!pagerEl) return;
+                pagerEl.innerHTML = `<button type="button" class="low-memory-page-btn low-memory-page-prev" ${pageIndex <= 0 ? 'disabled' : ''}>前</button><span class="low-memory-page-label">${pageIndex + 1} / ${totalPages}</span><button type="button" class="low-memory-page-btn low-memory-page-next" ${pageIndex >= totalPages - 1 ? 'disabled' : ''}>次</button>`;
+            };
+            renderPager(0, 1);
+            if (pagerEl) pagerEl.classList.remove('hidden');
 
-            const probeParts = [];
-            if (config.headers && config.headers.length > 0) {
-                const headerCols = config.headers.map(h => h.trim().startsWith('<') ? h : `<span>${h}</span>`).join('');
-                probeParts.push(`<div class="list-header sortable-header ${config.headerClass || ''}">${headerCols}</div>`);
-            }
-            probeParts.push(buildItemHtml(getItemAt(0), 0));
+            const probeParts = [headerHtml, buildItemHtml(getItemAt(0), 0)];
 
             listContainer.classList.add('low-memory-paged-list');
             listContainer.classList.remove('hide-native-scroll');
@@ -1937,31 +1934,18 @@ class UIInfoManager {
                 if (this._currentListRenderId !== currentRenderId) return;
                 const startIndex = pageIndex * pageSize;
                 const endIndex = Math.min(totalItems, startIndex + pageSize);
-                const parts = [];
-                if (config.headers && config.headers.length > 0) {
-                    const headerCols = config.headers.map(h => h.trim().startsWith('<') ? h : `<span>${h}</span>`).join('');
-                    parts.push(`<div class="list-header sortable-header ${config.headerClass || ''}">${headerCols}</div>`);
-                }
+                const parts = [headerHtml];
                 for (let i = startIndex; i < endIndex; i++) parts.push(buildItemHtml(getItemAt(i), i));
-                for (let i = endIndex - startIndex; i < pageSize; i++) {
-                    const emptyCells = config.headers ? config.headers.map(() => '<span></span>').join('') : '';
-                    parts.push(`<div class="select-item ${config.itemClass || ''} is-static is-placeholder-row">${emptyCells}</div>`);
-                }
-                listContainer.classList.add('low-memory-paged-list');
-                listContainer.classList.remove('hide-native-scroll');
+                parts.push(buildPlaceholderRows(pageSize - (endIndex - startIndex)));
                 listContainer.innerHTML = `<div class="list-inner-wrapper${wrapperClass}"${wrapperStyle}>${parts.join('')}</div>`;
                 listContainer.dataset.lowMemoryResumePosition = String(pageIndex * LOW_MEMORY_PAGE_RESUME_UNIT);
                 listContainer.scrollTop = 0;
-                listContainer.style.display = 'block';
                 if (typeof config.onItemsRendered === 'function') config.onItemsRendered();
 
                 const innerWrapper = listContainer.querySelector('.list-inner-wrapper');
                 attachDelegatedClick(innerWrapper);
                 attachSortClicks();
-                if (pagerEl) {
-                    pagerEl.innerHTML = `<button type="button" class="low-memory-page-btn low-memory-page-prev" ${pageIndex <= 0 ? 'disabled' : ''}>前</button><span class="low-memory-page-label">${pageIndex + 1} / ${totalPages}</span><button type="button" class="low-memory-page-btn low-memory-page-next" ${pageIndex >= totalPages - 1 ? 'disabled' : ''}>次</button>`;
-                    pagerEl.classList.remove('hidden');
-                }
+                renderPager(pageIndex, totalPages);
                 const prev = pagerEl ? pagerEl.querySelector('.low-memory-page-prev') : null;
                 const next = pagerEl ? pagerEl.querySelector('.low-memory-page-next') : null;
                 if (prev) prev.addEventListener('click', () => {
@@ -1997,12 +1981,6 @@ class UIInfoManager {
             let managedSnapTimer = null;
             listContainer.style.scrollSnapType = 'none';
             listContainer.dataset.virtualManagedSnap = 'true';
-
-            let headerHtml = '';
-            if (config.headers && config.headers.length > 0) {
-                const headerCols = config.headers.map(h => h.trim().startsWith('<') ? h : `<span>${h}</span>`).join('');
-                headerHtml = `<div class="list-header sortable-header ${config.headerClass || ''}">${headerCols}</div>`;
-            }
 
             listContainer.innerHTML = `<div class="list-inner-wrapper${wrapperClass}"${wrapperStyle}>${headerHtml}<div class="virtual-scroll-body"></div></div>`;
 
@@ -2133,12 +2111,7 @@ class UIInfoManager {
         let requiredItems = config.scrollPos ? Math.ceil(config.scrollPos / assumedItemHeight) + 20 : INITIAL_RENDER_COUNT;
         const initialLimit = Math.min(totalItems, Math.max(INITIAL_RENDER_COUNT, requiredItems));
 
-        let initialHtmlParts = [];
-
-        if (config.headers && config.headers.length > 0) {
-            const headerCols = config.headers.map(h => h.trim().startsWith('<') ? h : `<span>${h}</span>`).join('');
-            initialHtmlParts.push(`<div class="list-header sortable-header ${config.headerClass || ''}">${headerCols}</div>`);
-        }
+        const initialHtmlParts = [headerHtml];
 
         for (let i = 0; i < initialLimit; i++) {
             initialHtmlParts.push(buildItemHtml(getItemAt(i), i));
@@ -2159,13 +2132,7 @@ class UIInfoManager {
             ? this.selectorView.fitListViewportToWholeRows({ minItemRows: 1 })
             : null;
         if (rowFit && totalItems < rowFit.itemRows) {
-            const missing = rowFit.itemRows - totalItems;
-            const emptyCells = config.headers ? config.headers.map(() => `<span></span>`).join('') : '';
-            const placeholders = [];
-            for (let i = 0; i < missing; i++) {
-                placeholders.push(`<div class="select-item ${config.itemClass || ''} is-static is-placeholder-row">${emptyCells}</div>`);
-            }
-            if (placeholders.length > 0) innerWrapper.insertAdjacentHTML('beforeend', placeholders.join(''));
+            innerWrapper.insertAdjacentHTML('beforeend', buildPlaceholderRows(rowFit.itemRows - totalItems));
         }
 
         listContainer.scrollTop = config.scrollPos || 0;
@@ -2429,7 +2396,7 @@ class UIInfoManager {
                 `<span data-sort="husband">配偶者${getSortMark('husband')}</span>`,
                 `<span class="pc-only"></span>`
             ],
-            headerClass: "sortable-header princess-list-header",
+            headerClass: "princess-list-header",
             itemClass: "princess-list-item",
             listClass: "princess-list-container",
             items: items,
@@ -2449,9 +2416,7 @@ class UIInfoManager {
                 const newState = this._toggleSortState(this.princessCurrentSortKey, this.isPrincessSortAsc, sortKey, defaultAscKeys);
                 this.princessCurrentSortKey = newState.key;
                 this.isPrincessSortAsc = newState.isAsc;
-                const listEl = document.getElementById('selector-list');
-                const scroll = listEl ? listEl.scrollTop : 0;
-                this._renderPrincessList(isSelectMode, targetCastleId, doerId, scroll);
+                this._renderPrincessList(isSelectMode, targetCastleId, doerId);
             }
         });
         
@@ -2915,7 +2880,7 @@ class UIInfoManager {
                 `<span data-sort="relation">関係${getSortMark('relation')}</span>`,
                 `<span class="col-empty pc-only"></span>`
             ],
-            headerClass: `sortable-header kunishu-list-header ${modeClassStr}`,
+            headerClass: `kunishu-list-header ${modeClassStr}`,
             itemClass: `kunishu-list-item ${modeClassStr}`,
             listClass: "kunishu-list-container",
             items: items,
@@ -2935,9 +2900,7 @@ class UIInfoManager {
                 const newState = this._toggleSortState(this.kunishuCurrentSortKey, this.isKunishuSortAsc, sortKey, defaultAscKeys);
                 this.kunishuCurrentSortKey = newState.key;
                 this.isKunishuSortAsc = newState.isAsc;
-                const listEl = document.getElementById('selector-list');
-                const scroll = listEl ? listEl.scrollTop : 0;
-                this._renderKunishuList(kunishus, castle, isSelectMode, onBack, onConfirm, scroll);
+                this._renderKunishuList(kunishus, castle, isSelectMode, onBack, onConfirm);
             }
         });
         

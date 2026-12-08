@@ -1075,7 +1075,7 @@ Object.assign(UIInfoManager.prototype, {
         };
 
         let headers = [];
-        let headerClassStr = "sortable-header";
+        let headerClassStr = "";
         let itemClassStr = "";
 
         if (isViewMode) {
@@ -1409,12 +1409,14 @@ Object.assign(UIInfoManager.prototype, {
             itemClassStr += " stats-mode";
         }
 
+        // 複数選択は空一覧を含む描画完了通知で同期する。単一選択・閲覧は初回だけ同期する。
+        const onItemsRendered = isMulti && !isViewMode ? () => this._updateBushoSelectorUI() : null;
         this._renderListModal({
             title: titleStr,
             tabsHtml: tabsHtml,
             contextHtml: !isViewMode ? infoHtml : null,
             headers: headers,
-            headerClass: headerClassStr,
+            headerClass: headerClassStr.trim(),
             itemClass: itemClassStr,
             listClass: "",
             items: items,
@@ -1435,7 +1437,7 @@ Object.assign(UIInfoManager.prototype, {
             onConfirm: onConfirmHandler,
             assistLabel: isMulti && !isViewMode ? '5名' : '',
             onAssist: isMulti && !isViewMode ? () => this._handleBushoAssistSelection() : null,
-            onItemsRendered: isMulti && !isViewMode ? () => this._updateBushoSelectorUI() : null,
+            onItemsRendered,
             hideBackBtn: extraData && extraData.hideCancel,
             onTabClick: (tabKey) => {
                 this.bushoCurrentTab = tabKey;
@@ -1455,12 +1457,10 @@ Object.assign(UIInfoManager.prototype, {
                 const newState = this._toggleSortState(this.bushoCurrentSortKey, this.bushoIsSortAsc, sortKey, defaultAscKeys);
                 this.bushoCurrentSortKey = newState.key;
                 this.bushoIsSortAsc = newState.isAsc;
-                const listEl = document.getElementById('selector-list');
-                const scroll = listEl ? listEl.scrollTop : 0;
-                this._renderBushoSelector(actionType, targetId, extraData, onBack, scroll);
+                this._renderBushoSelector(actionType, targetId, extraData, onBack);
             }
         });
 
-        this._updateBushoSelectorUI();
+        if (!onItemsRendered) this._updateBushoSelectorUI();
     }
 });

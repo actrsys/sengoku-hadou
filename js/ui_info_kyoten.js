@@ -557,7 +557,7 @@ Object.assign(UIInfoManager.prototype, {
             contextHtml: contextHtmlStr,
             tabsHtml: tabsHtml,
             headers: headers,
-            headerClass: "sortable-header kyoten-mode",
+            headerClass: "kyoten-mode",
             itemClass: "", // itemClass は上で個別にセットしたので空にしておきます
             listClass: "kyoten-list-container",
             items: items,
@@ -583,9 +583,7 @@ Object.assign(UIInfoManager.prototype, {
                 const newState = this._toggleSortState(this.currentKyotenSortKey, this.isKyotenSortAsc, sortKey, defaultAscKeys);
                 this.currentKyotenSortKey = newState.key;
                 this.isKyotenSortAsc = newState.isAsc;
-                const listEl = document.getElementById('selector-list');
-                const scroll = listEl ? listEl.scrollTop : 0;
-                this._renderKyotenList(clanId, isSelectMode, selectData, scroll);
+                this._renderKyotenList(clanId, isSelectMode, selectData);
             },
             onBack: onBackFunc,
             onConfirm: onConfirmFunc
