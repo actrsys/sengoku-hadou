@@ -8254,7 +8254,10 @@ test('selector決定ボタンは再有効化時に旧inline透明度を持ち越
     assert.ok(view.includes('setConfirmEnabled(enabled)'));
     assert.ok(view.includes("removeProperty('opacity')"));
     assert.ok(uiInfo.includes('this.selectorView.setConfirmEnabled(enabled)'));
-    assert.ok(kyoten.includes('this.selectorView.setConfirmEnabled(isChanged)'));
+    assert.ok(kyoten.includes('this.selectorView.setConfirmEnabled(hasSelectionChanged())'));
+    for (const source of [uiInfo, kyoten, read('js/ui_info_busho.js')]) {
+        assert.ok(!source.includes("getElementById('selector-confirm-btn')"), '決定ボタンのDOM更新は専門Viewへ委譲');
+    }
 });
 
 test('地図ロードは帯状1走査とコンパクトIDマップで古いスマホの負荷を抑える', () => {
@@ -17662,7 +17665,7 @@ test('r406ではUI・AI・援軍が兵数上限の数値や乗算式を個別実
 
 test('共通単一選択はselector-list内だけを解除し他UIの同名classへ干渉しない', () => {
     const info = read('js/ui_info.js');
-    const at = info.indexOf('handleCommonSelect(itemId, element, isMulti = false)');
+    const at = info.indexOf('handleCommonSelect(itemId, element,');
     const block = info.slice(at, at + 1900);
     assert.ok(block.includes("const listRoot = (this.ui && this.ui.selectorList) || document.getElementById('selector-list');"));
     assert.ok(block.includes("listRoot ? listRoot.querySelectorAll('.select-item') : []"));
@@ -19467,6 +19470,7 @@ test('r446 所領分配の選択画面は現在地ではなく居城を除外す
         getDaimyoHomeCastle: () => castles[0], getClanCastles: () => castles,
         getBusho: () => null, getProvince: () => null };
     const ui = new UI(); ui.game = game;
+    ui.selectorView = { setConfirmEnabled() {} };
     ui._escapePlainText = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;');
     let rows;
     ui._renderListModal = params => { rows = params.items; };
@@ -23871,7 +23875,8 @@ test('r512 所領分配画面は対象国主の実体とIDを最初の画面か�
     const castles = [
         { id: 1, ownerClan: 4, legionId: 0, castellanId: 40, name: '本拠' },
         { id: 2, ownerClan: 4, legionId: 1, castellanId: 44, name: '国主拠点' },
-        { id: 3, ownerClan: 4, legionId: 0, castellanId: 0, name: '分配拠点', soldiers: 0, defense: 0 }
+        { id: 3, ownerClan: 4, legionId: 0, castellanId: 0, name: '分配拠点', soldiers: 0, defense: 0 },
+        { id: 4, ownerClan: 4, legionId: 1, castellanId: 0, name: '既存領地', soldiers: 0, defense: 0 }
     ];
     const game = {
         playerClanId: 4, legions: [seat], provinces: [],
@@ -23889,10 +23894,27 @@ test('r512 所領分配画面は対象国主の実体とIDを最初の画面か�
     info._escapePlainText = s => s;
     info.pushModal = (_, args) => { info.pageArgs = args; };
     info._renderListModal = o => { info.modal = o; };
+    const confirmStates = [];
+    info.selectorView = { setConfirmEnabled(enabled) { confirmStates.push(enabled); } };
     info.showAllotFiefModal(1);
     assert.strictEqual(info.pageArgs[1], seat, '選択開始時のLegionオブジェクトを保持');
     assert.strictEqual(info.pageArgs[2], 44, '選択開始時の国主IDを保持');
     info._renderAllotFief(...info.pageArgs, 0);
+    assert.deepStrictEqual(confirmStates, [false], '所領未変更では決定不可');
+    const row = { classList: new FakeClassList(), querySelector: () => null };
+    const item = info.modal.items.find(item => item.cells[1].includes('分配拠点'));
+    item.onClick({ currentTarget: row });
+    assert.deepStrictEqual(confirmStates, [false, true], '所領追加時は固有条件で一度だけ決定可能にする');
+    item.onClick({ currentTarget: row });
+    assert.deepStrictEqual(confirmStates, [false, true, false], '元の配分に戻す時も一度だけ決定不可にする');
+    const existingRow = { classList: new FakeClassList(), querySelector: () => null };
+    existingRow.classList.add('selected');
+    const existingItem = info.modal.items.find(item => item.cells[1].includes('既存領地'));
+    existingItem.onClick({ currentTarget: existingRow });
+    assert.strictEqual(info.commonSelectedIds.length, 0, '全領地解除を許容する');
+    assert.deepStrictEqual(confirmStates, [false, true, false, true], '選択0件でも変更があれば一度だけ決定可能にする');
+    existingItem.onClick({ currentTarget: existingRow });
+    assert.deepStrictEqual(confirmStates, [false, true, false, true, false], '元の領地を選び直した時も一度だけ決定不可にする');
     info.commonSelectedIds = [3];
     seat.commanderId = 45;
     info.modal.onConfirm();

@@ -633,16 +633,13 @@ Object.assign(UIInfoManager.prototype, {
         }
 
         const contextEl = document.getElementById('selector-context-info');
-        const confirmBtn = document.getElementById('selector-confirm-btn');
 
         const assistState = this._getBushoAssistState(ctx);
-        if (this.selectorView && typeof this.selectorView.setAssistState === 'function') {
-            this.selectorView.setAssistState({
-                visible: assistState.visible,
-                label: assistState.label,
-                disabled: assistState.disabled
-            });
-        }
+        this.selectorView.setAssistState({
+            visible: assistState.visible,
+            label: assistState.label,
+            disabled: assistState.disabled
+        });
 
         if (contextEl && ctx.isMulti) {
             let cost = 0, item = "";
@@ -656,13 +653,8 @@ Object.assign(UIInfoManager.prototype, {
             }
         }
 
-        if (confirmBtn && !ctx.isViewMode) {
-            const enabled = checkedCount > 0;
-            if (this.selectorView && typeof this.selectorView.setConfirmEnabled === 'function') {
-                this.selectorView.setConfirmEnabled(enabled);
-            } else {
-                confirmBtn.disabled = !enabled;
-            }
+        if (!ctx.isViewMode) {
+            this.selectorView.setConfirmEnabled(checkedCount > 0);
         }
     },
 

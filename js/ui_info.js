@@ -443,7 +443,7 @@ class UIInfoManager {
     // ==========================================
     // ★共通化ツール：リストの選択・解除を行う魔法
     // ==========================================
-    handleCommonSelect(itemId, element, isMulti = false) {
+    handleCommonSelect(itemId, element, isMulti = false, { deferConfirmUpdate = false } = {}) {
         if (!this.commonSelectedIds) this.commonSelectedIds = [];
 
         const isAlreadySelected = element.classList.contains('selected');
@@ -486,7 +486,8 @@ class UIInfoManager {
         }
 
         if (window.AudioManager) window.AudioManager.playSE('choice.ogg');
-        this.updateCommonConfirmBtn();
+        // 固有の決定条件を持つ呼出元は、表示同期後に一度だけ決定状態を確定する。
+        if (!deferConfirmUpdate) this.updateCommonConfirmBtn();
     }
 
     _withChoiceSound(action) {
@@ -531,12 +532,7 @@ class UIInfoManager {
 
     updateCommonConfirmBtn(minCount = 1) {
         const enabled = !!(this.commonSelectedIds && this.commonSelectedIds.length >= minCount);
-        if (this.selectorView && typeof this.selectorView.setConfirmEnabled === 'function') {
-            this.selectorView.setConfirmEnabled(enabled);
-            return;
-        }
-        const confirmBtn = document.getElementById('selector-confirm-btn');
-        if (confirmBtn) confirmBtn.disabled = !enabled;
+        this.selectorView.setConfirmEnabled(enabled);
     }
 
     // ==========================================
@@ -1715,7 +1711,6 @@ class UIInfoManager {
         const { listContainer, tabsEl, pagerEl } = shell;
         listContainer.style.display = 'none';
         listContainer.innerHTML = '';
-        if (pagerEl) { pagerEl.innerHTML = ''; pagerEl.classList.add('hidden'); }
         // タブ切り替えとスコープ切り替えは一覧内容側の責務としてここで登録する。
         if (tabsEl && config.tabsHtml) {
             if (config.onTabClick) {

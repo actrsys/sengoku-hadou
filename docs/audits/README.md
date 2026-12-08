@@ -1,3 +1,5 @@
+- [r1199 r1198改修再監査・決定状態の二重更新撤去](./r1199_selector_confirmation_single_update_2026-12-08.md)
+- [r1198 共通選択モーダルの決定状態・ページ送り初期化の正本整理](./r1198_selector_confirm_owner_cleanup_2026-12-08.md)
 - [r1197 共通一覧の行高補正・決定ボタン初期化の一元化](./r1197_selector_modal_state_cleanup_2026-12-08.md)
 - [r1196 会話フッターの決定再入力防止・共通化](./r1196_dialog_footer_input_cleanup_2026-12-08.md)
 - [r1195 コマンドメニューの会話中背面入力遮断・共通化](./r1195_command_menu_dialog_input_cleanup_2026-12-08.md)

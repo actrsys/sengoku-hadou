@@ -698,7 +698,7 @@ Object.assign(UIInfoManager.prototype, {
 
             items.push({
                 onClick: (e) => {
-                    this.handleCommonSelect(cId, e.currentTarget, true);
+                    this.handleCommonSelect(cId, e.currentTarget, true, { deferConfirmUpdate: true });
                     // 所領分配特有の表示更新（直轄の文字を変えるなど）
                     const statusSpan = e.currentTarget.querySelector('.status-mark');
                     const isNowChecked = this.commonSelectedIds.includes(cId);
@@ -708,14 +708,7 @@ Object.assign(UIInfoManager.prototype, {
                     }
                     
                     // ★追加：最初の状態から「変更」があった時だけ決定ボタンを明るくします！
-                    const isChanged = hasSelectionChanged();
-                    
-                    if (this.selectorView && typeof this.selectorView.setConfirmEnabled === 'function') {
-                        this.selectorView.setConfirmEnabled(isChanged);
-                    } else {
-                        const confirmBtn = document.getElementById('selector-confirm-btn');
-                        if (confirmBtn) confirmBtn.disabled = !isChanged;
-                    }
+                    this.selectorView.setConfirmEnabled(hasSelectionChanged());
                 },
                 cells: [
                     `<span class="col-act">${inputHtml}<span class="status-mark allot-fief-status ${isChecked ? 'is-selected-status' : ''}">${displayLegionStr}</span></span>`,
@@ -758,14 +751,6 @@ Object.assign(UIInfoManager.prototype, {
         });
         
         // ★変更：画面を開いた直後は「変更なし（初期状態）」なので決定ボタンを暗くします
-        const confirmBtn = document.getElementById('selector-confirm-btn');
-        if (confirmBtn) {
-            const isChanged = hasSelectionChanged();
-            if (this.selectorView && typeof this.selectorView.setConfirmEnabled === 'function') {
-                this.selectorView.setConfirmEnabled(isChanged);
-            } else {
-                confirmBtn.disabled = !isChanged;
-            }
-        }
+        this.selectorView.setConfirmEnabled(hasSelectionChanged());
     }
 });
