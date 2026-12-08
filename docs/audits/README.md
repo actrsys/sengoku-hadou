@@ -1,3 +1,8 @@
+- [r1220 共通一覧の遅延遷移診断解放・寿命判定の一元化](./r1220_selector_deferred_checkpoint_ownership_2026-12-08.md)
+- [r1219 共通一覧の最上位閉鎖時の遅延取消重複撤去](./r1219_selector_root_close_cancel_ownership_2026-12-08.md)
+- [r1218 共通一覧の画面履歴更新の一元管理](./r1218_selector_modal_history_commonization_2026-12-08.md)
+- [r1217 共通一覧の廃止済み経路・未使用引数撤去](./r1217_selector_obsolete_route_contract_cleanup_2026-12-08.md)
+- [r1216 所領分配の初期選択正本・共通閉鎖への集約](./r1216_allot_fief_initial_selection_ownership_2026-12-08.md)
 - [r1215 援軍勢力・姫選択の不要管理状態撤去](./r1215_force_princess_selection_state_cleanup_2026-12-08.md)
 - [r1214 拠点一覧の候補キャッシュ正本・不要管理状態撤去](./r1214_kyoten_candidate_cache_ownership_2026-12-08.md)
 - [r1213 武将一覧の操作用コンテキスト寿命・未使用項目整理](./r1213_selector_context_lifetime_cleanup_2026-12-08.md)

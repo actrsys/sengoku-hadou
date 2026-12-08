@@ -12091,7 +12091,7 @@ test('武将一覧→詳細のRenderer停止診断は一時的にlocalStorageへ
     assert.ok(info.includes("mark('dom_done')"));
     assert.ok(info.includes("mark('next_frame_done')"));
     assert.ok(info.includes("mark('stable_750ms')"));
-    assert.ok(info.includes('clearPersistentDiagnostic();'));
+    assert.strictEqual((info.match(/this\._clearDeferredModalCheckpoint\(\);/g) || []).length, 2, '正常完了と取消の診断解放は同じ窓口');
     assert.ok(info.includes('this._activePersistentTransitionKey = persistentDiagnosticKey;'));
     assert.ok(info.includes('localStorage.removeItem(this._activePersistentTransitionKey)'));
     assert.ok(game.includes("localStorage.getItem('sengoku_mobile_transition_checkpoint_v1')"));
@@ -14072,6 +14072,58 @@ test('拠点情報は全武将走査をせずsamuraiIds正本から在城者を�
     assert.ok(!detailBlock.includes('this.game.bushos.filter'));
 });
 
+test('共通一覧の遷移先は現役の描画経路だけを保持し、外交・派閥の復帰とソート位置を維持する', () => {
+    const source = ['js/ui_info.js', 'js/ui_info_busho.js', 'js/ui_info_kyoten.js'].map(read).join('\n');
+    const routes = Array.from(source.matchAll(/info\.pageType === '([^']+)'\) this\.(_render\w+)\(/g));
+    const opened = new Set(Array.from(source.matchAll(/this\.(?:pushModal|pushSelectionModal|_pushModalAfterMobileYield)\('([^']+)'/g), m => m[1]));
+    assert.deepStrictEqual(routes.map(m => m[1]).sort(), Array.from(opened).sort(), '未使用の画面分岐を残さない');
+    const ctx = createContext({document: {body: {classList: {contains: () => true}}, getElementById: () => null},
+        SelectorModalView: class {stopListRendering() {} close() {}}, requestAnimationFrame: () => 0});
+    loadScript(ctx, 'js/constants.js');
+    loadScript(ctx, 'js/ui_info.js');
+    loadScript(ctx, 'js/ui_info_busho.js');
+    loadScript(ctx, 'js/ui_info_kyoten.js');
+    const Info = vm.runInContext('UIInfoManager', ctx);
+    for (const [, , method] of routes) assert.strictEqual(typeof Info.prototype[method], 'function', method);
+    const game = {clans: [{id: 1, name: '自家'}, {id: 2, name: '他家'}],
+        getClanCastles: () => [{}], getRelation: () => ({status: '普通', sentiment: 50}),
+        getClan: id => ({id, name: '自家'}), getClanBushos: () => [],
+        kunishuSystem: {getAliveKunishus: () => []}};
+    const info = new Info({}, game);
+    let rendered;
+    info._renderListModal = config => { rendered = config; };
+    info._renderDaimyoDetail = () => {};
+    info.pushModal('daimyo_detail', [1]);
+    info.showDiplomacyList(1, '自家');
+    assert.deepStrictEqual(Array.from(info.currentModalInfo.args), [1, '自家', 'daimyo']);
+    assert.strictEqual(info.modalHistory.length, 1);
+    info.currentModalInfo.scrollPos = 120;
+    info._renderCurrentModal();
+    assert.strictEqual(rendered.scrollPos, 120);
+    assert.ok(!rendered.onBack, '共通Backだけで戻る');
+    rendered.onSortClick('name');
+    assert.strictEqual(rendered.scrollPos, 0);
+    rendered.onTabClick('kunishu');
+    assert.strictEqual(info.diploCurrentTab, 'kunishu');
+    info.popModal();
+    assert.strictEqual(info.currentModalInfo.pageType, 'daimyo_detail');
+    info.showFactionList(1);
+    assert.deepStrictEqual(Array.from(info.currentModalInfo.args), [1]);
+    assert.strictEqual(info.modalHistory.length, 1);
+    info.currentModalInfo.scrollPos = 85;
+    info._renderCurrentModal();
+    assert.strictEqual(rendered.scrollPos, 85);
+    rendered.onSortClick('name');
+    assert.strictEqual(rendered.scrollPos, 0);
+    info.popModal();
+    assert.strictEqual(info.currentModalInfo.pageType, 'daimyo_detail');
+    info.showFactionList(1, true);
+    assert.strictEqual(info.modalHistory.length, 0, '直接表示は履歴を破棄する');
+    assert.deepStrictEqual(Array.from(info.currentModalInfo.args), [1]);
+    info.popModal();
+    assert.strictEqual(info.currentModalInfo, null);
+});
+
 test('拠点一覧は既存ID索引を再利用し人数俸禄集計をタブ切替ごとに作り直さない', () => {
     const kyoten = read('js/ui_info_kyoten.js');
     const at = kyoten.indexOf('_renderKyotenList(clanId, isSelectMode = false');
@@ -14386,20 +14438,63 @@ test('武将一覧の既定値と親復元を共通窓口で適用し、所領�
     info.modalHistory = [{pageType:'busho_selector', bushoViewState:{sortKey:'age'}, selectedIds:[]}];
     info.popModal();
     assert.deepStrictEqual(state(), ['stats', 'clan', 'age', false]);
-    let writes = 0, saved = true;
-    Object.defineProperty(info, 'allotFiefSavedState', {get(){return saved;}, set(v){writes++; saved=v;}});
+    let writes = 0, saved = [3];
+    Object.defineProperty(info, 'allotFiefInitialIds', {get(){return saved;}, set(v){writes++; saved=v;}});
     info.showAllotFiefModal(1);
     assert.strictEqual(writes, 1);
-    assert.strictEqual(saved, false);
+    assert.strictEqual(saved, null);
     assert.strictEqual(info.currentModalInfo.pageType, 'allot_fief');
     assert.strictEqual(info.currentModalInfo.args[1], seat);
     assert.strictEqual(info.currentModalInfo.args[2], 44);
-    saved = true; writes = 0;
+    saved = [3]; writes = 0;
     info.showAllotFiefModal(2);
     assert.strictEqual(writes, 1);
-    assert.strictEqual(saved, false);
+    assert.strictEqual(saved, null);
     assert.strictEqual(info.currentModalInfo, null);
     assert.deepStrictEqual(state(), ['stats', 'clan', null, false]);
+});
+
+test('所領分配の初期選択は空配列も保持し、共通閉鎖・戻る・確定で一度だけ解放する', () => {
+    const ctx = createContext({ document: { getElementById: () => null },
+        requestAnimationFrame: () => 0,
+        SelectorModalView: class { stopListRendering() {} close() {} setConfirmEnabled() {} } });
+    loadScript(ctx, 'js/ui_info.js');
+    loadScript(ctx, 'js/ui_info_kyoten.js');
+    const Info = vm.runInContext('UIInfoManager', ctx);
+    const seat = { commanderId: 44 };
+    const castle = {id: 3, name: '分配先', legionId: 0, soldiers: 10, defense: 10};
+    const confirmed = [];
+    const game = { phase:'title', playerClanId:1, legions:[],
+        getLegionByClanNo: () => seat, getDaimyoHomeCastle: () => null,
+        getClanCastles: () => [castle], getBusho: () => null,
+        commandSystem: {executeAllotFief: (...args) => confirmed.push(args)} };
+    const info = new Info({}, game);
+    info._renderListModal = options => { info.testModal = options; };
+    info._renderCurrentModal = () => info._renderAllotFief(...info.currentModalInfo.args, 0);
+    for (const close of ['common', 'back', 'confirm']) {
+        info.showAllotFiefModal(1);
+        const initial = info.allotFiefInitialIds;
+        assert.deepStrictEqual(Array.from(initial), []);
+        info.commonSelectedIds = [3];
+        info._renderCurrentModal();
+        assert.strictEqual(info.allotFiefInitialIds, initial, '空の初期配分も再取得しない');
+        assert.deepStrictEqual(Array.from(info.commonSelectedIds), [3]);
+        let writes = 0, value = initial;
+        Object.defineProperty(info, 'allotFiefInitialIds', { configurable:true,
+            get: () => value, set: v => { writes++; value = v; } });
+        if (close === 'common') info.closeCommonModal();
+        if (close === 'back') info.testModal.onBack();
+        if (close === 'confirm') info.testModal.onConfirm();
+        assert.strictEqual(value, null, close + ' の終了で初期配分を解放');
+        assert.strictEqual(writes, 1, close + ' の終了で初期配分を一度だけ解放');
+        assert.strictEqual(info.commonSelectedIds.length, 0);
+        assert.strictEqual(info.currentModalInfo, null);
+        Object.defineProperty(info, 'allotFiefInitialIds', { configurable:true, writable:true, value:null });
+    }
+    assert.strictEqual(confirmed.length, 1);
+    assert.deepStrictEqual(Array.from(confirmed[0][1]), [3]);
+    assert.strictEqual(confirmed[0][3], seat);
+    assert.strictEqual(confirmed[0][4], 44);
 });
 
 test('勢力一覧は勢力ごとの全武将filterをやめ一度のグループ化と所有城索引を使う', () => {
@@ -16296,11 +16391,118 @@ test('スマホ武将一覧→詳細は旧一覧DOMを解放してから一度�
     assert.ok(helper.includes("mark('dom_start');"));
     assert.ok(helper.includes("mark('dom_done');"));
     assert.ok(helper.includes("mark('next_frame_done');"));
-    assert.ok(helper.includes('transitionGeneration !== this._deferredModalGeneration'), '古いtimerは次画面やクローズ後へ作用しない');
+    assert.ok(helper.includes('transitionGeneration === this._deferredModalGeneration'), '世代判定を維持する');
+    assert.strictEqual((helper.match(/if \(!isTransitionCurrent\(\)\) return;/g) || []).length, 3, '全ての非同期段階で同じ寿命判定を使う');
 
     assert.ok(css.includes('body:not(.is-pc).background-paused #map-base-image {'));
     assert.ok(css.includes('transform: none !important;'), 'モーダル中だけスマホ地図画像の独立GPUレイヤー固定を外す');
     assert.ok(css.includes('backface-visibility: visible !important;'));
+});
+
+test('共通一覧の同期・スマホ遅延遷移で履歴位置と描画寿命を維持する', () => {
+    for (const [pc, lowMemory, paged, cancel] of [
+        [true, false, false, false], [true, true, true, false],
+        [false, false, false, false], [false, true, false, false],
+        [false, true, true, false], [false, true, true, true],
+        [false, true, true, 'frame'], [false, true, true, 'stable']
+    ]) {
+        const events = [], timers = new Map(), frames = [], checkpoint = new Map();
+        let nextTimer = 0;
+        const list = {scrollTop: 240, dataset: paged ? {lowMemoryResumePosition: '960'} : {}};
+        const ctx = createContext({
+            document: {body: {classList: {contains: name => name === 'is-pc' && pc}}, getElementById: id => id === 'selector-list' ? list : null},
+            __mobileLowMemoryMode: lowMemory,
+            SelectorModalView: class {stopListRendering() {events.push('stop');} close() {} releaseListContent() {events.push('release');}},
+            setTimeout: (fn, ms) => {const id = ++nextTimer; timers.set(id, {fn, ms}); return id;},
+            clearTimeout: id => timers.delete(id), requestAnimationFrame: fn => frames.push(fn),
+            localStorage: {setItem: (key, val) => checkpoint.set(key, val), removeItem: key => checkpoint.delete(key)}
+        });
+        loadScript(ctx, 'js/ui_info.js');
+        loadScript(ctx, 'js/ui_info_busho.js');
+        const Info = vm.runInContext('UIInfoManager', ctx);
+        const info = new Info({pauseBackgroundUpdates: () => events.push('pause')}, {phase:'title', writeSystemDiagnostic: stage => events.push(stage)});
+        const busho = {id: 42};
+        const args = [false, null, null];
+        const expectedPos = paged ? 960 : 240;
+        let restoredPos;
+        info._renderBushoSelector = (...actual) => {restoredPos = actual[actual.length - 1]; events.push('list');};
+        info._renderBushoDetail = (actual, pos) => {assert.strictEqual(actual, busho); assert.strictEqual(pos, 0); events.push('detail');};
+        info.pushModal('busho_selector', args);
+        const parent = info.currentModalInfo;
+        assert.strictEqual(restoredPos, 0);
+        events.length = 0;
+        info.showBushoDetailModal(busho);
+        assert.strictEqual(info.modalHistory.length, 1);
+        assert.strictEqual(info.modalHistory[0], parent);
+        assert.strictEqual(parent.scrollPos, expectedPos);
+        assert.strictEqual(parent.args, args);
+        assert.strictEqual(info.currentModalInfo.pageType, 'busho_detail');
+        assert.strictEqual(info.currentModalInfo.scrollPos, 0);
+        if (!pc && lowMemory) {
+            assert.ok(!events.includes('detail'));
+            assert.ok(events.indexOf('stop') < events.indexOf('release'));
+            assert.ok(events.indexOf('release') < events.indexOf('ui:busho_detail:yield_scheduled'));
+            assert.strictEqual(checkpoint.size, 1);
+            const id = info._deferredModalTimer;
+            const scheduled = timers.get(id);
+            assert.strictEqual(scheduled.ms, 0);
+            if (cancel === true) {
+                info.popModal();
+                assert.strictEqual(timers.size, 0);
+                assert.strictEqual(checkpoint.size, 0);
+                scheduled.fn(); // 既に実行待ちだった旧callbackも世代判定で失効する
+                assert.ok(!events.includes('detail'));
+            } else {
+                timers.delete(id);
+                scheduled.fn();
+                assert.ok(events.indexOf('detail') > events.indexOf('release'));
+                assert.strictEqual(events.filter(e => e === 'detail').length, 1);
+                const frame = frames.shift();
+                if (cancel === 'frame' || cancel === 'stable') {
+                    let stale = frame;
+                    if (cancel === 'stable') {
+                        frame();
+                        stale = timers.get(info._deferredModalStabilityTimer).fn;
+                    }
+                    info.popModal();
+                    assert.strictEqual(checkpoint.size, 0);
+                    info.showBushoDetailModal(busho);
+                    const currentTimer = info._deferredModalTimer;
+                    const currentCheckpoint = [...checkpoint.entries()];
+                    const currentEvents = events.length;
+                    stale();
+                    assert.deepStrictEqual([...checkpoint.entries()], currentCheckpoint, '旧段階は同じ画面への新遷移の診断を消さない');
+                    assert.strictEqual(info._deferredModalTimer, currentTimer);
+                    assert.strictEqual(info._deferredModalStabilityTimer, null);
+                    assert.strictEqual(events.length, currentEvents);
+                    assert.strictEqual(timers.size, 1);
+                    info.popModal();
+                } else {
+                    frame();
+                    const stableId = info._deferredModalStabilityTimer;
+                    const stable = timers.get(stableId);
+                    assert.strictEqual(stable.ms, 750);
+                    timers.delete(stableId);
+                    stable.fn();
+                    assert.strictEqual(checkpoint.size, 0);
+                    info.popModal();
+                }
+            }
+        } else {
+            assert.strictEqual(events.filter(e => e === 'detail').length, 1);
+            assert.strictEqual(timers.size, 0);
+            info.popModal();
+        }
+        assert.strictEqual(info.currentModalInfo, parent);
+        assert.strictEqual(restoredPos, expectedPos);
+        assert.strictEqual(info.modalHistory.length, 0);
+        const generationBeforeClose = info._deferredModalGeneration;
+        info.popModal();
+        assert.strictEqual(info.currentModalInfo, null);
+        assert.strictEqual(info._deferredModalGeneration, generationBeforeClose + 1, '最上位一覧の閉鎖は共通閉鎖だけで旧遷移を一度失効させる');
+        assert.strictEqual(timers.size, 0);
+        assert.strictEqual(checkpoint.size, 0);
+    }
 });
 
 test('拠点情報の武将一覧だけ専用の身分順profileを渡す', () => {
@@ -21996,11 +22198,11 @@ test('r478 外交関係・派閥の一覧は名称と保存済み関係表記を
     view._withChoiceSound = fn => fn;
     let rendered;
     view._renderListModal = config => { rendered = config; };
-    view._renderDiplomacyList(1, '自家', 'daimyo', null);
+    view._renderDiplomacyList(1, '自家', 'daimyo');
     assert.ok(rendered.items[0].cells[0].includes('&lt;img'));
     assert.ok(rendered.items[0].cells[2].includes('&lt;img'));
     assert.ok(!rendered.items[0].cells.join('').includes('<img '));
-    view._renderFactionList(1, true);
+    view._renderFactionList(1);
     assert.ok(rendered.items[0].cells[0].includes('&lt;img'));
     assert.ok(rendered.items[0].cells[1].includes('&lt;img'));
     assert.ok(!rendered.items[0].cells.join('').includes('<img '));
@@ -49199,7 +49401,7 @@ test('外交情報一覧は関係の表示順位と色の正本を共用し、�
                     assert.strictEqual(textOf(item.cells[6]), marriage && status !== '自家' ? '◯' : '');
                 }
                 view.diploCurrentSortKey = 'status'; view.isDiploSortAsc = asc;
-                view._renderDiplomacyList(1, '自家', 'daimyo', null);
+                view._renderDiplomacyList(1, '自家', 'daimyo');
                 assert.deepStrictEqual(Array.from(rendered.items, item => textOf(item.cells[2])), all.filter(s => s !== '自家'));
                 for (const item of rendered.items) {
                     const status = textOf(item.cells[2]);
@@ -49351,7 +49553,7 @@ test('諸勢力の初期読込・復元・状態更新・表示・ソート・�
         const forceCalls = calls.splice(0);
         // 外交詳細は共通分類で確定済みの関係状態を表示する。
         view.diploCurrentTab='kunishu'; view.diploCurrentSortKey=null;
-        view._renderDiplomacyList(1,'自家','daimyo',null);
+        view._renderDiplomacyList(1,'自家','daimyo');
         const detail = [...factions].sort((a,b)=>b.getRelation(1)-a.getRelation(1));
         assert.deepStrictEqual(Array.from(rendered.items,row=>textOf(row.cells[2])),detail.map(k=>expected(k.getRelation(1))));
         assert.deepStrictEqual(calls,[]);

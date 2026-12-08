@@ -188,7 +188,7 @@ class UIInfoManager {
         this.isKunishuSortAsc = false;
 
         // 所領分配のリセット
-        this.allotFiefSavedState = false;
+        this.allotFiefInitialIds = null;
         
         // ★全リスト共通の選択状態を記憶する箱
         this.commonSelectedIds = [];
@@ -252,6 +252,11 @@ class UIInfoManager {
         // 正常な「戻る／閉じる／別画面へ進む」で遅延遷移を中断した場合は、
         // crash診断を次回起動へ誤って残さない。新規UIInfoManager生成時はkeyが空なので、
         // 前回ページプロセス停止で残ったlocalStorage checkpointはGameManagerが回収できる。
+        this._clearDeferredModalCheckpoint();
+    }
+
+    // 正常完了と取消で共通の永続診断の解放窓口。
+    _clearDeferredModalCheckpoint() {
         if (this._activePersistentTransitionKey && typeof localStorage !== 'undefined') {
             try { localStorage.removeItem(this._activePersistentTransitionKey); } catch (e) {}
         }
@@ -293,14 +298,8 @@ class UIInfoManager {
                 }));
             } catch (e) {}
         };
-        const clearPersistentDiagnostic = () => {
-            if (persistentDiagnosticKey && typeof localStorage !== 'undefined') {
-                try { localStorage.removeItem(persistentDiagnosticKey); } catch (e) {}
-            }
-            if (this._activePersistentTransitionKey === persistentDiagnosticKey) {
-                this._activePersistentTransitionKey = '';
-            }
-        };
+        const isTransitionCurrent = () => transitionGeneration === this._deferredModalGeneration
+            && !!this.currentModalInfo && this.currentModalInfo.pageType === pageType;
 
         // 背景レイヤー切替そのものが古いWebKitのcompositor停止点になり得るため、
         // 最初の永続checkpointはpauseBackgroundUpdatesより必ず先に残す。
@@ -314,11 +313,7 @@ class UIInfoManager {
             this.game.writeSystemDiagnostic(`ui:modal:${pageType}`);
         }
 
-        const listEl = document.getElementById('selector-list');
-        this.currentModalInfo.scrollPos = this._getListResumePosition(listEl);
-        if (!this.modalHistory) this.modalHistory = [];
-        this.modalHistory.push(this.currentModalInfo);
-        this.currentModalInfo = { pageType, args: renderArgs, scrollPos: 0 };
+        this._pushModalHistory(pageType, renderArgs);
 
         this._stopActiveListRendering();
         mark('list_render_stopped');
@@ -329,25 +324,22 @@ class UIInfoManager {
         mark('yield_scheduled');
 
         this._deferredModalTimer = setTimeout(() => {
-            if (transitionGeneration !== this._deferredModalGeneration) return;
-            if (!this.currentModalInfo || this.currentModalInfo.pageType !== pageType) return;
+            if (!isTransitionCurrent()) return;
             this._deferredModalTimer = null;
             mark('yield_done');
             mark('dom_start');
             this._renderCurrentModal();
             mark('dom_done');
             requestAnimationFrame(() => {
-                if (transitionGeneration !== this._deferredModalGeneration) return;
-                if (!this.currentModalInfo || this.currentModalInfo.pageType !== pageType) return;
+                if (!isTransitionCurrent()) return;
                 mark('next_frame_done');
                 // 画像decode・font rasterizeなどはDOM生成直後より少し遅れて走ることがある。
                 // 750ms安定して詳細画面が生存した時だけ永続checkpointを消す。
                 this._deferredModalStabilityTimer = setTimeout(() => {
-                    if (transitionGeneration !== this._deferredModalGeneration) return;
-                    if (!this.currentModalInfo || this.currentModalInfo.pageType !== pageType) return;
+                    if (!isTransitionCurrent()) return;
                     this._deferredModalStabilityTimer = null;
                     mark('stable_750ms');
-                    clearPersistentDiagnostic();
+                    this._clearDeferredModalCheckpoint();
                 }, 750);
             });
         }, 0);
@@ -573,11 +565,21 @@ class UIInfoManager {
         return Number(listEl.scrollTop) || 0;
     }
 
+    // 同期・遅延遷移で共通の履歴更新。描画やDOM解放の時機は各遷移側が担う。
+    _pushModalHistory(pageType, renderArgs) {
+        if (!this.modalHistory) this.modalHistory = [];
+        if (this.currentModalInfo) {
+            const listEl = document.getElementById('selector-list');
+            this.currentModalInfo.scrollPos = this._getListResumePosition(listEl);
+            this.modalHistory.push(this.currentModalInfo);
+        }
+        this.currentModalInfo = { pageType, args: renderArgs, scrollPos: 0 };
+    }
+
     pushModal(pageType, renderArgs) {
         this._cancelDeferredModalTransition();
-        if (!this.modalHistory) this.modalHistory = [];
-        
-        // ★ここを書き足し：新しい画面（リストなど）を開く時に、背景の更新をストップします！
+
+        // 新しい画面を開く前に背景の更新を停止する。
         if (this.ui && typeof this.ui.pauseBackgroundUpdates === 'function') {
             this.ui.pauseBackgroundUpdates();
         }
@@ -585,14 +587,7 @@ class UIInfoManager {
             this.game.writeSystemDiagnostic(`ui:modal:${pageType}`);
         }
 
-        if (this.currentModalInfo) {
-            // 今開いている画面のスクロール位置をメモしておきます
-            const listEl = document.getElementById('selector-list');
-            this.currentModalInfo.scrollPos = this._getListResumePosition(listEl);
-            this.modalHistory.push(this.currentModalInfo);
-        }
-        
-        this.currentModalInfo = { pageType, args: renderArgs, scrollPos: 0 };
+        this._pushModalHistory(pageType, renderArgs);
         this._renderCurrentModal();
     }
 
@@ -608,11 +603,11 @@ class UIInfoManager {
     }
 
     popModal() {
-        this._cancelDeferredModalTransition();
         if (!this.modalHistory || this.modalHistory.length === 0) {
             this.closeCommonModal();
             return;
         }
+        this._cancelDeferredModalTransition();
         // 履歴から一つ前の画面を取り出して復元します
         this.currentModalInfo = this.modalHistory.pop();
         this.commonSelectedIds = Array.isArray(this.currentModalInfo.selectedIds)
@@ -684,7 +679,6 @@ class UIInfoManager {
         else if (info.pageType === 'kunishu_detail') this._renderKunishuDetail(...info.args, info.scrollPos);
         else if (info.pageType === 'castle_detail') this._renderCastleDetail(...info.args, info.scrollPos);
         else if (info.pageType === 'force_selector') this._renderForceSelector(...info.args, info.scrollPos);
-        else if (info.pageType === 'appoint_legion_castle') this._renderAppointLegionCastle(...info.args, info.scrollPos);
         else if (info.pageType === 'allot_fief') this._renderAllotFief(...info.args, info.scrollPos);
         else if (info.pageType === 'princess_detail') this._renderPrincessDetail(...info.args, info.scrollPos);
     }
@@ -1256,11 +1250,11 @@ class UIInfoManager {
         }
     }
 
-    showDiplomacyList(id, name, type = 'daimyo', onClose = null) {
-        this.pushModal('diplo_list', [id, name, type, onClose]);
+    showDiplomacyList(id, name, type = 'daimyo') {
+        this.pushModal('diplo_list', [id, name, type]);
     }
     
-    _renderDiplomacyList(id, name, type, onClose, scrollPos = 0) {
+    _renderDiplomacyList(id, name, type, scrollPos = 0) {
         if (!this.diploCurrentTab) this.diploCurrentTab = 'daimyo';
 
         const isPc = document.body.classList.contains('is-pc'); // ★PCかスマホか調べる魔法を追加します
@@ -1397,19 +1391,18 @@ class UIInfoManager {
             scrollPos: scrollPos,
             gridTemplateSp: "2fr 1.5fr 1fr 1fr 0.8fr 1.2fr",
             gridTemplatePc: "150px 100px 80px 80px 50px 1fr",
-            onBack: onClose,
             onTabClick: (tabKey) => {
                 this.diploCurrentTab = tabKey;
                 const listEl = document.getElementById('selector-list');
                 const scroll = listEl ? listEl.scrollTop : 0;
-                this._renderDiplomacyList(id, name, type, onClose, scroll);
+                this._renderDiplomacyList(id, name, type, scroll);
             },
             onSortClick: (sortKey) => {
                 const defaultAscKeys = ['name', 'status'];
                 const newState = this._toggleSortState(this.diploCurrentSortKey, this.isDiploSortAsc, sortKey, defaultAscKeys);
                 this.diploCurrentSortKey = newState.key;
                 this.isDiploSortAsc = newState.isAsc;
-                this._renderDiplomacyList(id, name, type, onClose);
+                this._renderDiplomacyList(id, name, type);
             }
         });
     }
@@ -1435,10 +1428,10 @@ class UIInfoManager {
         if (isDirect) {
             this.closeCommonModal(); 
         }
-        this.pushModal('faction_list', [clanId, isDirect]);
+        this.pushModal('faction_list', [clanId]);
     }
 
-    _renderFactionList(clanId, isDirect, scrollPos = 0) {
+    _renderFactionList(clanId, scrollPos = 0) {
         const clan = this.game.getClan(clanId);
         if (!clan) return;
         
@@ -1560,7 +1553,7 @@ class UIInfoManager {
                 const newState = this._toggleSortState(this.factionCurrentSortKey, this.isFactionSortAsc, sortKey, defaultAscKeys);
                 this.factionCurrentSortKey = newState.key;
                 this.isFactionSortAsc = newState.isAsc;
-                this._renderFactionList(clanId, isDirect);
+                this._renderFactionList(clanId);
             }
         });
     }

@@ -625,15 +625,14 @@ Object.assign(UIInfoManager.prototype, {
             return true;
         });
 
-        if (!this.allotFiefSavedState) {
+        if (!this.allotFiefInitialIds) {
             this.commonSelectedIds = [];
             myCastles.forEach(c => {
                 if (Number(c.legionId) === Number(legionNo)) {
                     this.commonSelectedIds.push(Number(c.id));
                 }
             });
-            this.allotFiefSavedState = true;
-            // ★追加：画面を開いた時の「最初の状態」をメモしておきます！
+            // 初期選択ID自体が初期化済みの正本。空配列も有効な初期配分。
             this.allotFiefInitialIds = [...this.commonSelectedIds];
         }
 
@@ -714,18 +713,10 @@ Object.assign(UIInfoManager.prototype, {
             scrollPos: scrollPos,
             gridTemplateSp: "1.2fr 2fr 1.5fr 1.2fr 1fr 1fr",
             gridTemplatePc: "100px 160px 120px 80px 80px 80px 1fr",
-            onBack: () => {
-                this.commonSelectedIds = [];
-                this.allotFiefSavedState = false;
-                this.allotFiefInitialIds = null; // ★お掃除
-                this.closeCommonModal();
-            },
+            onBack: () => this.closeCommonModal(),
             onConfirm: () => {
                 const selectedIds = [...this.commonSelectedIds];
                 this.closeCommonModal();
-                this.commonSelectedIds = [];
-                this.allotFiefSavedState = false;
-                this.allotFiefInitialIds = null; // ★お掃除
                 this.game.commandSystem.executeAllotFief(legionNo, selectedIds, myCastles, expectedLegion, expectedCommanderId);
             }
         });
