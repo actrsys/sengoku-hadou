@@ -1,3 +1,8 @@
+- [r1225 共通一覧の見出し・行セル生成規則の一元化](./r1225_selector_cell_markup_commonization_2026-12-09.md)
+- [r1224 共通一覧の論理行間計測一元化・視覚検査契約修復](./r1224_selector_logical_row_gap_ownership_2026-12-09.md)
+- [r1223 共通一覧の行高計測対象一元化・未使用契約撤去](./r1223_selector_row_measurement_contract_cleanup_2026-12-08.md)
+- [r1222 共通一覧の遅延遷移適用資格の二重判定撤去](./r1222_selector_deferred_eligibility_ownership_2026-12-08.md)
+- [r1221 共通一覧の遅延遷移タイマー保持先一元化](./r1221_selector_deferred_timer_ownership_2026-12-08.md)
 - [r1220 共通一覧の遅延遷移診断解放・寿命判定の一元化](./r1220_selector_deferred_checkpoint_ownership_2026-12-08.md)
 - [r1219 共通一覧の最上位閉鎖時の遅延取消重複撤去](./r1219_selector_root_close_cancel_ownership_2026-12-08.md)
 - [r1218 共通一覧の画面履歴更新の一元管理](./r1218_selector_modal_history_commonization_2026-12-08.md)

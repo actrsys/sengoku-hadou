@@ -52,22 +52,23 @@ class SelectorModalView {
         return offsetHeight > 0 ? offsetHeight : 0;
     }
 
-    measureLogicalListRowStep(listContainer = null) {
-        const target = listContainer || (this.getElements() && this.getElements().listContainer);
-        if (!target || !target.isConnected) return 0;
-        const innerWrapper = target.querySelector('.list-inner-wrapper');
+    getLogicalListRowGap(innerWrapper) {
+        const style = window.getComputedStyle(innerWrapper);
+        return parseFloat(style.rowGap) || parseFloat(style.gap) || 0;
+    }
+
+    measureLogicalListRowStep(listContainer) {
+        if (!listContainer || !listContainer.isConnected) return 0;
+        const innerWrapper = listContainer.querySelector('.list-inner-wrapper');
         if (!innerWrapper) return 0;
         const sample = innerWrapper.querySelector('.select-item:not(.history-list-item):not(.history-month-divider)');
         if (!sample) return 0;
-        const wrapperStyle = window.getComputedStyle(innerWrapper);
-        const gapPx = parseFloat(wrapperStyle.rowGap) || parseFloat(wrapperStyle.gap) || 0;
+        const gapPx = this.getLogicalListRowGap(innerWrapper);
         const rowHeight = this._getLogicalElementHeight(sample);
         return rowHeight > 0 ? rowHeight + gapPx : 0;
     }
 
-    fitListViewportToWholeRows({ minItemRows = 1 } = {}) {
-        const elements = this.getElements();
-        const listContainer = elements && elements.listContainer;
+    fitListViewportToWholeRows(listContainer) {
         if (!listContainer || !listContainer.isConnected) return null;
 
         const innerWrapper = listContainer.querySelector('.list-inner-wrapper');
@@ -86,8 +87,7 @@ class SelectorModalView {
         const nominalRowHeight = this._getLogicalElementHeight(sample);
         const nominalHeaderHeight = this._getLogicalElementHeight(header);
         const viewportHeight = listContainer.clientHeight;
-        const wrapperStyle = window.getComputedStyle(innerWrapper);
-        const gapPx = parseFloat(wrapperStyle.rowGap) || parseFloat(wrapperStyle.gap) || 0;
+        const gapPx = this.getLogicalListRowGap(innerWrapper);
 
         if (!(nominalRowHeight > 0) || !(viewportHeight > 0)) return null;
 
@@ -95,13 +95,12 @@ class SelectorModalView {
         const nominalSlotHeight = nominalHeaderHeight > 0
             ? Math.max(nominalRowHeight, nominalHeaderHeight)
             : nominalRowHeight;
-        const minRows = Math.max(1, Number(minItemRows) || 1);
-        const minimumSlots = headerSlots + minRows;
+        const minimumSlots = headerSlots + 1;
         const availableWithTrailingGap = viewportHeight + gapPx;
         let totalSlots = Math.floor(availableWithTrailingGap / Math.max(1, nominalSlotHeight + gapPx));
         totalSlots = Math.max(minimumSlots, totalSlots);
 
-        const itemRows = Math.max(minRows, totalSlots - headerSlots);
+        const itemRows = Math.max(1, totalSlots - headerSlots);
         totalSlots = itemRows + headerSlots;
         const totalGap = Math.max(0, totalSlots - 1) * gapPx;
         const fittedRowHeight = Math.max(1, (viewportHeight - totalGap) / totalSlots);

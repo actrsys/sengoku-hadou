@@ -13759,6 +13759,38 @@ test('共通一覧の利用者ソートは復元位置を渡さず先頭描画�
     assert.ok(sources[0].includes('this.currentModalInfo.scrollPos = this._getListResumePosition(listEl)'), '詳細への遷移では位置を保存する');
 });
 
+test('共通一覧の行高計測は描画中の一覧DOMを正本として使う', () => {
+    const sample = { offsetHeight: 40.5 };
+    const header = { offsetHeight: 40.5 };
+    const wrapper = { querySelector: selector => selector === '.list-header' ? header : sample };
+    const list = fakeElement('selector-list');
+    list.isConnected = true;
+    list.clientHeight = 200;
+    list.querySelector = selector => selector === '.list-inner-wrapper' ? wrapper : null;
+    const ctx = createContext({ document: { getElementById: () => { throw new Error('描画中の一覧を再取得しない'); } } });
+    ctx.getComputedStyle = element => element === wrapper ? { rowGap: '10px' } : { height: '40.5px' };
+    loadScript(ctx, 'js/selector_modal_view.js');
+    const view = new ctx.SelectorModalView({});
+    const fit = view.fitListViewportToWholeRows(list);
+    assert.strictEqual(fit.itemRows, 3);
+    assert.strictEqual(fit.rowHeight, 42.5);
+    assert.strictEqual(fit.rowStep, 52.5);
+    assert.strictEqual(fit.headerRows, 1);
+    assert.strictEqual(view.measureLogicalListRowStep(list), 50.5);
+    // 行高補正・行送り・仮想一覧の行間は同じ論理pxの取得窓口に従う。
+    for (const [style, expected] of [[{ rowGap: '2.5px', gap: '8px' }, 2.5], [{ rowGap: 'normal', gap: '3.25px' }, 3.25], [{ rowGap: 'normal', gap: 'normal' }, 0]]) {
+        let wrapperReads = 0;
+        ctx.getComputedStyle = element => element === wrapper ? (wrapperReads++, style) : { height: '40.5px' };
+        assert.strictEqual(view.getLogicalListRowGap(wrapper), expected);
+        assert.strictEqual(wrapperReads, 1);
+        assert.strictEqual(view.measureLogicalListRowStep(list), 40.5 + expected);
+        assert.strictEqual(view.fitListViewportToWholeRows(list).gapPx, expected);
+    }
+    list.isConnected = false;
+    assert.strictEqual(view.fitListViewportToWholeRows(list), null);
+    assert.strictEqual(view.measureLogicalListRowStep(list), 0);
+});
+
 test('旧端末安全モードの共通一覧は件数にかかわらず最初から完全表示行数でページ送りを使う', () => {
     const info = read('js/ui_info.js');
     const selector = read('js/selector_modal_view.js');
@@ -13766,14 +13798,18 @@ test('旧端末安全モードの共通一覧は件数にかかわらず最初�
     assert.ok(!info.includes('const LOW_MEMORY_PAGE_SIZE = 10;'));
     assert.ok(info.includes('fitListViewportToWholeRows'));
     assert.ok(info.includes('const pageSize = Math.max(1, fit && Number(fit.itemRows) > 0'));
-    assert.ok(selector.includes('fitListViewportToWholeRows({ minItemRows = 1 } = {})'));
-    assert.ok(selector.includes('measureLogicalListRowStep(listContainer = null)'));
+    assert.ok(selector.includes('fitListViewportToWholeRows(listContainer)'));
+    assert.ok(selector.includes('measureLogicalListRowStep(listContainer)'));
     assert.ok(selector.includes('_getLogicalElementHeight(element)'));
-    const fitStart = selector.indexOf('fitListViewportToWholeRows({ minItemRows = 1 } = {})');
+    const fitStart = selector.indexOf('fitListViewportToWholeRows(listContainer)');
     const fitEnd = selector.indexOf('setConfirmEnabled(', fitStart);
     const fitBlock = selector.slice(fitStart, fitEnd);
     assert.ok(!fitBlock.includes('getBoundingClientRect()'), '固定論理画面の一覧行数計算へ物理transform後の寸法を混ぜない');
     assert.ok(info.includes('this.selectorView.measureLogicalListRowStep(listContainer)'));
+    assert.ok(info.includes('this.selectorView.getLogicalListRowGap(innerWrapper)'));
+    assert.strictEqual((selector.match(/this\.getLogicalListRowGap\(innerWrapper\)/g) || []).length, 2);
+    assert.strictEqual((selector.match(/parseFloat\(style\.rowGap\)/g) || []).length, 1);
+    assert.ok(!info.includes('getComputedStyle(innerWrapper).rowGap'));
     assert.ok(fitBlock.includes("this.resetListRowFit(listContainer)"));
     assert.ok(!selector.includes("selectorVisibleItemRows"), "未使用の行数属性を保持しない");
     assert.ok(css.includes('#selector-list.selector-row-fitted'));
@@ -13787,11 +13823,13 @@ test('旧端末安全モードの共通一覧は件数にかかわらず最初�
     assert.ok(info.includes('data-action-index'));
     // 描画方式ごとに見出し・補完行のテンプレートを複製しない。
     const renderListBlock = info.slice(info.indexOf('    _renderListModal(config) {'));
-    assert.strictEqual((renderListBlock.match(/config\.headers\.map\(h => h\.trim\(\)/g) || []).length, 1);
+    assert.strictEqual((renderListBlock.match(/config\.headers\.map\(buildCellHtml\)/g) || []).length, 1);
+    assert.strictEqual((renderListBlock.match(/item\.cells\.map\(c => buildCellHtml\(String\(c\)\)\)/g) || []).length, 1);
+    assert.strictEqual((renderListBlock.match(/const buildCellHtml = /g) || []).length, 1);
     assert.strictEqual((renderListBlock.match(/is-static is-placeholder-row/g) || []).length, 1);
     assert.strictEqual((renderListBlock.match(/class="list-inner-wrapper\$\{wrapperClass\}/g) || []).length, 1, '一覧外枠のHTML正本を共用する');
     assert.strictEqual((renderListBlock.match(/buildItemHtml\(getItemAt\(i\), i\)/g) || []).length, 1, '表示範囲の行生成を描画方式ごとに複製しない');
-    assert.strictEqual((renderListBlock.match(/this\.selectorView\.fitListViewportToWholeRows\(\{ minItemRows: 1 \}\)/g) || []).length, 1, '全方式で行高補正の正本を共用する');
+    assert.strictEqual((renderListBlock.match(/this\.selectorView\.fitListViewportToWholeRows\(listContainer\)/g) || []).length, 1, '全方式で行高補正の正本を共用する');
     assert.strictEqual((renderListBlock.match(/this\.ui\.updateCustomScrollbars\(listContainer\)/g) || []).length, 1, 'スクロールバー更新先を共用する');
     assert.strictEqual((renderListBlock.match(/scheduleListTimeout\(updateListScrollbars, 10\)/g) || []).length, 2, '通常一覧の初回・分割追加の遅延を維持する');
     assert.ok(renderListBlock.includes('scheduleListFrame(updateListScrollbars);'), '仮想一覧のフレーム予約を維持する');
@@ -16400,17 +16438,18 @@ test('スマホ武将一覧→詳細は旧一覧DOMを解放してから一度�
 });
 
 test('共通一覧の同期・スマホ遅延遷移で履歴位置と描画寿命を維持する', () => {
-    for (const [pc, lowMemory, paged, cancel] of [
+    for (const [pc, lowMemory, paged, cancel, parentType = 'busho_selector'] of [
         [true, false, false, false], [true, true, true, false],
         [false, false, false, false], [false, true, false, false],
         [false, true, true, false], [false, true, true, true],
-        [false, true, true, 'frame'], [false, true, true, 'stable']
+        [false, true, true, 'frame'], [false, true, true, 'stable'],
+        [false, true, true, false, 'kyoten_list']
     ]) {
         const events = [], timers = new Map(), frames = [], checkpoint = new Map();
-        let nextTimer = 0;
+        let nextTimer = 0, layoutChecks = 0;
         const list = {scrollTop: 240, dataset: paged ? {lowMemoryResumePosition: '960'} : {}};
         const ctx = createContext({
-            document: {body: {classList: {contains: name => name === 'is-pc' && pc}}, getElementById: id => id === 'selector-list' ? list : null},
+            document: {body: {classList: {contains: name => { if (name === 'is-pc') layoutChecks++; return name === 'is-pc' && pc; }}}, getElementById: id => id === 'selector-list' ? list : null},
             __mobileLowMemoryMode: lowMemory,
             SelectorModalView: class {stopListRendering() {events.push('stop');} close() {} releaseListContent() {events.push('release');}},
             setTimeout: (fn, ms) => {const id = ++nextTimer; timers.set(id, {fn, ms}); return id;},
@@ -16427,18 +16466,21 @@ test('共通一覧の同期・スマホ遅延遷移で履歴位置と描画寿�
         let restoredPos;
         info._renderBushoSelector = (...actual) => {restoredPos = actual[actual.length - 1]; events.push('list');};
         info._renderBushoDetail = (actual, pos) => {assert.strictEqual(actual, busho); assert.strictEqual(pos, 0); events.push('detail');};
-        info.pushModal('busho_selector', args);
+        info._renderKyotenList = info._renderBushoSelector;
+        info.pushModal(parentType, args);
         const parent = info.currentModalInfo;
         assert.strictEqual(restoredPos, 0);
         events.length = 0;
+        layoutChecks = 0;
         info.showBushoDetailModal(busho);
+        assert.strictEqual(layoutChecks, lowMemory ? 1 : 0, '遅延遷移のレイアウト資格は入口で一度だけ判定する');
         assert.strictEqual(info.modalHistory.length, 1);
         assert.strictEqual(info.modalHistory[0], parent);
         assert.strictEqual(parent.scrollPos, expectedPos);
         assert.strictEqual(parent.args, args);
         assert.strictEqual(info.currentModalInfo.pageType, 'busho_detail');
         assert.strictEqual(info.currentModalInfo.scrollPos, 0);
-        if (!pc && lowMemory) {
+        if (!pc && lowMemory && parentType === 'busho_selector') {
             assert.ok(!events.includes('detail'));
             assert.ok(events.indexOf('stop') < events.indexOf('release'));
             assert.ok(events.indexOf('release') < events.indexOf('ui:busho_detail:yield_scheduled'));
@@ -16457,12 +16499,16 @@ test('共通一覧の同期・スマホ遅延遷移で履歴位置と描画寿�
                 scheduled.fn();
                 assert.ok(events.indexOf('detail') > events.indexOf('release'));
                 assert.strictEqual(events.filter(e => e === 'detail').length, 1);
+                assert.strictEqual(info._deferredModalTimer, null, '描画待ちの予約は次フレーム前に解放する');
+                assert.strictEqual(timers.size, 0);
                 const frame = frames.shift();
                 if (cancel === 'frame' || cancel === 'stable') {
                     let stale = frame;
                     if (cancel === 'stable') {
                         frame();
-                        stale = timers.get(info._deferredModalStabilityTimer).fn;
+                        assert.strictEqual(timers.size, 1);
+                        assert.strictEqual(timers.get(info._deferredModalTimer).ms, 750);
+                        stale = timers.get(info._deferredModalTimer).fn;
                     }
                     info.popModal();
                     assert.strictEqual(checkpoint.size, 0);
@@ -16473,17 +16519,19 @@ test('共通一覧の同期・スマホ遅延遷移で履歴位置と描画寿�
                     stale();
                     assert.deepStrictEqual([...checkpoint.entries()], currentCheckpoint, '旧段階は同じ画面への新遷移の診断を消さない');
                     assert.strictEqual(info._deferredModalTimer, currentTimer);
-                    assert.strictEqual(info._deferredModalStabilityTimer, null);
                     assert.strictEqual(events.length, currentEvents);
                     assert.strictEqual(timers.size, 1);
                     info.popModal();
                 } else {
                     frame();
-                    const stableId = info._deferredModalStabilityTimer;
+                    const stableId = info._deferredModalTimer;
                     const stable = timers.get(stableId);
+                    assert.strictEqual(timers.size, 1);
                     assert.strictEqual(stable.ms, 750);
                     timers.delete(stableId);
                     stable.fn();
+                    assert.strictEqual(info._deferredModalTimer, null);
+                    assert.strictEqual(timers.size, 0);
                     assert.strictEqual(checkpoint.size, 0);
                     info.popModal();
                 }

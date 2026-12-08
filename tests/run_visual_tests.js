@@ -1824,7 +1824,7 @@ async function validateLowMemoryPagerLayout(cdp) {
         expression: `(() => {
             document.open();document.write(${JSON.stringify(html)});document.close();
             const view = new SelectorModalView(null);
-            const fit = view.fitListViewportToWholeRows({minItemRows:1});
+            const fit = view.fitListViewportToWholeRows(document.getElementById('selector-list'));
             const rect=id=>{const r=document.getElementById(id).getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height};};
             const pager=document.getElementById('selector-list-pager');
             const modal=document.querySelector('#selector-modal .modal-content').getBoundingClientRect();
@@ -1871,7 +1871,7 @@ async function validateLowMemoryPagerLayout(cdp) {
                 list.querySelector('.list-inner-wrapper').appendChild(src.cloneNode(true));
             }
             view.resetListRowFit();
-            const fit=view.fitListViewportToWholeRows({minItemRows:1});
+            const fit=view.fitListViewportToWholeRows(list);
             const rows=[...list.querySelectorAll('.select-item')];
             const lr=rows[Math.max(0,fit.itemRows-1)].getBoundingClientRect();
             const vr=list.getBoundingClientRect();
@@ -1899,11 +1899,11 @@ async function validateLowMemoryPagerLayout(cdp) {
             list.classList.remove('low-memory-paged-list');
             const view=new SelectorModalView(null);
             view.resetListRowFit();
-            const normalFit=view.fitListViewportToWholeRows({minItemRows:1});
+            const normalFit=view.fitListViewportToWholeRows(list);
             const normalPhysicalRowHeight=list.querySelector('.select-item').getBoundingClientRect().height;
             view.resetListRowFit();
             screen.style.transform='scale(0.5)';
-            const scaledFit=view.fitListViewportToWholeRows({minItemRows:1});
+            const scaledFit=view.fitListViewportToWholeRows(list);
             const scaledPhysicalRowHeight=list.querySelector('.select-item').getBoundingClientRect().height;
             return {normalFit,scaledFit,normalPhysicalRowHeight,scaledPhysicalRowHeight};
         })()`, returnByValue:true, awaitPromise:true
@@ -3537,11 +3537,12 @@ async function validateIncrementalListTextFit(cdp) {
             info._currentListRenderId = 0;
             info.modalHistory = [];
             info.ui = { updateCustomScrollbars() {} };
-            info.selectorView = {
+            info.selectorView = new View(info.ui);
+            Object.assign(info.selectorView, {
                 open() { return { listContainer:document.getElementById('selector-list'), pagerEl:document.getElementById('pager') }; },
                 fitListViewportToWholeRows() { return { itemRows:7, rowStep:40 }; },
                 measureLogicalListRowStep() { return 40; }
-            };
+            });
             const makeRows = count => Array.from({length:count}, (_, i) => ({ cells:[
                 '<span class="col-name">' + '山田'.repeat(i % 8 + 1) + '</span>',
                 '<span class="col-other">' + i + '</span>'

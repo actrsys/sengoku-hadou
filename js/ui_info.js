@@ -36,8 +36,8 @@ class UIInfoManager {
         this.game = game;
         this.selectorView = new SelectorModalView(ui);
         this._deferredModalGeneration = 0;
+        // 描画待ちと安定確認待ちは直列。現在の遷移の予約IDだけを保持する。
         this._deferredModalTimer = null;
-        this._deferredModalStabilityTimer = null;
         this._activePersistentTransitionKey = '';
         // AI処理中に共通武将一覧を開いた時のAIガード一時非表示は、一覧の再描画ではなく
         // 共通モーダルの表示寿命で1回だけ所有する。タブ切替やソートの再描画で参照カウントを増やさない。
@@ -245,10 +245,6 @@ class UIInfoManager {
             clearTimeout(this._deferredModalTimer);
             this._deferredModalTimer = null;
         }
-        if (this._deferredModalStabilityTimer !== null && this._deferredModalStabilityTimer !== undefined) {
-            clearTimeout(this._deferredModalStabilityTimer);
-            this._deferredModalStabilityTimer = null;
-        }
         // 正常な「戻る／閉じる／別画面へ進む」で遅延遷移を中断した場合は、
         // crash診断を次回起動へ誤って残さない。新規UIInfoManager生成時はkeyが空なので、
         // 前回ページプロセス停止で残ったlocalStorage checkpointはGameManagerが回収できる。
@@ -266,14 +262,9 @@ class UIInfoManager {
     // 古いスマホでは「一覧DOMを消す」と「詳細DOMを作る」を同じイベント処理内で続けると、
     // 旧一覧のクロージャ/画像decode領域と新詳細DOMが一時的に重なりやすい。
     // スマホの一覧→詳細だけ、履歴とスクロール位置を先に保存して旧DOMを解放し、
-    // 0ms timerで一度イベントループへ制御を返してから次画面を描く。PCや通常の多段UIは従来どおり同期描画する。
+    // 0ms timerで一度イベントループへ制御を返してから次画面を描く。
+    // 適用資格は呼出元が確定する。ここでは履歴のある遅延遷移の実行と寿命管理だけを担う。
     _pushModalAfterMobileYield(pageType, renderArgs, { beforeYield = null, diagnosticPrefix = '' } = {}) {
-        const isMobileLayout = !!(document.body && !document.body.classList.contains('is-pc'));
-        if (!isMobileLayout || !this.currentModalInfo) {
-            this.pushModal(pageType, renderArgs);
-            return;
-        }
-
         this._cancelDeferredModalTransition();
         const transitionGeneration = this._deferredModalGeneration;
         const persistentDiagnosticKey = diagnosticPrefix === 'ui:busho_detail'
@@ -335,9 +326,9 @@ class UIInfoManager {
                 mark('next_frame_done');
                 // 画像decode・font rasterizeなどはDOM生成直後より少し遅れて走ることがある。
                 // 750ms安定して詳細画面が生存した時だけ永続checkpointを消す。
-                this._deferredModalStabilityTimer = setTimeout(() => {
+                this._deferredModalTimer = setTimeout(() => {
                     if (!isTransitionCurrent()) return;
-                    this._deferredModalStabilityTimer = null;
+                    this._deferredModalTimer = null;
                     mark('stable_750ms');
                     this._clearDeferredModalCheckpoint();
                 }, 750);
@@ -346,7 +337,7 @@ class UIInfoManager {
     }
 
     // --- 共通モーダルのガワ ---
-    _openInfoShell(title, { tabsHtml = null, showTabs = false } = {}) {
+    _openInfoShell(title, { showTabs = false } = {}) {
         // 一覧→詳細の遷移でも、旧一覧の仮想スクロール処理を詳細画面の裏へ残しません。
         this._stopActiveListRendering();
         // 詳細DOMを生成する前に旧一覧DOMと画像参照を解放します。履歴には画面条件と
@@ -354,7 +345,6 @@ class UIInfoManager {
         this.selectorView.releaseListContent();
         return this.selectorView.open({
             title,
-            tabsHtml,
             showTabs,
             backLabel: (this.modalHistory && this.modalHistory.length > 0) ? '戻る' : '閉じる',
             onBack: () => {
@@ -1738,10 +1728,13 @@ class UIInfoManager {
         const totalItems = hasLazyItems ? Math.max(0, Number(config.itemCount) || 0) : ((config.items && config.items.length) || 0);
         const getItemAt = (index) => hasLazyItems ? config.getItem(index) : config.items[index];
 
+        // 見出し・行のセルは既に生成済みのHTMLを維持し、文字列のみspanで包む。
+        const buildCellHtml = text => text.trim().startsWith('<') ? text : `<span>${text}</span>`;
+
         // 見出しのクラスは共通描画が所有する。ソート対応一覧の空表示も従来の外観を維持し、
         // 空一覧にはクリックを登録しない。
         const headerHtml = config.headers && config.headers.length > 0
-            ? `<div class="list-header${(totalItems > 0 || config.onSortClick) ? ' sortable-header' : ''} ${config.headerClass || ''}">${config.headers.map(h => h.trim().startsWith('<') ? h : `<span>${h}</span>`).join('')}</div>`
+            ? `<div class="list-header${(totalItems > 0 || config.onSortClick) ? ' sortable-header' : ''} ${config.headerClass || ''}">${config.headers.map(buildCellHtml).join('')}</div>`
             : '';
         const buildPlaceholderRows = count => {
             if (count <= 0) return '';
@@ -1755,16 +1748,10 @@ class UIInfoManager {
             const actionClass = typeof item.onClick === 'function' ? 'is-clickable' : 'is-static';
             const indexAttr = typeof item.onClick === 'function' ? `data-action-index="${index}"` : '';
 
-            // ★追加：スクロールで順番がズレないよう、データ上の「本当の出席番号（index）」を見て色分けのシールを貼ります！
+            // 描画窓の位置ではなくデータ上のindexで交互色を決める。
             const stripeClass = (index % 2 === 1) ? "row-striped" : "";
+            const cells = item.cells.map(c => buildCellHtml(String(c))).join('');
 
-            // 先ほどの文字数を数える魔法は取り消して、シンプルな形に戻します
-            const cells = item.cells.map(c => {
-                const strC = String(c);
-                return strC.trim().startsWith('<') ? strC : `<span>${strC}</span>`;
-            }).join('');
-            
-            // ★変更：クラスのリストに ${stripeClass} を追加します
             return `<div class="select-item ${config.itemClass || ''} ${extraClass} ${stripeClass} ${actionClass}" ${indexAttr}>${cells}</div>`;
         };
 
@@ -1821,8 +1808,8 @@ class UIInfoManager {
         };
 
         // 行高補正の適用条件とスクロールバーの更新先は描画方式間で共用する。
-        const fitListViewport = () => !config.disableRowViewportFit && this.selectorView && typeof this.selectorView.fitListViewportToWholeRows === 'function'
-            ? this.selectorView.fitListViewportToWholeRows({ minItemRows: 1 })
+        const fitListViewport = () => !config.disableRowViewportFit
+            ? this.selectorView.fitListViewportToWholeRows(listContainer)
             : null;
         const updateListScrollbars = () => {
             if (this.ui && typeof this.ui.updateCustomScrollbars === 'function') {
@@ -1997,7 +1984,7 @@ class UIInfoManager {
             const scrollBody = innerWrapper.querySelector('.virtual-scroll-body');
 
             // ★元々の行間の隙間(gap)の設定を、そのまま引き継ぎます
-            const gapPx = parseFloat(window.getComputedStyle(innerWrapper).rowGap) || parseFloat(window.getComputedStyle(innerWrapper).gap) || 0;
+            const gapPx = this.selectorView.getLogicalListRowGap(innerWrapper);
             scrollBody.style.gap = `${gapPx}px`;
 
             attachDelegatedClick(innerWrapper);
@@ -2008,9 +1995,7 @@ class UIInfoManager {
             scrollBody.innerHTML = buildRowsHtml(0, 1);
             listContainer.style.display = 'block';
             const initialFit = fitListViewport();
-            const measured = this.selectorView && typeof this.selectorView.measureLogicalListRowStep === 'function'
-                ? this.selectorView.measureLogicalListRowStep(listContainer)
-                : 0;
+            const measured = this.selectorView.measureLogicalListRowStep(listContainer);
             const rowHeight = measured > 0 ? measured : (initialFit && initialFit.rowStep > 0 ? initialFit.rowStep : 40);
 
             const renderVisibleWindow = (force = false, scrollTop = listContainer.scrollTop) => {

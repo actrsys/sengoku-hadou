@@ -55,7 +55,7 @@ Object.assign(UIInfoManager.prototype, {
             this.currentModalInfo &&
             this.currentModalInfo.pageType === 'busho_selector'
         );
-        if (isMobileListTransition && typeof this._pushModalAfterMobileYield === 'function') {
+        if (isMobileListTransition) {
             this._pushModalAfterMobileYield('busho_detail', [busho], {
                 diagnosticPrefix: 'ui:busho_detail',
                 beforeYield: () => this._releaseBushoSelectorTransientStateForDetail()
