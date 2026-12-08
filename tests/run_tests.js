@@ -210,6 +210,10 @@ class FakeClassList {
     add(...names) { names.forEach(name => this.values.add(name)); }
     remove(...names) { names.forEach(name => this.values.delete(name)); }
     contains(name) { return this.values.has(name); }
+    toggle(name, force = !this.contains(name)) {
+        if (force) this.add(name); else this.remove(name);
+        return !!force;
+    }
 }
 
 function fakeElement(id) {
@@ -3576,7 +3580,7 @@ test('選択画面の標準ボタンは実際の戻り先に合わせて［戻�
     assert.ok(uiBusho.includes("backLabel: (onBack || (extraData && extraData.onCancel)) ? '戻る' : null"), '武将選択も明示的な戻り先に合わせる');
 
     const html = read('index.html');
-    assert.ok(html.includes('id="selector-back-btn" class="btn-secondary">閉じる</button>'), '共通SelectorのHTML初期値もView既定の閉じるへ揃える');
+    assert.ok(html.includes('id="selector-back-btn" class="btn-secondary" data-se="cancel.ogg">閉じる</button>'), '共通SelectorのHTML初期値もView既定の閉じるへ揃える');
     assert.ok(html.includes('id="scenario-close-btn" class="btn-secondary" data-se="cancel.ogg">タイトルへ戻る</button>'), 'シナリオ選択は実際の遷移先であるタイトルを明示する');
     assert.ok(read('js/app_bootstrap.js').includes("bind('scenario-close-btn', () => getGame()?.ui?.returnToTitle())"), 'シナリオ選択の戻る先はタイトル画面である');
 });
@@ -5414,33 +5418,48 @@ test('SelectorModalView がガワ・戻る・決定状態を一元初期化す�
     modal.classList.add('hidden');
     const title = fakeElement('selector-title');
     const list = fakeElement('selector-list');
-    const wrapper = fakeElement('selector-list-wrapper');
     const contextEl = fakeElement('selector-context-info');
     const tabs = fakeElement('selector-tabs');
     tabs.classList.add('busho-detail-tabs');
     const confirm = fakeElement('selector-confirm-btn');
+    const assist = fakeElement('selector-assist-btn');
     const back = fakeElement('selector-back-btn');
-    const content = fakeElement('modal-content');
-    modal.querySelector = selector => selector === '.modal-content' ? content : (selector === '.btn-secondary' ? back : null);
+    const shellQueries = [];
+    modal.querySelector = selector => { shellQueries.push(selector); return null; };
     const byId = new Map([
-        ['selector-modal', modal], ['selector-title', title], ['selector-list', list], ['selector-list-wrapper', wrapper],
-        ['selector-context-info', contextEl], ['selector-tabs', tabs], ['selector-confirm-btn', confirm], ['selector-back-btn', back]
+        ['selector-modal', modal], ['selector-title', title], ['selector-list', list],
+        ['selector-context-info', contextEl], ['selector-tabs', tabs], ['selector-confirm-btn', confirm], ['selector-back-btn', back], ['selector-assist-btn', assist]
     ]);
-    const document = { getElementById: id => byId.get(id) || null };
+    const domLookups = [];
+    const document = { getElementById: id => { domLookups.push(id); return byId.get(id) || null; } };
     const ctx = createContext({ document });
     loadScript(ctx, 'js/selector_modal_view.js');
     let backed = 0;
     let confirmed = 0;
+    let assisted = 0;
     const view = new ctx.SelectorModalView({ selectorModal: modal, selectorList: list, selectorContextInfo: contextEl, selectorConfirmBtn: confirm });
+    const beforeOpen = domLookups.length;
     view.open({
         title: '武将情報', tabsHtml: '<button>基本</button>', backLabel: '戻る', onBack: () => backed++,
-        onConfirm: () => confirmed++, confirmDisabled: true
+        onConfirm: () => confirmed++, onAssist: () => assisted++
     });
+    const shellLookupCount = domLookups.length - beforeOpen;
+    const beforeLookup = domLookups.length;
+    view.getElements();
+    const singleLookupCount = domLookups.length - beforeLookup;
+    assert.ok(singleLookupCount > 0);
+    assert.strictEqual(shellLookupCount, singleLookupCount, '初回表示で取得済みの固定DOMを再利用する');
     assert.strictEqual(modal.classList.contains('hidden'), false);
     assert.strictEqual(title.textContent, '武将情報');
     assert.strictEqual(tabs.classList.contains('hidden'), false);
     assert.strictEqual(tabs.classList.contains('busho-detail-tabs'), false);
     assert.strictEqual(confirm.disabled, true);
+    assert.strictEqual(assist.disabled, false);
+    assert.strictEqual(assist.classList.contains('hidden'), false);
+    assist.onclick();
+    assert.strictEqual(assisted, 1);
+    view.setAssistState({ visible: true, disabled: true });
+    assert.strictEqual(assist.disabled, true);
     confirm.style.opacity = '0.5';
     confirm.style.cursor = 'not-allowed';
     view.setConfirmEnabled(true);
@@ -5463,6 +5482,64 @@ test('SelectorModalView がガワ・戻る・決定状態を一元初期化す�
     assert.strictEqual(tabs.classList.contains('hidden'), true);
     assert.strictEqual(confirm.classList.contains('hidden'), true);
     assert.strictEqual(confirm.onclick, null);
+    assert.strictEqual(assist.classList.contains('hidden'), true);
+    assert.strictEqual(assist.disabled, false);
+    assert.strictEqual(assist.onclick, null);
+    for (const file of ['js/selector_modal_view.js', 'js/ui_info.js']) {
+        assert.ok(!/\b(?:confirmDisabled|assistDisabled)\b/.test(read(file)), '初期状態を呼出側から重複指定しない');
+    }
+    const beforeClose = domLookups.length;
+    view.close();
+    assert.strictEqual(domLookups.length - beforeClose, singleLookupCount, '完全閉鎖も取得済みの固定DOMを再利用する');
+    assert.strictEqual(back.onclick, null);
+    assert.strictEqual(confirm.onclick, null);
+    assert.strictEqual(assist.onclick, null);
+    assert.ok(!domLookups.includes('selector-list-wrapper'), '未使用の外枠DOMを取得しない');
+    assert.deepStrictEqual(shellQueries, [], '共通DOM取得で不要な子要素検索をしない');
+    assert.strictEqual(view.getElements().backBtn, back);
+    assert.ok(!Object.hasOwn(view.getElements(), 'listWrapper'));
+    assert.ok(!Object.hasOwn(view.getElements(), 'modalContent'));
+});
+
+test('派閥再編時は表示中の対象一覧だけ共通DOMを取得し、取得済み一覧から位置を保存する', () => {
+    const modal = fakeElement('selector-modal');
+    const list = fakeElement('selector-list');
+    const queries = [];
+    const document = { getElementById(id) { queries.push(id); return id === 'selector-modal' ? modal : id === 'selector-list' ? list : null; } };
+    const ctx = createContext({ document });
+    loadScript(ctx, 'js/selector_modal_view.js');
+    loadScript(ctx, 'js/ui_info.js');
+    const Info = vm.runInContext('UIInfoManager', ctx);
+    const info = Object.create(Info.prototype);
+    const view = new ctx.SelectorModalView({selectorModal: modal, selectorList: list});
+    let reads = 0, renders = 0;
+    info.selectorView = view;
+    const getElements = view.getElements.bind(view);
+    view.getElements = () => { reads++; return getElements(); };
+    info._getListResumePosition = el => { assert.strictEqual(el, list); return 123; };
+    info._renderCurrentModal = () => { renders++; };
+    for (const [page, suspended, target] of [[null,false,1],['busho_list',false,1],['faction_list',true,1],['faction_list',false,2]]) {
+        info.currentModalInfo = page ? {pageType:page,args:[1]} : null;
+        info._commonModalSuspendedForChild = suspended;
+        assert.strictEqual(info.refreshOpenFactionList(target), false);
+    }
+    assert.strictEqual(reads, 0, '非対象経路で固定DOMを取得しない');
+    assert.deepStrictEqual(queries, []);
+    info.currentModalInfo = {pageType:'faction_list',args:[1],scrollPos:9};
+    info._commonModalSuspendedForChild = false;
+    modal.classList.add('hidden');
+    assert.strictEqual(info.refreshOpenFactionList(1), false);
+    assert.strictEqual(renders, 0);
+    assert.strictEqual(info.currentModalInfo.scrollPos, 9);
+    modal.classList.remove('hidden');
+    queries.length = 0; reads = 0;
+    assert.strictEqual(info.refreshOpenFactionList('1'), true);
+    assert.strictEqual(info.currentModalInfo.scrollPos, 123);
+    assert.strictEqual(renders, 1);
+    assert.strictEqual(reads, 1);
+    assert.ok(!queries.includes('selector-list'), '取得済み一覧を再検索しない');
+    assert.strictEqual(info.refreshOpenFactionList(), true, '全国再編の対象指定なしでも更新');
+    assert.strictEqual(renders, 2);
 });
 
 test('UI情報画面は selector-modal の共通DOMを個別取得しない', () => {
@@ -8253,7 +8330,7 @@ test('selector決定ボタンは再有効化時に旧inline透明度を持ち越
     const view = read('js/selector_modal_view.js');
     const uiInfo = read('js/ui_info.js');
     const kyoten = read('js/ui_info_kyoten.js');
-    assert.ok(view.includes('setConfirmEnabled(enabled)'));
+    assert.ok(view.includes('setConfirmEnabled(enabled,'));
     assert.ok(view.includes("removeProperty('opacity')"));
     assert.ok(uiInfo.includes('this.selectorView.setConfirmEnabled(enabled)'));
     assert.ok(kyoten.includes('this.selectorView.setConfirmEnabled(hasSelectionChanged())'));
@@ -9941,7 +10018,14 @@ test('通常buttonのSEは共通監視を正本とし特殊音はdata-seへ寄�
 
     assert.ok(ui.includes("const explicitSe = btn.dataset ? btn.dataset.se : ''"), '共通button監視がdata-seを正本として扱う');
     assert.ok(!ui.includes('["一括", "直轄", "委任", "不可", "許可"].includes(text)'), '文言による場当たり的なSE除外を残さない');
-    assert.ok(selector.includes("backBtn.dataset.se = 'cancel.ogg'"), '共通Selectorの戻る音はView側の宣言だけにする');
+    const html = read('index.html');
+    const buttonTag = (source, id) => source.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`))?.[0] || '';
+    for (const source of [html, read('tests/visual/low_memory_pager.html')]) {
+        assert.ok(buttonTag(source, 'selector-back-btn').includes('data-se="cancel.ogg"'), '固定戻るボタンはHTMLで取消音を宣言');
+        assert.ok(buttonTag(source, 'selector-assist-btn').includes('data-se="choice.ogg"'), '固定補助ボタンはHTMLで選択音を宣言');
+        assert.ok(buttonTag(source, 'selector-confirm-btn') && !buttonTag(source, 'selector-confirm-btn').includes('data-se='), '決定音は共通監視の既定値');
+    }
+    assert.ok(!/\.dataset\.se\b|setAttribute\(['"]data-se['"]/.test(selector), '固定フッターの音指定をViewから再設定しない');
     const council = read('js/legion_council_view.js');
     assert.ok(council.includes('data-se="choice.ogg" class="ui-toggle-btn'), '現行の評定命令切替はdata-seで選択音を宣言する');
     assert.ok(!info.includes("if (window.AudioManager) window.AudioManager.playSE('decision.ogg');"), '情報画面の標準buttonでdecisionを重ねて鳴らさない');
@@ -13941,7 +14025,7 @@ test('共通一覧は詳細遷移・終了時に仮想スクロールの参照�
     assert.ok(releaseBlock.includes("listContainer.innerHTML = '';"));
     const closeStart = selector.indexOf('close(options = {}) {');
     const closeBlock = selector.slice(closeStart, closeStart + 1000);
-    assert.ok(closeBlock.includes('this.releaseListContent();'));
+    assert.ok(closeBlock.includes('this.releaseListContent(elements);'));
 });
 
 test('共通一覧の行クリックは古いWebView非対応のProxyを使わない', () => {

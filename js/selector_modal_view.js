@@ -18,14 +18,12 @@ class SelectorModalView {
             modal,
             titleEl: document.getElementById('selector-title'),
             listContainer: (this.ui && this.ui.selectorList) || document.getElementById('selector-list'),
-            listWrapper: document.getElementById('selector-list-wrapper'),
             pagerEl: document.getElementById('selector-list-pager'),
             contextEl: (this.ui && this.ui.selectorContextInfo) || document.getElementById('selector-context-info'),
             tabsEl: document.getElementById('selector-tabs'),
             confirmBtn: (this.ui && this.ui.selectorConfirmBtn) || document.getElementById('selector-confirm-btn'),
             assistBtn: document.getElementById('selector-assist-btn'),
-            backBtn: document.getElementById('selector-back-btn') || modal.querySelector('.btn-secondary'),
-            modalContent: modal.querySelector('.modal-content')
+            backBtn: document.getElementById('selector-back-btn')
         };
     }
 
@@ -122,8 +120,7 @@ class SelectorModalView {
         };
     }
 
-    setConfirmEnabled(enabled) {
-        const elements = this.getElements();
+    setConfirmEnabled(enabled, elements = this.getElements()) {
         const confirmBtn = elements && elements.confirmBtn;
         if (!confirmBtn) return;
         confirmBtn.disabled = !enabled;
@@ -137,15 +134,13 @@ class SelectorModalView {
         }
     }
 
-    setAssistState({ visible = false, label = '', disabled = false, onClick = undefined } = {}) {
-        const elements = this.getElements();
+    setAssistState({ visible = false, label = '', disabled = false, onClick = undefined } = {}, elements = this.getElements()) {
         const assistBtn = elements && elements.assistBtn;
         if (!assistBtn) return;
         assistBtn.classList.toggle('hidden', !visible);
         assistBtn.disabled = !!disabled;
         if (label) assistBtn.textContent = label;
         if (onClick !== undefined) assistBtn.onclick = typeof onClick === 'function' ? onClick : null;
-        assistBtn.dataset.se = 'choice.ogg';
     }
 
     open({
@@ -157,10 +152,8 @@ class SelectorModalView {
         backLabel = '閉じる',
         onBack = null,
         onConfirm = null,
-        confirmDisabled = false,
         assistLabel = '',
-        onAssist = null,
-        assistDisabled = false
+        onAssist = null
     } = {}) {
         const elements = this.getElements();
         if (!elements || !elements.listContainer) return null;
@@ -202,15 +195,14 @@ class SelectorModalView {
         }
 
         if (confirmBtn) {
-            // 標準決定ボタンは共通button-SEの既定 decision に任せる。
-            delete confirmBtn.dataset.se;
             if (typeof onConfirm === 'function') {
                 confirmBtn.classList.remove('hidden');
                 confirmBtn.onclick = onConfirm;
-                this.setConfirmEnabled(!confirmDisabled);
+                // 一覧選択の決定可否は初期無効とし、選択同期で更新する。
+                this.setConfirmEnabled(false, elements);
             } else {
                 confirmBtn.classList.add('hidden');
-                this.setConfirmEnabled(true);
+                this.setConfirmEnabled(true, elements);
                 confirmBtn.onclick = null;
             }
         }
@@ -219,9 +211,8 @@ class SelectorModalView {
             this.setAssistState({
                 visible: typeof onAssist === 'function',
                 label: assistLabel || '5名',
-                disabled: !!assistDisabled,
                 onClick: onAssist
-            });
+            }, elements);
         }
 
         if (backBtn) {
@@ -231,7 +222,6 @@ class SelectorModalView {
             } else {
                 backBtn.style.display = '';
                 backBtn.textContent = backLabel;
-                backBtn.dataset.se = 'cancel.ogg';
                 backBtn.onclick = typeof onBack === 'function' ? onBack : null;
             }
         }
@@ -246,8 +236,7 @@ class SelectorModalView {
         if (listContainer._listRenderCleanup) listContainer._listRenderCleanup();
     }
 
-    releaseListContent() {
-        const elements = this.getElements();
+    releaseListContent(elements = this.getElements()) {
         if (!elements || !elements.listContainer) return;
 
         const { listContainer, pagerEl } = elements;
@@ -274,7 +263,7 @@ class SelectorModalView {
         // 非表示だけでは仮想スクロールや画像DOMが古いデータを保持するため、
         // 最終的に閉じる時に内容と操作ハンドラを解放します。通常の閉鎖では背景の
         // 復帰が描画され、外枠が隠れた後にここへ来るため、空の枠を見せません。
-        this.releaseListContent();
+        this.releaseListContent(elements);
         if (contextEl) contextEl.innerHTML = '';
         if (tabsEl) tabsEl.innerHTML = '';
         if (confirmBtn) confirmBtn.onclick = null;

@@ -1,3 +1,8 @@
+- [r1230 派閥一覧の更新資格・取得済みDOM再利用／視覚検査契約の修復](./r1230_faction_refresh_dom_ownership_2026-12-09.md)
+- [r1229 共通選択モーダルの取得済み固定DOM再利用](./r1229_selector_shell_snapshot_reuse_2026-12-09.md)
+- [r1228 共通選択モーダルの未使用DOM取得・旧代替経路撤去](./r1228_selector_shell_dom_lookup_cleanup_2026-12-09.md)
+- [r1227 共通選択フッターの固定操作音宣言の一元管理](./r1227_selector_footer_sound_declaration_ownership_2026-12-09.md)
+- [r1226 共通選択モーダルのフッター初期状態の一元管理](./r1226_selector_footer_initial_state_ownership_2026-12-09.md)
 - [r1225 共通一覧の見出し・行セル生成規則の一元化](./r1225_selector_cell_markup_commonization_2026-12-09.md)
 - [r1224 共通一覧の論理行間計測一元化・視覚検査契約修復](./r1224_selector_logical_row_gap_ownership_2026-12-09.md)
 - [r1223 共通一覧の行高計測対象一元化・未使用契約撤去](./r1223_selector_row_measurement_contract_cleanup_2026-12-08.md)

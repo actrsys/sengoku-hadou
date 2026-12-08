@@ -1824,6 +1824,8 @@ async function validateLowMemoryPagerLayout(cdp) {
         expression: `(() => {
             document.open();document.write(${JSON.stringify(html)});document.close();
             const view = new SelectorModalView(null);
+            // 複数選択時の表示状態は製品の共通Viewで設定する。固定HTMLの初期hiddenは維持。
+            view.setAssistState({ visible: true });
             const fit = view.fitListViewportToWholeRows(document.getElementById('selector-list'));
             const rect=id=>{const r=document.getElementById(id).getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height};};
             const pager=document.getElementById('selector-list-pager');
@@ -1852,6 +1854,7 @@ async function validateLowMemoryPagerLayout(cdp) {
     assert.ok(st.prev.width >= 60 && st.next.width >= 60 && st.prev.height >= 28 && st.next.height >= 28, '前/次ボタンのタップ領域が小さすぎる');
     assert.ok(st.pageBtn.borderRadius === '4px', `モーダル内ページボタンは単純な矩形系にする (${st.pageBtn.borderRadius})`);
     assert.ok(st.pageBtn.filter === 'none' && st.pageBtn.boxShadow === 'none', 'モーダル内ページボタンへ外側装飾用の影/フィルタを持ち込まない');
+    assert.ok(st.assist.right > st.assist.left, '補助ボタンが表示されていること');
     assert.ok(st.back.right <= st.assist.left + 1 && st.assist.right <= st.confirm.left + 1, 'スマホfooterでは戻る/閉じる・補助・決定の順で補助ボタンを中央に置く');
     assert.ok(st.back.left >= st.footer.left - 1 && st.confirm.right <= st.footer.right + 1, '3ボタンfooterが画面幅からはみ出さない');
     assert.ok(st.fit && st.fit.itemRows >= 1, '軽量一覧の完全表示行数を算出できていない');

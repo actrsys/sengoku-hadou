@@ -1401,14 +1401,13 @@ class UIInfoManager {
     // 旧専用modalを探したり新規openし直さず、共通Selectorの現在画面を正本として再描画します。
     refreshOpenFactionList(targetClanId = null) {
         const info = this.currentModalInfo;
-        const elements = this.selectorView ? this.selectorView.getElements() : null;
-        if (!info || info.pageType !== 'faction_list' || !elements || !elements.modal) return false;
-        if (elements.modal.classList.contains('hidden') || this._commonModalSuspendedForChild) return false;
-
+        if (!info || info.pageType !== 'faction_list' || this._commonModalSuspendedForChild) return false;
         const openClanId = info.args ? info.args[0] : null;
         if (targetClanId !== null && Number(openClanId) !== Number(targetClanId)) return false;
 
-        const listEl = document.getElementById('selector-list');
+        const elements = this.selectorView.getElements();
+        if (!elements || elements.modal.classList.contains('hidden')) return false;
+        const listEl = elements.listContainer;
         info.scrollPos = listEl ? this._getListResumePosition(listEl) : (info.scrollPos || 0);
         this._renderCurrentModal();
         return true;
@@ -1681,10 +1680,8 @@ class UIInfoManager {
                 this._currentListRenderId++;
                 config.onConfirm();
             } : null,
-            confirmDisabled: !!config.onConfirm,
             assistLabel: config.assistLabel || '',
-            onAssist: typeof config.onAssist === 'function' ? config.onAssist : null,
-            assistDisabled: !!config.assistDisabled
+            onAssist: config.onAssist
         });
         if (!shell) return;
 
