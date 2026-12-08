@@ -1,3 +1,5 @@
+- [r1189 内政結果表示の命令種別一元化・通常監査](./r1189_domestic_result_type_cleanup_2026-12-08.md)
+- [r1188 通常内政の実行分岐共通化](./r1188_domestic_execution_branch_cleanup_2026-12-07.md)
 - [r1187 AI内政の完了処理共通化](./r1187_ai_domestic_completion_cleanup_2026-12-07.md)
 - [r1186 通常内政の効果反映・実増分の共通化](./r1186_domestic_improvement_rules_cleanup_2026-12-07.md)
 - [r1185 プレイヤー内政の実行後処理共通化](./r1185_player_domestic_completion_cleanup_2026-12-07.md)

@@ -1461,7 +1461,7 @@ class CommandSystem {
         if ((isDomestic || type === 'appoint')
             && !this._validateLocalCommandActors(bushoIds, { allowDone: type === 'appoint' })) return;
         const castle = this.game.getCurrentTurnCastle(); 
-        let totalVal = 0, count = 0, actionName = "";
+        let totalVal = 0, count = 0;
         const spec = COMMAND_SPECS[type]; 
 
         // 開始時点ですでに上限なら実行不可。メニューと同じ正規条件を用い、
@@ -1531,53 +1531,29 @@ class CommandSystem {
             this.game.affiliationSystem.moveCastleGroup(execBushos, targetId);
             execBushos.forEach(busho => { busho.isActionDone = true; });
             count = execBushos.length;
-            actionName = '移動';
         } else bushoIds.forEach(bid => {
             const busho = this.game.getBusho(bid); if (!busho) return;
             const previousCount = count;
             let val, actualVal;
             
-            if (type === 'farm') { 
-                if (castle.gold >= spec.costGold) { 
-                    val = DomesticRules.calcDevelopment(busho, bonusRate, true); castle.gold -= spec.costGold; 
+            if (type === 'farm' || type === 'commerce' || type === 'repair') {
+                if (castle.gold >= spec.costGold) {
+                    val = type === 'repair'
+                        ? DomesticRules.calcRepair(busho, bonusRate, true)
+                        : DomesticRules.calcDevelopment(busho, bonusRate, true);
+                    castle.gold -= spec.costGold;
                     actualVal = DomesticRules.applyImprovement(castle, type, val);
-                    totalVal += actualVal; count++; actionName = "石高開発";
+                    totalVal += actualVal; count++;
                 }
-            }
-            else if (type === 'commerce') { 
-                if (castle.gold >= spec.costGold) { 
-                    val = DomesticRules.calcDevelopment(busho, bonusRate, true); castle.gold -= spec.costGold; 
-                    actualVal = DomesticRules.applyImprovement(castle, type, val);
-                    totalVal += actualVal; count++; actionName = "鉱山開発";
-                }
-            }
-            else if (type === 'repair') { 
-                if (castle.gold >= spec.costGold) { 
-                    val = DomesticRules.calcRepair(busho, bonusRate, true); castle.gold -= spec.costGold; 
-                    actualVal = DomesticRules.applyImprovement(castle, type, val);
-                    totalVal += actualVal; count++; actionName = "城壁修復";
-                }
-            }
-            else if (type === 'training') { 
+            } else if (type === 'training' || type === 'soldier_charity') {
                 if (castle.gold >= spec.costGold && castle.rice >= spec.costRice) {
-                    castle.gold -= spec.costGold;  
-                    castle.rice -= spec.costRice;  
-
-                    // 「その城の兵士数 (castle.soldiers)」を渡して計算してもらいます
-                    val = DomesticRules.calcTraining(busho, castle.soldiers, bonusRate, true); 
+                    castle.gold -= spec.costGold;
+                    castle.rice -= spec.costRice;
+                    val = type === 'training'
+                        ? DomesticRules.calcTraining(busho, castle.soldiers, bonusRate, true)
+                        : DomesticRules.calcSoldierCharity(busho, castle.soldiers, bonusRate, true);
                     actualVal = DomesticRules.applyImprovement(castle, type, val);
-                    totalVal += actualVal; count++; actionName = "訓練";
-                }
-            }
-            else if (type === 'soldier_charity') { 
-                if (castle.gold >= spec.costGold && castle.rice >= spec.costRice) {
-                    castle.gold -= spec.costGold;  
-                    castle.rice -= spec.costRice;  
-
-                    // こちらも「その城の兵士数」を渡します
-                    val = DomesticRules.calcSoldierCharity(busho, castle.soldiers, bonusRate, true); 
-                    actualVal = DomesticRules.applyImprovement(castle, type, val);
-                    totalVal += actualVal; count++; actionName = "兵施し";
+                    totalVal += actualVal; count++;
                 }
             }
             // 資源不足でどの分岐も成立しなかった武将の行動は消費しない。
@@ -1595,16 +1571,17 @@ class CommandSystem {
 
         let resultMsg = null;
         let logMsg = null;
-        if (count > 0 && actionName !== "移動") { 
+        if (count > 0 && isDomestic) {
+            const actionName = spec.label;
             let detail = "";
-            if (actionName === "石高開発") detail = `(現在: ${castle.kokudaka}/${castle.maxKokudaka})`;
-            if (actionName === "鉱山開発") detail = `(現在: ${castle.commerce}/${castle.maxCommerce})`;
-            if (actionName === "城壁修復") detail = `(現在: ${castle.defense}/${castle.maxDefense})`;
-            if (actionName === "訓練") {
+            if (type === "farm") detail = `(現在: ${castle.kokudaka}/${castle.maxKokudaka})`;
+            if (type === "commerce") detail = `(現在: ${castle.commerce}/${castle.maxCommerce})`;
+            if (type === "repair") detail = `(現在: ${castle.defense}/${castle.maxDefense})`;
+            if (type === "training") {
                 const maxTraining = window.WarParams.Military.MaxTrainingGauge;
                 detail = `(現在: ${castle.training}/${maxTraining})`;
             }
-            if (actionName === "兵施し") {
+            if (type === "soldier_charity") {
                 const maxMorale = window.WarParams.Military.MaxMoraleGauge;
                 detail = `(現在: ${castle.morale}/${maxMorale})`;
             }
@@ -1612,7 +1589,7 @@ class CommandSystem {
             resultMsg = `${count}名で${actionName}を行いました\n効果: +${totalVal} ${detail}`;
             logMsg = `【${actionName}】${castle.name}で${actionName}を実行しました。`;
         }
-        else if (actionName === "移動") { 
+        else if (type === "move_deploy") {
             const targetName = this.game.getCastle(targetId).name; 
             resultMsg = `${count}名が${targetName}へ移動しました`; 
             logMsg = `【配置変更】${castle.name}から${targetName}へ武将を移動しました。`;

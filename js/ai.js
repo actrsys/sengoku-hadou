@@ -2850,21 +2850,18 @@ class AIEngine {
                     this._completeDomesticAction(doer, Math.floor(actualVal * 0.5), 10);
                     actionDoneInThisStep = true; break;
                 }
-                if (action.type === 'farm' && availableGold >= window.MainParams.CommandCost.Farm) {
-                    castle.gold -= window.MainParams.CommandCost.Farm;
-                    const val = DomesticRules.calcDevelopment(doer, 1.0, true);
-                    const actualVal = DomesticRules.applyImprovement(castle, action.type, val);
-                    this._completeDomesticAction(doer, Math.floor(actualVal * 0.5), 10);
-                    actionDoneInThisStep = true; break;
+                if (action.type === 'farm' || action.type === 'commerce') {
+                    const cost = action.type === 'farm'
+                        ? window.MainParams.CommandCost.Farm : window.MainParams.CommandCost.Commerce;
+                    if (availableGold >= cost) {
+                        castle.gold -= cost;
+                        const val = DomesticRules.calcDevelopment(doer, 1.0, true);
+                        const actualVal = DomesticRules.applyImprovement(castle, action.type, val);
+                        this._completeDomesticAction(doer, Math.floor(actualVal * 0.5), 10);
+                        actionDoneInThisStep = true; break;
+                    }
                 }
-                if (action.type === 'commerce' && availableGold >= window.MainParams.CommandCost.Commerce) {
-                    castle.gold -= window.MainParams.CommandCost.Commerce;
-                    const val = DomesticRules.calcDevelopment(doer, 1.0, true);
-                    const actualVal = DomesticRules.applyImprovement(castle, action.type, val);
-                    this._completeDomesticAction(doer, Math.floor(actualVal * 0.5), 10);
-                    actionDoneInThisStep = true; break;
-                }
-                
+
                 // 特殊行動群
                 // 装備購入は500金分の見込みと実際の保有余地の少ない方だけを購入する。
                 // 確定数量の支払金にも同じ同期単価を渡し、満杯時は次候補を試す。

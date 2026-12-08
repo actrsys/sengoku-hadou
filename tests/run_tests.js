@@ -11820,8 +11820,8 @@ test('通常内政の共通上限処理は実増分を返し、訓練・士気�
     }
     const ai = read('js/ai.js');
     const command = read('js/command_system.js');
-    assert.strictEqual((ai.match(/DomesticRules\.applyImprovement\(/g)||[]).length,5);
-    assert.strictEqual((command.match(/DomesticRules\.applyImprovement\(/g)||[]).length,5);
+    assert.ok(ai.includes('DomesticRules.applyImprovement('));
+    assert.ok(command.includes('DomesticRules.applyImprovement('));
     assert.ok(ai.includes('const targetMaxMorale = Math.min(normalMoraleCap'));
 });
 
@@ -29424,6 +29424,9 @@ function createR576DomesticCase() {
     const rulesCtx = createContext();
     loadScript(rulesCtx, 'js/config.js');
     loadScript(rulesCtx, 'js/domestic_rules.js');
+    loadScript(rulesCtx, 'js/command_catalog.js');
+    const catalog = vm.runInContext('COMMAND_SPECS', rulesCtx);
+    for (const [type, spec] of Object.entries(ctx.COMMAND_SPECS)) spec.label = catalog[type].label;
     ctx.DomesticRules.applyImprovement = rulesCtx.DomesticRules.applyImprovement;
     loadScript(ctx,'js/command_system.js');
     const Command=vm.runInContext('CommandSystem',ctx);
@@ -29433,13 +29436,13 @@ function createR576DomesticCase() {
     const a={id:7,name:'甲',clan:1,castleId:1,status:'active',isActionDone:false,achievementTotal:0};
     const b={id:8,name:'乙',clan:1,castleId:1,status:'active',isActionDone:false,achievementTotal:0};
     const bushoMap=new Map([[7,a],[8,b]]);
-    const dialogs=[];let finished=0;
+    const dialogs=[], finishArgs=[];let finished=0;
     const game={playerClanId:1,getCurrentTurnCastle:()=>castle,getBusho:id=>bushoMap.get(id),
         getDaimyoHomeCastle:()=>null,getClan:()=>({name:'試験家'}),
         ui:{showDialog:s=>dialogs.push(s)},factionSystem:{updateRecognition:()=>{}}};
     const command=new Command(game);
-    command.finishCommand=()=>finished++;
-    return {command,game,castle,a,b,bushoMap,dialogs,finished:()=>finished};
+    command.finishCommand=(...args)=>{finished++;finishArgs.push(args);};
+    return {command,game,castle,a,b,bushoMap,dialogs,finishArgs,specs:ctx.COMMAND_SPECS,finished:()=>finished};
 }
 
 test('r576 内政はイベント中に選択武将が移動した場合、全員の資源・行動を変更しない',async()=>{
@@ -30212,8 +30215,10 @@ test('r583 プレイヤー一括内政は上限到達後も全員の費用・行
         ['training', 'training', null],
         ['soldier_charity', 'morale', null]
     ];
-    for (const [type, field, maxField] of commands) {
+    for (const [type, field, maxField] of commands) for (const rename of [false, true]) {
         const s = createR576DomesticCase();
+        if (rename) s.specs[type].label = '試験用表示名';
+        const label = s.specs[type].label;
         s.castle.gold = 100;
         s.castle[field] = 98;
         if (maxField) s.castle[maxField] = 100;
@@ -30227,6 +30232,10 @@ test('r583 プレイヤー一括内政は上限到達後も全員の費用・行
         assert(s.a.achievementTotal > 0, type + ': 先行武将の功績');
         assert(s.b.achievementTotal > 0, type + ': 上限到達後の武将の功績');
         assert.strictEqual(s.finished(), 1, type + ': 一括命令1件として完了');
+        assert.deepStrictEqual(s.finishArgs[0], [
+            `2名で${label}を行いました\n効果: +2 (現在: 100/100)`,
+            false, `【${label}】拠点で${label}を実行しました。`
+        ], type + ': 結果詳細は表示名ではなく命令種別で選ぶ');
     }
 });
 
