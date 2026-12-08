@@ -2226,7 +2226,6 @@ class UIInfoManager {
                 }
                 return false; // 一門でなければリストから除外します
             });
-            this.selectedPrincessId = null; 
         } else if (doerId === 'view_clan_princess') {
             const viewClanId = targetCastleId;
             const viewClan = this.game.getClan(viewClanId);
@@ -2962,8 +2961,6 @@ class UIInfoManager {
 
     _renderForceSelector(forces, onSelect, onCancel, message = "対象の勢力を選択してください", scrollPos = 0) {
         let contextHtml = `<div>${this._escapePlainText(message)}</div>`;
-        this.currentForces = forces;
-        this.selectedForceIndex = null;
 
         let items = [];
         forces.forEach((item, index) => {
@@ -3019,7 +3016,7 @@ class UIInfoManager {
                 if (!this.commonSelectedIds || this.commonSelectedIds.length === 0) return;
                 const selectedIndex = this.commonSelectedIds[0];
                 this.closeCommonModal(); 
-                const selectedItem = this.currentForces[selectedIndex];
+                const selectedItem = forces[selectedIndex];
                 const selectedForce = selectedItem.force || selectedItem;
                 if (onSelect) onSelect(selectedForce); 
             }

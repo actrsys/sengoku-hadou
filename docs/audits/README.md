@@ -1,3 +1,5 @@
+- [r1215 援軍勢力・姫選択の不要管理状態撤去](./r1215_force_princess_selection_state_cleanup_2026-12-08.md)
+- [r1214 拠点一覧の候補キャッシュ正本・不要管理状態撤去](./r1214_kyoten_candidate_cache_ownership_2026-12-08.md)
 - [r1213 武将一覧の操作用コンテキスト寿命・未使用項目整理](./r1213_selector_context_lifetime_cleanup_2026-12-08.md)
 - [r1212 武将一覧の表示条件正本・所領分配初期化整理](./r1212_selector_view_state_ownership_2026-12-08.md)
 - [r1211 一覧開始時の重複初期化・未使用引数撤去](./r1211_selector_open_reset_cleanup_2026-12-08.md)

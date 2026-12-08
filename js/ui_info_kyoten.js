@@ -246,8 +246,6 @@ Object.assign(UIInfoManager.prototype, {
     
     // ★引数に isSelectMode と selectData を追加して、国主選びの時にも使えるようにしました！
     _renderKyotenList(clanId, isSelectMode = false, selectData = null, scrollPos = 0) {
-        this.kyotenTargetClanId = clanId !== null ? clanId : this.game.playerClanId;
-        
         // 武将・勢力・国のID索引はGameManagerが正本として保持するため、一覧描画ごとの重複Map生成はしません。
         // 拠点別の人数・俸禄集計も、同じ一覧を開いてタブ/ソートを切り替える間は不変なので1回だけ作ります。
         if (!this.kyotenCastleBushoStatsMap) {
@@ -301,20 +299,16 @@ Object.assign(UIInfoManager.prototype, {
         `;
 
         if (!this.kyotenSavedCastles || this.kyotenLastScope !== this.currentKyotenScope) {
-            if (this.currentKyotenScope === 'all') {
-                this.kyotenCastles = this.game.castles;
-            } else {
-                this.kyotenCastles = this.game.getClanCastles(this.kyotenTargetClanId);
-            }
+            const targetClanId = clanId !== null ? clanId : this.game.playerClanId;
+            let castles = this.currentKyotenScope === 'all'
+                ? this.game.castles : this.game.getClanCastles(targetClanId);
 
-            // ★選択モード（国主任命）の時だけ、選んではいけないお城（大名の居城や、すでに国主がいる城）を隠します！
+            // 国主任命の候補資格は既存の共通Rulesを使用する。
             if (isSelectMode && selectData) {
-                this.kyotenCastles = this.kyotenCastles.filter(
-                    CAN_EXECUTE_RULES.legionCastleCandidatePredicate(this.game));
-                this.selectedCastleIdForLegion = null; // リセットしておきます
+                castles = castles.filter(CAN_EXECUTE_RULES.legionCastleCandidatePredicate(this.game));
             }
 
-            this.kyotenSavedCastles = this.kyotenCastles;
+            this.kyotenSavedCastles = castles;
             this.kyotenLastScope = this.currentKyotenScope;
             this.kyotenSavedSortedCastles = null;
         }

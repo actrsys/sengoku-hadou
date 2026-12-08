@@ -14093,6 +14093,127 @@ test('拠点一覧は既存ID索引を再利用し人数俸禄集計をタブ切
     assert.ok(selectBlock.includes('this._resetKyotenListCache();'));
 });
 
+test('拠点一覧の候補は既存キャッシュだけに保持し、範囲・ソート・選択・閉鎖で旧参照を残さない', () => {
+    const ctx = createContext({
+        document: { body: { classList: { contains: () => true } }, getElementById: () => null },
+        requestAnimationFrame: () => 0,
+        SelectorModalView: class { stopListRendering() {} close() {} },
+        MainParams: { Economy: { ConsumeRicePerSoldier: 0.1 } },
+        EconomyRules: { calcBaseRiceIncome: c => c.rice, calcBaseGoldIncome: c => c.gold },
+        CAN_EXECUTE_RULES: { legionCastleCandidatePredicate: () => c => c.id !== 2 }
+    });
+    loadScript(ctx, 'js/ui_info.js');
+    loadScript(ctx, 'js/ui_info_kyoten.js');
+    const Info = vm.runInContext('UIInfoManager', ctx);
+    const castles = [
+        {id:1, ownerClan:1, sortNo:2, name:'乙', yomi:'おつ', soldiers:100, gold:10, rice:20},
+        {id:2, ownerClan:1, sortNo:1, name:'甲', yomi:'こう', soldiers:200, gold:20, rice:30},
+        {id:3, ownerClan:2, sortNo:3, name:'丙', yomi:'へい', soldiers:300, gold:30, rice:40}
+    ];
+    const calls = [];
+    const game = { phase:'title', playerClanId:1, castles, bushos:[],
+        getClanCastles(id) { calls.push(id); return castles.filter(c => c.ownerClan === id); },
+        getClan: () => null, getBusho: () => null, getProvince: () => null };
+    const info = new Info({}, game);
+    let spec;
+    info._renderListModal = value => { spec = value; };
+    info.updateCommonConfirmBtn = () => {};
+    const ids = () => Array.from(info.kyotenSavedSortedCastles, c => c.id);
+    info._renderKyotenList(null);
+    assert.deepStrictEqual(ids(), [2,1]);
+    assert.deepStrictEqual(calls, [1]);
+    const cached = info.kyotenSavedCastles;
+    spec.onTabClick('military');
+    assert.strictEqual(info.kyotenSavedCastles, cached);
+    spec.onSortClick('soldiers');
+    assert.deepStrictEqual(ids(), [2,1]);
+    spec.onSortClick('soldiers');
+    assert.deepStrictEqual(ids(), [1,2]);
+    assert.deepStrictEqual(calls, [1]);
+    assert.strictEqual(spec.scrollPos, 0);
+    spec.onScopeClick('all');
+    assert.strictEqual(info.kyotenSavedCastles, castles);
+    assert.deepStrictEqual(ids(), [1,2,3]);
+    info.closeCommonModal();
+    assert.strictEqual(info.kyotenSavedCastles, null);
+    info._renderKyotenList(2);
+    assert.deepStrictEqual(ids(), [3]);
+    assert.deepStrictEqual(calls, [1,2]);
+    info.closeCommonModal();
+    info.commonSelectedIds = [1];
+    info._renderKyotenList(1, true, {bushoId:7,legionNo:1});
+    assert.deepStrictEqual(ids(), [1]);
+    assert.ok(spec.items[0].itemClass.includes('selected'));
+    assert.deepStrictEqual(Array.from(info.commonSelectedIds), [1]);
+    info.closeCommonModal();
+    assert.strictEqual(info.kyotenSavedCastles, null);
+    assert.strictEqual(info.kyotenSavedSortedCastles, null);
+    for (const key of ['kyotenCastles','kyotenTargetClanId','selectedCastleIdForLegion']) {
+        assert.ok(!Object.prototype.hasOwnProperty.call(info, key), `不要な管理項目 ${key} を生成しない`);
+    }
+});
+
+test('援軍勢力と姫の選択は共通選択IDと現在の描画引数だけを使い、閉鎖後に余分な管理状態を残さない', () => {
+    const ctx = createContext({ document: { getElementById: () => null },
+        requestAnimationFrame: () => 0,
+        SelectorModalView: class { stopListRendering() {} close() {} } });
+    loadScript(ctx, 'js/constants.js');
+    loadScript(ctx, 'js/ui_info.js');
+    const Info = vm.runInContext('UIInfoManager', ctx);
+    const lord = { id: 10, familyIds: [1] };
+    const princess = { id: 7, name: '姫', birthYear: 1540, status: 'unmarried', familyIds: [1], currentClanId: 1 };
+    const clan = { id: 1, leaderId: 10, name: '自家', princessIds: [7] };
+    const marriage = [];
+    const game = { phase: 'title', year: 1560, playerClanId: 1,
+        getRelation: () => ({ sentiment: 80, status: '同盟' }),
+        kunishuSystem: { getKunishu: () => ({ getRelation: () => 70 }) },
+        getClan: id => id === 1 ? clan : null,
+        getClanDaimyo: () => lord, getClanBushos: () => [],
+        getBusho: id => id === 10 ? lord : null,
+        getPrincess: id => id === 7 ? princess : undefined,
+        commandSystem: { handleBushoSelection: (...args) => marriage.push(args) } };
+    const info = new Info({}, game);
+    let rendered;
+    info._renderListModal = config => { rendered = config; };
+    info.updateCommonConfirmBtn = () => {};
+    info._renderCurrentModal = function() {
+        const { pageType, args, scrollPos } = this.currentModalInfo;
+        if (pageType === 'force_selector') this._renderForceSelector(...args, scrollPos);
+        else if (pageType === 'princess_list') this._renderPrincessList(...args, scrollPos);
+    };
+    const daimyo = { id: 2, name: '同盟家', leaderName: '城主', soldiers: 500 };
+    const kunishu = { id: 3, name: '諸勢力', leaderName: '頭領', soldiers: 300, isKunishu: true };
+    const forces = [daimyo, { castle: { id: 4 }, force: kunishu }];
+    const selected = [];
+    const choose = force => { assert.strictEqual(info.currentModalInfo, null); selected.push(force); };
+    info.showForceSelector(forces, choose, () => {});
+    rendered.onConfirm();
+    assert.strictEqual(selected.length, 0);
+    info.commonSelectedIds = [0]; rendered.onConfirm();
+    assert.strictEqual(selected[0], daimyo);
+    info.showForceSelector(forces, choose, () => {});
+    info.commonSelectedIds = [1]; rendered.onConfirm();
+    assert.strictEqual(selected[1], kunishu);
+    info.showForceSelector(forces, choose, () => {});
+    info.closeCommonModal();
+    assert.strictEqual(selected.length, 2);
+    info.showPrincessSelector(20, 10);
+    assert.strictEqual(rendered.items.length, 1);
+    info.commonSelectedIds = [7];
+    rendered.onSortClick('name');
+    assert.strictEqual(rendered.items[0].itemClass, 'selected');
+    rendered.onConfirm();
+    assert.strictEqual(marriage.length, 1);
+    assert.strictEqual(marriage[0][0], 'marriage_princess');
+    assert.deepStrictEqual(Array.from(marriage[0][1]), [7]);
+    assert.strictEqual(marriage[0][2], 20);
+    assert.strictEqual(marriage[0][3].doerId, 10);
+    info.closeCommonModal();
+    for (const key of ['currentForces', 'selectedForceIndex', 'selectedPrincessId']) {
+        assert.ok(!Object.prototype.hasOwnProperty.call(info, key), `不要な管理項目 ${key} を生成しない`);
+    }
+});
+
 test('武将・拠点一覧の候補キャッシュ破棄を各一窓口に集約し履歴復元の境界を維持する', () => {
     const ctx = createContext({ document: { getElementById: () => null },
         requestAnimationFrame: () => 0,
@@ -14586,7 +14707,8 @@ test('高頻度の候補探索は同値な所有集合を1回だけ共用し、�
     assert.ok(!block.includes('const myCastles = this.game.castles.filter(myC => Number(myC.ownerClan) === playerClanId);'));
 
     const kyoten = read('js/ui_info_kyoten.js');
-    const selectStart = kyoten.indexOf('// ★選択モード（国主任命）');
+    const selectStart = kyoten.indexOf('if (isSelectMode && selectData) {', kyoten.indexOf('_renderKyotenList(clanId, isSelectMode = false'));
+    assert.ok(selectStart >= 0);
     const selectBlock = kyoten.slice(selectStart, selectStart + 1800);
     assert.ok(selectBlock.includes('CAN_EXECUTE_RULES.legionCastleCandidatePredicate(this.game)'));
     assert.ok(!selectBlock.includes('this.game.bushos.forEach(b =>'), '国主在城地を全武将から独自集計しない');
