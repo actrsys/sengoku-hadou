@@ -5451,7 +5451,13 @@ test('SelectorModalView がガワ・戻る・決定状態を一元初期化す�
     assert.strictEqual(backed, 1);
     assert.strictEqual(confirmed, 1);
 
+    confirm.disabled = true;
+    confirm.style.opacity = '0.5';
+    confirm.style.cursor = 'not-allowed';
     view.open({ title: '拠点情報', backLabel: '閉じる', onBack: () => backed++ });
+    assert.strictEqual(confirm.disabled, false);
+    assert.strictEqual(confirm.style.opacity, '');
+    assert.strictEqual(confirm.style.cursor, '');
     assert.strictEqual(tabs.classList.contains('hidden'), true);
     assert.strictEqual(confirm.classList.contains('hidden'), true);
     assert.strictEqual(confirm.onclick, null);
@@ -11114,7 +11120,7 @@ test('戦争準備の選択は非会話画面へ進む前に確認ダイアロ�
     const field = read('js/field_war.js');
     const war = read('js/war.js');
 
-    const cleanupStart = ui.indexOf('const cleanupAndNext = (callback, closeBeforeAction = false)');
+    const cleanupStart = ui.indexOf('const cleanupAndNext = (callback, closeBeforeAction = false');
     const cleanupEnd = ui.indexOf('// ★修正：okBtnが見つからなくても', cleanupStart);
     const cleanupBlock = ui.slice(cleanupStart, cleanupEnd);
     assert.ok(cleanupStart >= 0, '非会話遷移用の明示的な即時close指定を持つ');
@@ -13750,7 +13756,8 @@ test('旧端末安全モードの共通一覧は件数にかかわらず最初�
     const fitBlock = selector.slice(fitStart, fitEnd);
     assert.ok(!fitBlock.includes('getBoundingClientRect()'), '固定論理画面の一覧行数計算へ物理transform後の寸法を混ぜない');
     assert.ok(info.includes('this.selectorView.measureLogicalListRowStep(listContainer)'));
-    assert.ok(selector.includes("listContainer.dataset.selectorVisibleItemRows = String(itemRows)"));
+    assert.ok(fitBlock.includes("this.resetListRowFit(listContainer)"));
+    assert.ok(!selector.includes("selectorVisibleItemRows"), "未使用の行数属性を保持しない");
     assert.ok(css.includes('#selector-list.selector-row-fitted'));
     assert.ok(css.includes('--selector-list-row-height'));
     assert.ok(!info.includes('LOW_MEMORY_PAGING_THRESHOLD'));
@@ -37193,7 +37200,8 @@ test('謀反結果など終端メッセージは背景の2フレーム描画後�
         + source.slice(startCover, endCover) + '\n' + source.slice(startDialog, endDialog)
         + '\n} this.TestUI = TestUI;', ctx);
     const ui = new ctx.TestUI();
-    ui.dialogQueue = [{ msg: '謀反の決着', isConfirm: false, onOk() {}, autoCloseTime: 0, customOpts: null,
+    let accepted = 0;
+    ui.dialogQueue = [{ msg: '謀反の決着', isConfirm: false, onOk() { accepted++; }, autoCloseTime: 0, customOpts: null,
         faceLoadPromise: Promise.resolve({ leftImg: null, rightImg: null }) }];
     ui.game = { isWatchMode: false };
     ui._renderPlainMessage = () => {};
@@ -37202,7 +37210,11 @@ test('謀反結果など終端メッセージは背景の2フレーム描画後�
     await ui.processDialogQueue();
     assert.strictEqual(modal.classList.contains('hidden'), false, 'メッセージを表示');
     assert.strictEqual(footer.children.length, 1);
+    assert.strictEqual(footer.inert, false, '新しい会話は入力可能');
     footer.children[0].onclick({ stopPropagation() {} });
+    assert.strictEqual(footer.inert, true, '終了待ちの旧会話はキー入力も遮断');
+    footer.children[0].onclick({ stopPropagation() {} });
+    assert.strictEqual(accepted, 1, 'フォーカスが残る再入力も一度だけ確定');
     await Promise.resolve(); await Promise.resolve();
     assert.ok(timers.length > 0);
     timers.shift()(); // handoff終了猶予が尽きた
@@ -37224,6 +37236,7 @@ test('謀反結果など終端メッセージは背景の2フレーム描画後�
     ui.dialogQueue.push({ msg: '次の報告', isConfirm: false, onOk() {}, autoCloseTime: 0,
         customOpts: null, faceLoadPromise: Promise.resolve({ leftImg: null, rightImg: null }) });
     await ui.processDialogQueue();
+    assert.strictEqual(footer.inert, false, '次の会話への入力を復帰');
     frames.shift()(); await Promise.resolve(); await Promise.resolve();
     assert.strictEqual(modal.classList.contains('hidden'), false, '旧会話の予約閉鎖は再利用中のDOMを隠さない');
 });
@@ -46494,7 +46507,7 @@ test('r933 強制画面リセットは会話の旧ボタン・顔画像DOMと入
     const oldWar = { id: 91, actors: Array(100).fill('旧戦争') };
     const oldButton = { onclick() { return oldWar; } };
     const footer = {
-        children: [oldButton], style: { pointerEvents: 'none' },
+        children: [oldButton], style: {}, inert: true,
         replaceChildren(...children) { this.children = children; }
     };
     const content = {style:{cursor:'pointer'}, removeEventListener() {}};
@@ -46525,7 +46538,7 @@ test('r933 強制画面リセットは会話の旧ボタン・顔画像DOMと入
     assert.strictEqual(footer.children.length, 0, '旧会話を参照する選択ボタンDOMを解放');
     assert.strictEqual(leftFace.children.length, 0, '旧話者の顔画像DOMを解放');
     assert.strictEqual(rightFace.children.length, 0, '旧話者の顔画像DOMを解放');
-    assert.strictEqual(footer.style.pointerEvents, '', '入力遮断を次の会話へ持ち越さない');
+    assert.strictEqual(footer.inert, false, '入力遮断を次の会話へ持ち越さない');
     assert.strictEqual(dialogModal.style.cursor, '', '会話固有のカーソルを解除');
     assert.strictEqual(content.style.cursor, '', '内容枠のカーソルを解除');
     assert.strictEqual(ui._currentEventClickHandler, null, '旧画面イベントも解放');
@@ -49750,6 +49763,33 @@ test('援軍の積雪は候補元・攻守の対象国を区別し、支配と�
         ctl.handleBushoSelectionForDefSelfReinf(4,[104],defender,()=>{});
         assert.strictEqual(warnings,helperSnow||defenderSnow?1:0);
         assert.strictEqual(quantities,helperSnow||defenderSnow?0:1);
+    }
+});
+
+// 通常・単独操作の共通ボタンは会話の準備・表示・閉鎖待ち中に背面入力を受け付けない。
+test('コマンドメニューの共通ボタンは会話中の背面入力を遮断し閉鎖後に復帰する', () => {
+    let visible = false;
+    const area = { appendChild(node) { this.button = node; } };
+    const ctx = createContext({ document: { createElement: () => ({}),
+        getElementById: id => id === 'dialog-modal' ? { classList: { contains: () => !visible } } : null } });
+    loadScript(ctx, 'js/ui.js');
+    const UI = vm.runInContext('UIManager', ctx);
+    for (const standardInput of [true, false]) {
+        const ui = Object.create(UI.prototype);
+        let action = 0, redraw = 0, checks = 0;
+        ui._canRenderCommandMenuForCurrentCastle = () => { checks++; return true; };
+        ui.cancelMapSelection = () => { redraw++; };
+        ui._appendCommandMenuButton(area, '命令終了', 'finish', () => { action++; }, false, standardInput);
+        ui.isDialogShowing = true;
+        area.button.onclick();
+        visible = true;
+        area.button.onclick();
+        ui.isDialogShowing = false;
+        area.button.onclick();
+        assert.deepStrictEqual([action, redraw, checks], [0, 0, 0]);
+        visible = false;
+        area.button.onclick();
+        assert.deepStrictEqual([action, redraw, checks], [1, Number(standardInput), Number(standardInput)]);
     }
 });
 

@@ -1368,7 +1368,7 @@ class UIManager {
         if (modal) {
             // 静的な配置はCSSクラスを正本とする。前回入力停止用の動的状態だけ戻す。
             const resetFooter = modal.querySelector('.modal-footer');
-            if (resetFooter) resetFooter.style.pointerEvents = '';
+            if (resetFooter) resetFooter.inert = false;
         }
 
         const setFaceAndName = (faceEl, nameEl, faceIcon, nameText, preparedImg) => {
@@ -1417,7 +1417,11 @@ class UIManager {
         
         let autoCloseTimer = null;
 
-        const cleanupAndNext = (callback, closeBeforeAction = false) => {
+        const cleanupAndNext = (callback, closeBeforeAction = false, sound = null) => {
+            // 入力済みの旧フッターは、フォーカスが残っていても処理を繰り返さない。
+            if (footer?.inert) return;
+            if (footer) footer.inert = true;
+            if (sound && window.AudioManager) window.AudioManager.playSE(sound);
             if (autoCloseTimer) {
                 clearTimeout(autoCloseTimer);
                 if (this._dialogAutoCloseTimer === autoCloseTimer) this._dialogAutoCloseTimer = null;
@@ -1429,9 +1433,6 @@ class UIManager {
             // 以前は選択肢だけ即 closeCompletely() していたため、分岐のたびに高確率で1フレーム以上の隙間が発生していました。
             const hasQueuedChoices = dialog.isConfirm || !!(dialog.customOpts && dialog.customOpts.choices && dialog.customOpts.choices.length > 0);
 
-            // 連打防止。見た目の配置は変えず、入力だけ止めます。
-            const currentFooter = modal.querySelector('.modal-footer');
-            if (currentFooter) currentFooter.style.pointerEvents = 'none';
             modal.removeEventListener('click', this._currentEventClickHandler);
             modal.style.cursor = '';
             const currentContent = modal.querySelector('.modal-content');
@@ -1567,18 +1568,7 @@ class UIManager {
             if (e.target.closest('button')) return;
             // ★変更：外側（黒背景）をクリックした時も進めるように、ガードを削除しました！
             e.stopPropagation();
-            if (window.AudioManager) window.AudioManager.playSE('choice.ogg');
-            
-            // 一度進めたら、連続で押されないようにクリック機能を外しておきます
-            modal.removeEventListener('click', this._currentEventClickHandler);
-            modal.style.cursor = '';
-            if (modalContent) {
-                modalContent.removeEventListener('click', this._currentEventClickHandler);
-                modalContent.style.cursor = '';
-            }
-            
-            // 擬似的に「決定」の動作をさせます（引数なしのonOkを呼び出します）
-            cleanupAndNext(dialog.onOk, dialog.customOpts?.closeBeforeOk === true);
+            cleanupAndNext(dialog.onOk, dialog.customOpts?.closeBeforeOk === true, 'choice.ogg');
         };
 
         const isEventMode = dialog.customOpts && dialog.customOpts.isEvent;
@@ -1638,12 +1628,10 @@ class UIManager {
                     btn.onclick = (e) => {
                         e.stopPropagation();
                         // event-dialog-modal は共通button監視の対象外なので、ここだけローカルで1回鳴らす。
-                        if (modal.classList.contains('event-dialog-modal') && window.AudioManager) {
-                            if (choice.label === "戻る" || choice.label === "いいえ") window.AudioManager.playSE('cancel.ogg');
-                            else window.AudioManager.playSE('decision.ogg');
-                        }
+                        const sound = modal.classList.contains('event-dialog-modal')
+                            ? (choice.label === "戻る" || choice.label === "いいえ" ? 'cancel.ogg' : 'decision.ogg') : null;
                         // ★Round19：ここで選択肢用レイアウトを外すと、次の会話まで一瞬配置が跳ねるため維持します。
-                        cleanupAndNext(choice.onClick, choice.closeBeforeAction === true);
+                        cleanupAndNext(choice.onClick, choice.closeBeforeAction === true, sound);
                     };
                     footer.appendChild(btn);
                 });
@@ -1658,10 +1646,8 @@ class UIManager {
                     okB.textContent = dialog.customOpts?.okText || 'はい';
                     okB.onclick = (e) => {
                         e.stopPropagation();
-                        if (modal.classList.contains('event-dialog-modal') && window.AudioManager) {
-                            window.AudioManager.playSE('decision.ogg');
-                        }
-                        cleanupAndNext(dialog.onOk, dialog.customOpts?.closeBeforeOk === true);
+                        cleanupAndNext(dialog.onOk, dialog.customOpts?.closeBeforeOk === true,
+                            modal.classList.contains('event-dialog-modal') ? 'decision.ogg' : null);
                     };
                     footer.appendChild(okB);
 
@@ -1678,10 +1664,8 @@ class UIManager {
                     }
                     canB.onclick = (e) => {
                         e.stopPropagation();
-                        if (modal.classList.contains('event-dialog-modal') && window.AudioManager) {
-                            window.AudioManager.playSE('cancel.ogg');
-                        }
-                        cleanupAndNext(dialog.onCancel, dialog.customOpts?.closeBeforeCancel === true);
+                        cleanupAndNext(dialog.onCancel, dialog.customOpts?.closeBeforeCancel === true,
+                            modal.classList.contains('event-dialog-modal') ? 'cancel.ogg' : null);
                     };
                     footer.appendChild(canB);
                 } else if (!isBottomMessage) {
@@ -2498,7 +2482,7 @@ class UIManager {
             const footer = dialogModal.querySelector('.modal-footer');
             if (footer) {
                 footer.replaceChildren();
-                footer.style.pointerEvents = '';
+                footer.inert = false;
             }
             const content = dialogModal.querySelector('.modal-content');
             if (content) content.style.cursor = '';
@@ -3364,11 +3348,7 @@ class UIManager {
             if (!area) continue;
             area.innerHTML = '';
             const targetNode = area.id === 'pc-new-command-area' ? this._appendPcCommandColumn(area) : area;
-            const btn = document.createElement('button');
-            btn.className = 'cmd-btn back';
-            btn.textContent = label;
-            btn.onclick = onClick;
-            targetNode.appendChild(btn);
+            this._appendCommandMenuButton(targetNode, label, 'back', onClick, false, false);
         }
     }
 
@@ -3422,9 +3402,6 @@ class UIManager {
             }
 
             if (isReinfAction) {
-                // 会話幕の背面にフォーカスが残るとEnter等で再起動できる。
-                // 表示準備中も含め、既存の会話処理中は同じ取消確認を登録しない。
-                if (this.isDialogShowing) return;
                 let confirmMessage = "援軍を要請するのをやめますか？"; // 基本はこれ
                 
                 // 自軍のデータが入っているかどうかの確認
@@ -3537,7 +3514,7 @@ class UIManager {
         });
     }
 
-    _appendCommandMenuButton(area, label, cls, onClick, isDisabled = false) {
+    _appendCommandMenuButton(area, label, cls, onClick, isDisabled = false, standardInput = true) {
         const btn = document.createElement('button');
         btn.className = `cmd-btn ${cls || ''}`;
         btn.textContent = label;
@@ -3545,7 +3522,11 @@ class UIManager {
             btn.disabled = true;
             btn.classList.add('disabled');
         }
-        btn.onclick = () => {
+        btn.onclick = (e) => {
+            // 会話の準備中・公開中・閉鎖待ちに背面ボタンをキーで再起動させない。
+            // 描画資格は変えず、ユーザー入力の入口だけで既存の会話状態を確認する。
+            if (this.isDialogShowing || document.getElementById('dialog-modal')?.classList?.contains('hidden') === false) return;
+            if (!standardInput) return onClick(e);
             if (!this._canRenderCommandMenuForCurrentCastle()) return;
             this.cancelMapSelection(true);
             onClick();
@@ -3592,11 +3573,7 @@ class UIManager {
             
             if (this.menuState === 'MAIN') {
                 this._appendCommandMenuItems(mobileArea, COMMAND_MENU_STRUCTURE, specs, menu);
-                const finishBtn = document.createElement('button');
-                finishBtn.className = `cmd-btn finish`;
-                finishBtn.textContent = "命令終了";
-                finishBtn.onclick = () => this._confirmFinishTurn();
-                mobileArea.appendChild(finishBtn);
+                this._appendCommandMenuButton(mobileArea, "命令終了", "finish", () => this._confirmFinishTurn(), false, false);
             } else {
                 let currentMenuInfo = null;
                 let parentMenuName = 'MAIN';

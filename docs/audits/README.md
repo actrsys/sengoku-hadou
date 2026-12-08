@@ -1,3 +1,6 @@
+- [r1197 共通一覧の行高補正・決定ボタン初期化の一元化](./r1197_selector_modal_state_cleanup_2026-12-08.md)
+- [r1196 会話フッターの決定再入力防止・共通化](./r1196_dialog_footer_input_cleanup_2026-12-08.md)
+- [r1195 コマンドメニューの会話中背面入力遮断・共通化](./r1195_command_menu_dialog_input_cleanup_2026-12-08.md)
 - [r1194 援軍取消確認の重複登録修正](./r1194_reinforcement_cancel_dialog_reentry_2026-12-08.md)
 - [r1193 援軍地図選択開始処理の共通化](./r1193_reinforcement_map_selector_cleanup_2026-12-08.md)
 - [r1192 通常コマンドメニュー項目の描画共通化](./r1192_command_menu_item_cleanup_2026-12-08.md)

@@ -30,9 +30,7 @@ class SelectorModalView {
     }
 
 
-    resetListRowFit() {
-        const elements = this.getElements();
-        const listContainer = elements && elements.listContainer;
+    resetListRowFit(listContainer = this.getElements()?.listContainer) {
         if (!listContainer) return;
         listContainer.classList.remove('selector-row-fitted');
         if (listContainer.style && typeof listContainer.style.removeProperty === 'function') {
@@ -40,7 +38,6 @@ class SelectorModalView {
         } else if (listContainer.style) {
             listContainer.style['--selector-list-row-height'] = '';
         }
-        delete listContainer.dataset.selectorVisibleItemRows;
     }
 
     _getLogicalElementHeight(element) {
@@ -83,12 +80,7 @@ class SelectorModalView {
         if (!sample) return null;
 
         // 前回の補正値が残っている場合は一度外し、元のCSS行高を実測する。
-        listContainer.classList.remove('selector-row-fitted');
-        if (listContainer.style && typeof listContainer.style.removeProperty === 'function') {
-            listContainer.style.removeProperty('--selector-list-row-height');
-        } else if (listContainer.style) {
-            listContainer.style['--selector-list-row-height'] = '';
-        }
+        this.resetListRowFit(listContainer);
 
         const header = innerWrapper.querySelector('.list-header');
         const nominalRowHeight = this._getLogicalElementHeight(sample);
@@ -120,7 +112,6 @@ class SelectorModalView {
             listContainer.style['--selector-list-row-height'] = `${fittedRowHeight}px`;
         }
         listContainer.classList.add('selector-row-fitted');
-        listContainer.dataset.selectorVisibleItemRows = String(itemRows);
 
         return {
             itemRows,
@@ -178,7 +169,7 @@ class SelectorModalView {
         const { modal, titleEl, contextEl, tabsEl, pagerEl, confirmBtn, assistBtn, backBtn } = elements;
         if (this.ui && typeof this.ui.prepareCoveredViewForOpen === 'function') this.ui.prepareCoveredViewForOpen(modal);
         else modal.classList.remove('hidden');
-        this.resetListRowFit();
+        this.resetListRowFit(elements.listContainer);
 
         if (titleEl) titleEl.textContent = title;
 
@@ -220,14 +211,7 @@ class SelectorModalView {
                 this.setConfirmEnabled(!confirmDisabled);
             } else {
                 confirmBtn.classList.add('hidden');
-                confirmBtn.disabled = false;
-                if (confirmBtn.style && typeof confirmBtn.style.removeProperty === 'function') {
-                    confirmBtn.style.removeProperty('opacity');
-                    confirmBtn.style.removeProperty('cursor');
-                } else if (confirmBtn.style) {
-                    confirmBtn.style.opacity = '';
-                    confirmBtn.style.cursor = '';
-                }
+                this.setConfirmEnabled(true);
                 confirmBtn.onclick = null;
             }
         }
@@ -261,7 +245,7 @@ class SelectorModalView {
         if (!elements || !elements.listContainer) return;
 
         const { listContainer, pagerEl } = elements;
-        this.resetListRowFit();
+        this.resetListRowFit(listContainer);
         if (listContainer.customScrollbar) listContainer.customScrollbar.cancelDrag();
         if (listContainer._listRenderCleanup) listContainer._listRenderCleanup();
 
