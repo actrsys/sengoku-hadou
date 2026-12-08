@@ -239,15 +239,8 @@ Object.assign(UIInfoManager.prototype, {
     // ==========================================
     // ★ここから追加：拠点一覧の魔法です！
     // ==========================================
-    showKyotenList(clanId = null, isDirect = false) {
-        if (isDirect) {
-            this.closeCommonModal(); 
-        }
-        this.kyotenSavedCastles = null;
-        this.kyotenSavedSortedCastles = null;
-        this.kyotenCastleBushoStatsMap = null;
-        this.kyotenLastSortStateKey = null;
-        this.kyotenLastScope = null;
+    showKyotenList(clanId = null) {
+        this._resetKyotenListCache();
         this.pushModal('kyoten_list', [clanId, false, null]); // ★選択モードではない、という合図を渡します
     },
     
@@ -596,11 +589,7 @@ Object.assign(UIInfoManager.prototype, {
     },
 
     showAppointLegionCastleSelector(bushoId, legionNo) {
-        this.kyotenSavedCastles = null;
-        this.kyotenSavedSortedCastles = null;
-        this.kyotenCastleBushoStatsMap = null;
-        this.kyotenLastSortStateKey = null;
-        this.kyotenLastScope = null;
+        this._resetKyotenListCache();
         // 親の武将選択と選択状態を履歴へ預け、拠点一覧を子画面として開きます。
         this.pushSelectionModal('kyoten_list', [this.game.playerClanId, true, { bushoId: bushoId, legionNo: legionNo }]);
     },
@@ -612,7 +601,6 @@ Object.assign(UIInfoManager.prototype, {
         this.closeCommonModal();
         const legion = this.game.getLegionByClanNo(this.game.playerClanId, legionNo);
         if (!legion || Number(legion.commanderId) <= 0) return;
-        this.allotFiefSavedState = false;
         // 画面を再描画しても最初に選んだ国主を保持し、後任への操作持越しを防ぐ。
         this.pushModal('allot_fief', [legionNo, legion, Number(legion.commanderId)]);
     },

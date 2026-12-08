@@ -240,14 +240,20 @@ class SelectorModalView {
         return elements;
     }
 
-    releaseListContent({ resetScroll = true } = {}) {
+    // 描画予約とドラッグを止めるだけの窓口。背景復帰待ちの旧DOMはここでは消さない。
+    stopListRendering(listContainer = (this.ui && this.ui.selectorList) || document.getElementById('selector-list')) {
+        if (!listContainer) return;
+        if (listContainer.customScrollbar) listContainer.customScrollbar.cancelDrag();
+        if (listContainer._listRenderCleanup) listContainer._listRenderCleanup();
+    }
+
+    releaseListContent() {
         const elements = this.getElements();
         if (!elements || !elements.listContainer) return;
 
         const { listContainer, pagerEl } = elements;
         this.resetListRowFit(listContainer);
-        if (listContainer.customScrollbar) listContainer.customScrollbar.cancelDrag();
-        if (listContainer._listRenderCleanup) listContainer._listRenderCleanup();
+        this.stopListRendering(listContainer);
 
         // 旧一覧の画像decode領域とDOMを、次画面のHTMLを組み立てる前に解放できる共通窓口。
         // innerHTML置換だけだとブラウザ実装によっては新旧DOMが一時的に重なるため、
@@ -256,7 +262,7 @@ class SelectorModalView {
         for (let i = 0; i < images.length; i++) images[i].removeAttribute('src');
         listContainer.innerHTML = '';
         if (pagerEl) { pagerEl.innerHTML = ''; pagerEl.classList.add('hidden'); }
-        if (resetScroll) listContainer.scrollTop = 0;
+        listContainer.scrollTop = 0;
     }
 
     close(options = {}) {
@@ -269,7 +275,7 @@ class SelectorModalView {
         // 非表示だけでは仮想スクロールや画像DOMが古いデータを保持するため、
         // 最終的に閉じる時に内容と操作ハンドラを解放します。通常の閉鎖では背景の
         // 復帰が描画され、外枠が隠れた後にここへ来るため、空の枠を見せません。
-        this.releaseListContent({ resetScroll: true });
+        this.releaseListContent();
         if (contextEl) contextEl.innerHTML = '';
         if (tabsEl) tabsEl.innerHTML = '';
         if (confirmBtn) confirmBtn.onclick = null;

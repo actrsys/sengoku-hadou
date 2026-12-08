@@ -722,27 +722,21 @@ Object.assign(UIInfoManager.prototype, {
             };
         }
         
-        // 新しく武将一覧を開く入口では、前回の表示状態を引き継がず必ず基本・自家範囲から始めます。
-        // 詳細画面や多段選択から「戻る」場合は modalHistory に保存した親状態を復元します。
-        this.bushoCurrentTab = 'stats';
-        this.bushoCurrentScope = 'clan';
+        const isViewMode = actionType === 'view_only' || actionType === 'all_busho_list';
+        if (!isViewMode && !preserveModalHistory) {
+            // 履歴ごと閉じる場合は、共通終了処理が表示状態・全キャッシュを初期化する。
+            this.closeCommonModal();
+        } else {
+            // 履歴を残す新規一覧だけ、武将一覧固有の状態を初期化する。
+            // 詳細画面や多段選択から「戻る」場合は modalHistory の親状態を復元する。
+            this._applyBushoListViewState();
+            this._resetBushoListCache();
+            this._invalidateListItemsCache('busho');
+        }
 
-        // ★修正：新しく武将一覧を開くときは、以前開いたリストの記憶（キャッシュ）を消してリセットします
-        this.bushoCurrentSortKey = null;
-        this.bushoIsSortAsc = false;
-        this.bushoSavedBushos = null;
-        this.bushoSavedSortedBushos = null;
-        this.bushoLastSortStateKey = null;
-        this.bushoLastScope = null;
-        this.bushoSavedData = null;
-        this._invalidateListItemsCache('busho'); // ★行HTMLのキャッシュも一緒に破棄します
-
-        if (actionType === 'view_only' || actionType === 'all_busho_list') {
-            this.pushModal('busho_selector', [actionType, targetId, extraData, onBack]);
-        } else if (preserveModalHistory) {
+        if (!isViewMode && preserveModalHistory) {
             this.pushSelectionModal('busho_selector', [actionType, targetId, extraData, onBack]);
         } else {
-            this.closeCommonModal(); // アクションの時は新しく開くので履歴ごとリセットします
             this.pushModal('busho_selector', [actionType, targetId, extraData, onBack]);
         }
     },
@@ -807,9 +801,6 @@ Object.assign(UIInfoManager.prototype, {
             actionType: actionType,
             isViewMode: isViewMode,
             c: c,
-            targetId: targetId,
-            extraData: extraData,
-            onBack: onBack,
             orderedSelectableIds: []
         };
         

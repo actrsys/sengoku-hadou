@@ -3476,6 +3476,7 @@ test('婚姻の多段選択は履歴と選択状態を一段ずつ保存・復�
         requestAnimationFrame: () => 0,
         SelectorModalView: class {
             constructor() {}
+            stopListRendering() {}
             close() {}
         }
     });
@@ -3546,7 +3547,7 @@ test('選択画面の標準ボタンは実際の戻り先に合わせて［戻�
     const ctx = createContext({
         document: { getElementById: () => null },
         requestAnimationFrame: () => 0,
-        SelectorModalView: class { constructor() {} close() {} releaseListContent() {} }
+        SelectorModalView: class { constructor() {} stopListRendering() {} close() {} releaseListContent() {} }
     });
     loadScript(ctx, 'js/ui_info.js');
     vm.runInContext('this.UIInfoManager = UIInfoManager;', ctx);
@@ -3554,6 +3555,7 @@ test('選択画面の標準ボタンは実際の戻り先に合わせて［戻�
         prepareCoveredViewForOpen: modal => modal.classList.remove('hidden') }, { phase: 'title' });
     let opened = null;
     manager.selectorView = {
+        stopListRendering() {},
         open(options) { opened = options; return null; },
         releaseListContent() {}
     };
@@ -3602,7 +3604,7 @@ test('武将→武将の多段選択は親のタブ・範囲・ソート状態�
     const ctx = createContext({
         document: { getElementById: () => null },
         requestAnimationFrame: () => 0,
-        SelectorModalView: class { constructor() {} close() {} }
+        SelectorModalView: class { constructor() {} stopListRendering() {} close() {} }
     });
     loadScript(ctx, 'js/ui_info.js');
     vm.runInContext('this.UIInfoManager = UIInfoManager;', ctx);
@@ -3628,7 +3630,7 @@ test('武将→武将の多段選択は親のタブ・範囲・ソート状態�
 
     const uiBusho = read('js/ui_info_busho.js');
     assert.ok(uiBusho.includes('this.currentModalInfo.bushoViewState = {'), '子武将一覧を開く前に親表示状態を保存する');
-    assert.ok(uiBusho.includes("this.bushoCurrentScope = 'clan';"), '子武将一覧は親の範囲を無意識に引き継がず新規状態から始める');
+    assert.ok(uiBusho.includes('this._applyBushoListViewState();'), '新規の子武将一覧は共通既定値を使用する');
 });
 
 test('国主任命の武将→拠点選択は共通履歴だけで一段戻る', () => {
@@ -3654,7 +3656,7 @@ test('武将選択の子数量画面は戻る時に親一覧状態をそのま�
     const ctx = createContext({
         document: { getElementById: () => null },
         requestAnimationFrame: () => 0,
-        SelectorModalView: class { constructor() {} close() {} }
+        SelectorModalView: class { constructor() {} stopListRendering() {} close() {} }
     });
     loadScript(ctx, 'js/ui_info.js');
     vm.runInContext('this.UIInfoManager = UIInfoManager;', ctx);
@@ -3665,7 +3667,7 @@ test('武将選択の子数量画面は戻る時に親一覧状態をそのま�
         add: (name) => classes.add(name),
         remove: (name) => classes.delete(name)
     }};
-    manager.selectorView = { getElements: () => ({ modal }), close() {} };
+    manager.selectorView = { getElements: () => ({ modal }), stopListRendering() {}, close() {} };
     manager.currentModalInfo = { pageType: 'busho_selector', args: ['headhunt_doer'], selectedIds: [202] };
     manager.modalHistory = [{ pageType: 'busho_selector', args: ['headhunt_target'], selectedIds: [101] }];
     manager.commonSelectedIds = [202];
@@ -11270,13 +11272,11 @@ test('UIInfoManagerの起動初期化で未定義変数を参照せず、covered
     };
     const selectorModal = { classList: new FakeClassList(['hidden']) };
     const ctx = createContext({
-        document: { getElementById: id => id === 'selector-list' ? selectorList : null },
-        SelectorModalView: class {
-            constructor() {}
-            getElements() { return { modal: selectorModal }; }
-            close() {}
-        }
+        document: { getElementById: id => id === 'selector-list' ? selectorList : null }
     });
+    loadScript(ctx, 'js/selector_modal_view.js');
+    ctx.SelectorModalView.prototype.getElements = () => ({ modal: selectorModal });
+    ctx.SelectorModalView.prototype.close = () => {};
     loadScript(ctx, 'js/ui_info.js');
     vm.runInContext('this.UIInfoManager = UIInfoManager;', ctx);
     const ui = { resumeBackgroundUpdates() {} };
@@ -13781,13 +13781,20 @@ test('旧端末安全モードの共通一覧は件数にかかわらず最初�
     assert.ok(!info.includes('LOW_MEMORY_PAGING_THRESHOLD'));
     assert.ok(info.includes('window.__mobileLowMemoryMode'));
     assert.ok(info.includes("document.body.classList.contains('is-touch-input')"));
-    assert.ok(info.includes('&& totalItems > 0);'));
+    assert.ok(info.indexOf('if (totalItems === 0) {', info.indexOf('_renderListModal(config) {')) < info.indexOf('const useLowMemoryPaging'), '空一覧は方式決定前に終了する');
+    assert.ok(!info.includes('&& totalItems > 0);'), '空一覧の早期終了後に件数を再判定しない');
     assert.ok(info.includes("listContainer.classList.add('low-memory-paged-list')"));
     assert.ok(info.includes('data-action-index'));
     // 描画方式ごとに見出し・補完行のテンプレートを複製しない。
     const renderListBlock = info.slice(info.indexOf('    _renderListModal(config) {'));
     assert.strictEqual((renderListBlock.match(/config\.headers\.map\(h => h\.trim\(\)/g) || []).length, 1);
     assert.strictEqual((renderListBlock.match(/is-static is-placeholder-row/g) || []).length, 1);
+    assert.strictEqual((renderListBlock.match(/class="list-inner-wrapper\$\{wrapperClass\}/g) || []).length, 1, '一覧外枠のHTML正本を共用する');
+    assert.strictEqual((renderListBlock.match(/buildItemHtml\(getItemAt\(i\), i\)/g) || []).length, 1, '表示範囲の行生成を描画方式ごとに複製しない');
+    assert.strictEqual((renderListBlock.match(/this\.selectorView\.fitListViewportToWholeRows\(\{ minItemRows: 1 \}\)/g) || []).length, 1, '全方式で行高補正の正本を共用する');
+    assert.strictEqual((renderListBlock.match(/this\.ui\.updateCustomScrollbars\(listContainer\)/g) || []).length, 1, 'スクロールバー更新先を共用する');
+    assert.strictEqual((renderListBlock.match(/scheduleListTimeout\(updateListScrollbars, 10\)/g) || []).length, 2, '通常一覧の初回・分割追加の遅延を維持する');
+    assert.ok(renderListBlock.includes('scheduleListFrame(updateListScrollbars);'), '仮想一覧のフレーム予約を維持する');
     // ソート可否の既存契約を使い、呼出側にはレイアウト固有クラスだけを残す。
     assert.strictEqual((renderListBlock.match(/' sortable-header'/g) || []).length, 1);
     for (const source of [info, read('js/ui_info_busho.js'), read('js/ui_info_kyoten.js')]) {
@@ -13879,21 +13886,24 @@ test('共通一覧は詳細遷移・終了時に仮想スクロールの参照�
     const stopBlock = info.slice(stopStart, stopStart + 1000);
     assert.ok(stopStart >= 0);
     assert.ok(stopBlock.includes('this._currentListRenderId = (this._currentListRenderId || 0) + 1;'));
-    assert.ok(stopBlock.includes('listContainer._listRenderCleanup();'));
+    assert.ok(stopBlock.includes('this.selectorView.stopListRendering();'));
+    assert.ok(!info.includes('listContainer.customScrollbar.cancelDrag()') && !info.includes('listContainer._listRenderCleanup();'));
+    assert.strictEqual((selector.match(/listContainer\.customScrollbar\.cancelDrag\(\)/g) || []).length, 1);
+    assert.strictEqual((selector.match(/listContainer\._listRenderCleanup\(\)/g) || []).length, 1);
     assert.ok(info.includes("listContainer.removeEventListener('scroll', scrollHandler)"));
     assert.ok(!info.includes('_virtualScrollHandler') && !selector.includes('_virtualScrollHandler'));
     const shellStart = info.indexOf('_openInfoShell(');
     const shellBlock = info.slice(shellStart, shellStart + 1100);
     assert.ok(shellBlock.includes('this._stopActiveListRendering();'));
-    assert.ok(shellBlock.includes('this.selectorView.releaseListContent({ resetScroll: true });'));
+    assert.ok(shellBlock.includes('this.selectorView.releaseListContent();'));
     const releaseStart = selector.indexOf('releaseListContent(');
     const releaseBlock = selector.slice(releaseStart, releaseStart + 1800);
-    assert.ok(releaseBlock.includes('listContainer._listRenderCleanup();'));
+    assert.ok(releaseBlock.includes('this.stopListRendering(listContainer);'));
     assert.ok(releaseBlock.includes("images[i].removeAttribute('src')"));
     assert.ok(releaseBlock.includes("listContainer.innerHTML = '';"));
     const closeStart = selector.indexOf('close(options = {}) {');
     const closeBlock = selector.slice(closeStart, closeStart + 1000);
-    assert.ok(closeBlock.includes('this.releaseListContent({ resetScroll: true });'));
+    assert.ok(closeBlock.includes('this.releaseListContent();'));
 });
 
 test('共通一覧の行クリックは古いWebView非対応のProxyを使わない', () => {
@@ -14077,10 +14087,198 @@ test('拠点一覧は既存ID索引を再利用し人数俸禄集計をタブ切
     assert.ok(!block.includes('bushoMap.get('), '削除済みのローカルbushoMap参照を残さない');
     assert.ok(!block.includes('provinceMap.get('), '削除済みのローカルprovinceMap参照を残さない');
     const opener = kyoten.slice(kyoten.indexOf('showKyotenList('), kyoten.indexOf('_renderKyotenList('));
-    assert.ok(opener.includes('this.kyotenCastleBushoStatsMap = null;'));
+    assert.ok(opener.includes('this._resetKyotenListCache();'));
     const selectAt = kyoten.indexOf('showAppointLegionCastleSelector(');
     const selectBlock = kyoten.slice(selectAt, selectAt + 800);
-    assert.ok(selectBlock.includes('this.kyotenCastleBushoStatsMap = null;'));
+    assert.ok(selectBlock.includes('this._resetKyotenListCache();'));
+});
+
+test('武将・拠点一覧の候補キャッシュ破棄を各一窓口に集約し履歴復元の境界を維持する', () => {
+    const ctx = createContext({ document: { getElementById: () => null },
+        requestAnimationFrame: () => 0,
+        SelectorModalView: class { stopListRendering() {} close() {} } });
+    loadScript(ctx, 'js/ui_info.js');
+    loadScript(ctx, 'js/ui_info_busho.js');
+    loadScript(ctx, 'js/ui_info_kyoten.js');
+    const Info = vm.runInContext('UIInfoManager', ctx);
+    const info = new Info({}, { phase: 'title', playerClanId: 1 });
+    info._renderCurrentModal = () => {};
+    const busho = ['bushoSavedBushos','bushoSavedSortedBushos','bushoLastSortStateKey','bushoLastScope','bushoSavedData'];
+    const kyoten = ['kyotenSavedCastles','kyotenSavedSortedCastles','kyotenCastleBushoStatsMap','kyotenLastSortStateKey','kyotenLastScope'];
+    const sentinel = {};
+    const seed = () => { for (const k of [...busho, ...kyoten]) info[k] = sentinel; info._listItemsCache = { busho: sentinel, kyoten: sentinel, other: sentinel }; };
+    const check = (keys, value) => keys.forEach(k => assert.strictEqual(info[k], value, k));
+    seed();
+    info.openBushoSelector('view_only');
+    check(busho, null); check(kyoten, sentinel);
+    assert.ok(!('busho' in info._listItemsCache));
+    assert.strictEqual(info._listItemsCache.kyoten, sentinel);
+    seed();
+    info.pushModal('busho_detail', [1]);
+    info.popModal();
+    check(busho, sentinel); check(kyoten, sentinel);
+    info.bushoCurrentTab = 'skill';
+    info.bushoCurrentScope = 'all';
+    info.bushoCurrentSortKey = 'name';
+    info.bushoIsSortAsc = true;
+    info.commonSelectedIds = [7];
+    info.openBushoSelector('headhunt_doer', null, { preserveModalHistory:true });
+    seed();
+    info.popModal();
+    check(busho, null); check(kyoten, sentinel);
+    assert.deepStrictEqual(Array.from(info.commonSelectedIds), [7]);
+    assert.strictEqual(info.bushoCurrentTab, 'skill');
+    assert.strictEqual(info.bushoCurrentScope, 'all');
+    assert.strictEqual(info.bushoCurrentSortKey, 'name');
+    assert.strictEqual(info.bushoIsSortAsc, true);
+    seed();
+    info.showKyotenList();
+    check(kyoten, null); check(busho, sentinel);
+    seed();
+    info.showAppointLegionCastleSelector(7, 1);
+    check(kyoten, null); check(busho, sentinel);
+    seed();
+    info.closeCommonModal();
+    check(kyoten, null); check(busho, null);
+    assert.strictEqual(Object.keys(info._listItemsCache).length, 0);
+    const sources = ['js/ui_info.js','js/ui_info_busho.js','js/ui_info_kyoten.js'].map(read).join('\n');
+    for (const keys of [busho,kyoten]) {
+        // 全項目をまとめて破棄する旧ブロックを復活させない。部分無効化は別の寿命なので許容する。
+        const block = keys.map(k => `this.${k} = null;`).join('\n        ');
+        assert.strictEqual(sources.split(block).length - 1, 1);
+    }
+});
+
+test('武将一覧の操作用コンテキストは完全閉鎖・新規開始・親復元で破棄し、詳細往復用候補は維持する', () => {
+    const ctx = createContext({ document: { getElementById: () => null },
+        requestAnimationFrame: () => 0,
+        SelectorModalView: class { stopListRendering() {} close() {} } });
+    loadScript(ctx, 'js/ui_info.js');
+    loadScript(ctx, 'js/ui_info_busho.js');
+    const Info = vm.runInContext('UIInfoManager', ctx);
+    const info = new Info({}, { phase: 'title', playerClanId: 1 });
+    const sentinel = { orderedSelectableIds: [1, 2], c: {} };
+    info._renderCurrentModal = () => {};
+    info.openBushoSelector('view_only');
+    info._bushoSelectorContext = sentinel;
+    info.bushoSavedData = sentinel;
+    info._releaseBushoSelectorTransientStateForDetail();
+    assert.strictEqual(info._bushoSelectorContext, null);
+    assert.strictEqual(info.bushoSavedData, sentinel);
+    info._bushoSelectorContext = sentinel;
+    info.openBushoSelector('view_only');
+    assert.strictEqual(info._bushoSelectorContext, null, '新規一覧で旧操作状態を解放する');
+    info._bushoSelectorContext = sentinel;
+    info.openBushoSelector('reward', null, { preserveModalHistory: true });
+    assert.strictEqual(info._bushoSelectorContext, null, '子一覧へ旧操作状態を持ち越さない');
+    info._bushoSelectorContext = sentinel;
+    info.popModal();
+    assert.strictEqual(info._bushoSelectorContext, null, '親復元に子一覧の操作状態を持ち越さない');
+    info._bushoSelectorContext = sentinel;
+    info.closeCommonModal();
+    assert.strictEqual(info._bushoSelectorContext, null, '完全閉鎖で旧操作状態を解放する');
+    assert.strictEqual(info.bushoSavedData, null);
+});
+
+test('武将一覧の新規開始では完全閉鎖と個別初期化を重ねず、履歴保持経路の状態を維持する', () => {
+    const ctx = createContext({ document: { getElementById: () => null },
+        requestAnimationFrame: () => 0,
+        SelectorModalView: class { stopListRendering() {} close() {} } });
+    loadScript(ctx, 'js/ui_info.js');
+    loadScript(ctx, 'js/ui_info_busho.js');
+    loadScript(ctx, 'js/ui_info_kyoten.js');
+    const Info = vm.runInContext('UIInfoManager', ctx);
+    const sentinel = {};
+    for (const [action, preserve, closes] of [
+        ['reward', false, true], ['reward', true, false],
+        ['view_only', false, false], ['view_only', true, false],
+        ['all_busho_list', false, false], ['all_busho_list', true, false]
+    ]) {
+        const info = new Info({}, { phase: 'title', playerClanId: 1 });
+        info._renderCurrentModal = () => {};
+        info.currentModalInfo = { pageType:'busho_selector', args:['view_only'], scrollPos:0 };
+        info.bushoCurrentTab = 'aptitude'; info.bushoCurrentScope = 'all';
+        info.bushoCurrentSortKey = 'name'; info.bushoIsSortAsc = true;
+        info.commonSelectedIds = [7]; info.bushoSavedData = sentinel;
+        info.kyotenSavedCastles = sentinel;
+        info._listItemsCache = { busho:sentinel, kyoten:sentinel };
+        let bushoResets = 0, kyotenResets = 0, invalidations = 0;
+        const resetBusho = info._resetBushoListCache;
+        const resetKyoten = info._resetKyotenListCache;
+        const invalidate = info._invalidateListItemsCache;
+        info._resetBushoListCache = function() { bushoResets++; return resetBusho.call(this); };
+        info._resetKyotenListCache = function() { kyotenResets++; return resetKyoten.call(this); };
+        info._invalidateListItemsCache = function(...args) { invalidations++; return invalidate.apply(this,args); };
+        info.openBushoSelector(action, null, {preserveModalHistory:preserve});
+        assert.strictEqual(bushoResets, 1, `${action}/${preserve}: 武将初期化は1回`);
+        assert.strictEqual(kyotenResets, closes ? 1 : 0);
+        assert.strictEqual(invalidations, closes ? 0 : 1);
+        assert.strictEqual(info.bushoSavedData, null);
+        assert.strictEqual(info.kyotenSavedCastles, closes ? null : sentinel);
+        assert.ok(!('busho' in info._listItemsCache));
+        assert.strictEqual(info._listItemsCache.kyoten, closes ? undefined : sentinel);
+        assert.strictEqual(info.bushoCurrentTab, 'stats');
+        assert.strictEqual(info.bushoCurrentScope, 'clan');
+        assert.strictEqual(info.bushoCurrentSortKey, null);
+        assert.strictEqual(info.bushoIsSortAsc, false);
+        assert.strictEqual(info.modalHistory.length, closes ? 0 : 1);
+        assert.deepStrictEqual(Array.from(info.commonSelectedIds), closes || (action === 'reward' && preserve) ? [] : [7]);
+        if (action === 'reward' && preserve) {
+            info.popModal();
+            assert.deepStrictEqual(Array.from(info.commonSelectedIds), [7]);
+            assert.strictEqual(info.bushoCurrentTab, 'aptitude');
+            assert.strictEqual(info.bushoCurrentScope, 'all');
+            assert.strictEqual(info.bushoCurrentSortKey, 'name');
+            assert.strictEqual(info.bushoIsSortAsc, true);
+        }
+    }
+    // 拠点閲覧は全実呼出が履歴保持の入口を使う。未使用の直接閉鎖引数を復活させない。
+    const kyotenSource = read('js/ui_info_kyoten.js');
+    const opener = kyotenSource.slice(kyotenSource.indexOf('showKyotenList('), kyotenSource.indexOf('_renderKyotenList('));
+    assert.ok(opener.includes('showKyotenList(clanId = null)'));
+    assert.ok(!opener.includes('closeCommonModal'));
+});
+
+test('武将一覧の既定値と親復元を共通窓口で適用し、所領分配の新規開始は一度だけ初期化する', () => {
+    const ctx = createContext({ document: { getElementById: () => null },
+        requestAnimationFrame: () => 0,
+        SelectorModalView: class { stopListRendering() {} close() {} } });
+    loadScript(ctx, 'js/ui_info.js');
+    loadScript(ctx, 'js/ui_info_busho.js');
+    loadScript(ctx, 'js/ui_info_kyoten.js');
+    const Info = vm.runInContext('UIInfoManager', ctx);
+    const seat = { commanderId: 44 };
+    const game = { phase: 'title', playerClanId: 1, getLegionByClanNo: (_, no) => no === 1 ? seat : undefined };
+    const info = new Info({}, game);
+    info._renderCurrentModal = () => {};
+    const state = () => [info.bushoCurrentTab, info.bushoCurrentScope, info.bushoCurrentSortKey, info.bushoIsSortAsc];
+    assert.deepStrictEqual(state(), ['stats', 'clan', null, false]);
+    info._applyBushoListViewState({tab:'status', scope:'all', sortKey:'name', isSortAsc:true});
+    assert.deepStrictEqual(state(), ['status', 'all', 'name', true]);
+    info.currentModalInfo = {pageType:'busho_selector', args:['view_only'], scrollPos:0};
+    info.commonSelectedIds = [7];
+    info.openBushoSelector('reward', null, {preserveModalHistory:true});
+    assert.deepStrictEqual(state(), ['stats', 'clan', null, false]);
+    info.popModal();
+    assert.deepStrictEqual(state(), ['status', 'all', 'name', true]);
+    assert.deepStrictEqual(Array.from(info.commonSelectedIds), [7]);
+    info.modalHistory = [{pageType:'busho_selector', bushoViewState:{sortKey:'age'}, selectedIds:[]}];
+    info.popModal();
+    assert.deepStrictEqual(state(), ['stats', 'clan', 'age', false]);
+    let writes = 0, saved = true;
+    Object.defineProperty(info, 'allotFiefSavedState', {get(){return saved;}, set(v){writes++; saved=v;}});
+    info.showAllotFiefModal(1);
+    assert.strictEqual(writes, 1);
+    assert.strictEqual(saved, false);
+    assert.strictEqual(info.currentModalInfo.pageType, 'allot_fief');
+    assert.strictEqual(info.currentModalInfo.args[1], seat);
+    assert.strictEqual(info.currentModalInfo.args[2], 44);
+    saved = true; writes = 0;
+    info.showAllotFiefModal(2);
+    assert.strictEqual(writes, 1);
+    assert.strictEqual(saved, false);
+    assert.strictEqual(info.currentModalInfo, null);
+    assert.deepStrictEqual(state(), ['stats', 'clan', null, false]);
 });
 
 test('勢力一覧は勢力ごとの全武将filterをやめ一度のグループ化と所有城索引を使う', () => {
@@ -15970,7 +16168,7 @@ test('スマホ武将一覧→詳細は旧一覧DOMを解放してから一度�
     const helper = info.slice(helperStart, helperEnd);
     assert.ok(helperStart >= 0);
     assert.ok(helper.indexOf('this._stopActiveListRendering();') < helper.indexOf('setTimeout(() => {'), '仮想一覧停止をyieldより先に行う');
-    assert.ok(helper.indexOf('this.selectorView.releaseListContent({ resetScroll: true });') < helper.indexOf('setTimeout(() => {'), '画像srcと一覧DOMをyieldより先に解放する');
+    assert.ok(helper.indexOf('this.selectorView.releaseListContent();') < helper.indexOf('setTimeout(() => {'), '画像srcと一覧DOMをyieldより先に解放する');
     assert.ok(helper.includes("mark('list_dom_released');"));
     assert.ok(helper.includes("mark('yield_done');"));
     assert.ok(helper.includes("mark('dom_start');"));
@@ -26025,9 +26223,11 @@ test('一覧切替と破棄では旧つまみドラッグの復帰予約を取�
                 begin(); bar.onEnd();
                 for (let i=0;i<frameCount;i++) tick();
                 if (action === '切替') {
+                    loadScript(ctx, 'js/selector_modal_view.js');
                     loadScript(ctx, 'js/ui_info.js');
                     const info = Object.create(vm.runInContext('UIInfoManager.prototype', ctx));
                     info.ui = {selectorList:list};
+                    info.selectorView = new ctx.SelectorModalView(info.ui);
                     list._listRenderCleanup = () => { assert.strictEqual(list.style.scrollSnapType, initial); };
                     info._stopActiveListRendering();
                 } else if (action === 'DOM解放') {
@@ -26036,7 +26236,9 @@ test('一覧切替と破棄では旧つまみドラッグの復帰予約を取�
                     view.getElements = () => ({listContainer:list});
                     view.resetListRowFit = () => {};
                     list.querySelectorAll = () => [];
+                    list.scrollTop = 120;
                     view.releaseListContent();
+                    assert.strictEqual(list.scrollTop, 0, 'DOM解放後は一覧位置を必ず初期化');
                 } else if (action === '破棄') {
                     bar.destroy();
                     assert.strictEqual(frames.size, 0, '破棄後の全予約');

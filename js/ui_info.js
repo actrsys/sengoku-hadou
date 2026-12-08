@@ -150,15 +150,8 @@ class UIInfoManager {
             }
         }
         // 武将一覧などで使う状態のリセット
-        this.bushoCurrentTab = 'stats';
-        this.bushoCurrentScope = 'clan';
-        this.bushoCurrentSortKey = null;
-        this.bushoIsSortAsc = false;
-        this.bushoSavedBushos = null;
-        this.bushoSavedSortedBushos = null;
-        this.bushoLastSortStateKey = null;
-        this.bushoLastScope = null;
-        this.bushoSavedData = null;
+        this._applyBushoListViewState();
+        this._resetBushoListCache();
         
         // 武将詳細のタブ初期化
         this.bushoDetailCurrentTab = 'status';
@@ -178,11 +171,7 @@ class UIInfoManager {
         this.currentKyotenScope = 'clan';
         this.currentKyotenSortKey = null;
         this.isKyotenSortAsc = false;
-        this.kyotenSavedCastles = null;
-        this.kyotenSavedSortedCastles = null;
-        this.kyotenCastleBushoStatsMap = null;
-        this.kyotenLastSortStateKey = null;
-        this.kyotenLastScope = null;
+        this._resetKyotenListCache();
         
         this.princessCurrentScope = null;
         this.princessCurrentSortKey = null;
@@ -216,12 +205,38 @@ class UIInfoManager {
         return coveredCloseTask || Promise.resolve(true);
     }
 
+    // 新規表示と親一覧の復元で、表示条件の既定値を同じ窓口から適用する。
+    _applyBushoListViewState(view = {}) {
+        this.bushoCurrentTab = view.tab || 'stats';
+        this.bushoCurrentScope = view.scope || 'clan';
+        this.bushoCurrentSortKey = view.sortKey || null;
+        this.bushoIsSortAsc = !!view.isSortAsc;
+    }
+
+    // 一覧を新規に開く時・親選択の復元時・完全閉鎖時に候補キャッシュを破棄する。
+    // 詳細との往復や同一一覧の再描画では呼ばず、軽量な参照配列を再利用する。
+    _resetBushoListCache() {
+        // 旧一覧の操作用参照も、候補を破棄する同じ寿命で解放する。
+        this._bushoSelectorContext = null;
+        this.bushoSavedBushos = null;
+        this.bushoSavedSortedBushos = null;
+        this.bushoLastSortStateKey = null;
+        this.bushoLastScope = null;
+        this.bushoSavedData = null;
+    }
+
+    // 拠点集計と候補・ソートキャッシュの寿命を同じ窓口で管理する。
+    _resetKyotenListCache() {
+        this.kyotenSavedCastles = null;
+        this.kyotenSavedSortedCastles = null;
+        this.kyotenCastleBushoStatsMap = null;
+        this.kyotenLastSortStateKey = null;
+        this.kyotenLastScope = null;
+    }
+
     _stopActiveListRendering() {
         this._currentListRenderId = (this._currentListRenderId || 0) + 1;
-        const listContainer = (this.ui && this.ui.selectorList) || document.getElementById('selector-list');
-        if (!listContainer) return;
-        if (listContainer.customScrollbar) listContainer.customScrollbar.cancelDrag();
-        if (listContainer._listRenderCleanup) listContainer._listRenderCleanup();
+        this.selectorView.stopListRendering();
     }
 
     _cancelDeferredModalTransition() {
@@ -309,9 +324,7 @@ class UIInfoManager {
         mark('list_render_stopped');
         if (typeof beforeYield === 'function') beforeYield();
         mark('transient_released');
-        if (this.selectorView && typeof this.selectorView.releaseListContent === 'function') {
-            this.selectorView.releaseListContent({ resetScroll: true });
-        }
+        this.selectorView.releaseListContent();
         mark('list_dom_released');
         mark('yield_scheduled');
 
@@ -346,9 +359,7 @@ class UIInfoManager {
         this._stopActiveListRendering();
         // 詳細DOMを生成する前に旧一覧DOMと画像参照を解放します。履歴には画面条件と
         // scrollPosだけを保持しているため、戻る時は正本データから安全に再描画できます。
-        if (this.selectorView && typeof this.selectorView.releaseListContent === 'function') {
-            this.selectorView.releaseListContent({ resetScroll: true });
-        }
+        this.selectorView.releaseListContent();
         return this.selectorView.open({
             title,
             tabsHtml,
@@ -608,17 +619,9 @@ class UIInfoManager {
             ? [...this.currentModalInfo.selectedIds]
             : [];
         if (this.currentModalInfo.pageType === 'busho_selector' && this.currentModalInfo.bushoViewState) {
-            const view = this.currentModalInfo.bushoViewState;
-            this.bushoCurrentTab = view.tab || 'stats';
-            this.bushoCurrentScope = view.scope || 'clan';
-            this.bushoCurrentSortKey = view.sortKey || null;
-            this.bushoIsSortAsc = !!view.isSortAsc;
+            this._applyBushoListViewState(this.currentModalInfo.bushoViewState);
             // 子一覧の再生成可能キャッシュは親へ持ち越さず、復元した条件で作り直します。
-            this.bushoSavedBushos = null;
-            this.bushoSavedSortedBushos = null;
-            this.bushoLastSortStateKey = null;
-            this.bushoLastScope = null;
-            this.bushoSavedData = null;
+            this._resetBushoListCache();
             this._invalidateListItemsCache('busho');
         }
         this._renderCurrentModal();
@@ -1772,9 +1775,17 @@ class UIInfoManager {
             return `<div class="select-item ${config.itemClass || ''} ${extraClass} ${stripeClass} ${actionClass}" ${indexAttr}>${cells}</div>`;
         };
 
+        // 各描画方式は表示する範囲だけを決め、行と一覧外枠の生成を共用する。
+        const buildRowsHtml = (startIndex, endIndex) => {
+            const rows = [];
+            for (let i = startIndex; i < endIndex; i++) rows.push(buildItemHtml(getItemAt(i), i));
+            return rows.join('');
+        };
+        const buildListWrapperHtml = content => `<div class="list-inner-wrapper${wrapperClass}"${wrapperStyle}>${content}</div>`;
+
         if (totalItems === 0) {
             const emptyHtml = headerHtml + (config.emptyHtml || '<div class="list-empty-message">データがありません。</div>');
-            listContainer.innerHTML = `<div class="list-inner-wrapper${wrapperClass}"${wrapperStyle}>${emptyHtml}</div>`;
+            listContainer.innerHTML = buildListWrapperHtml(emptyHtml);
             listContainer.style.display = 'block';
             if (typeof config.onItemsRendered === 'function') config.onItemsRendered();
             return;
@@ -1814,6 +1825,16 @@ class UIInfoManager {
             pendingTimers.forEach(id => clearTimeout(id));
             pendingFrames.clear();
             pendingTimers.clear();
+        };
+
+        // 行高補正の適用条件とスクロールバーの更新先は描画方式間で共用する。
+        const fitListViewport = () => !config.disableRowViewportFit && this.selectorView && typeof this.selectorView.fitListViewportToWholeRows === 'function'
+            ? this.selectorView.fitListViewportToWholeRows({ minItemRows: 1 })
+            : null;
+        const updateListScrollbars = () => {
+            if (this.ui && typeof this.ui.updateCustomScrollbars === 'function') {
+                this.ui.updateCustomScrollbars(listContainer);
+            }
         };
 
         const INITIAL_RENDER_COUNT = 30;
@@ -1901,8 +1922,7 @@ class UIInfoManager {
         const LOW_MEMORY_PAGE_RESUME_UNIT = 1000;
         const useLowMemoryPaging = !!(window.__mobileLowMemoryMode
             && document.body.classList.contains('is-touch-input')
-            && !config.disableLowMemoryPaging
-            && totalItems > 0);
+            && !config.disableLowMemoryPaging);
         if (useLowMemoryPaging) {
             // ページャーを先に表示し、その分を差し引いた「実際の一覧viewport」を確定してから
             // 1ページの行数を決める。固定10行を押し込まず、端末ごとの高さで完全に見える行だけを使う。
@@ -1913,17 +1933,15 @@ class UIInfoManager {
             renderPager(0, 1);
             if (pagerEl) pagerEl.classList.remove('hidden');
 
-            const probeParts = [headerHtml, buildItemHtml(getItemAt(0), 0)];
+            const probeHtml = headerHtml + buildRowsHtml(0, 1);
 
             listContainer.classList.add('low-memory-paged-list');
             listContainer.classList.remove('hide-native-scroll');
             listContainer.style.visibility = 'hidden';
-            listContainer.innerHTML = `<div class="list-inner-wrapper${wrapperClass}"${wrapperStyle}>${probeParts.join('')}</div>`;
+            listContainer.innerHTML = buildListWrapperHtml(probeHtml);
             listContainer.style.display = 'block';
 
-            const fit = !config.disableRowViewportFit && this.selectorView && typeof this.selectorView.fitListViewportToWholeRows === 'function'
-                ? this.selectorView.fitListViewportToWholeRows({ minItemRows: 1 })
-                : null;
+            const fit = fitListViewport();
             const pageSize = Math.max(1, fit && Number(fit.itemRows) > 0 ? Number(fit.itemRows) : 1);
             const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
             let pageIndex = Math.max(0, Math.min(totalPages - 1,
@@ -1934,10 +1952,8 @@ class UIInfoManager {
                 if (this._currentListRenderId !== currentRenderId) return;
                 const startIndex = pageIndex * pageSize;
                 const endIndex = Math.min(totalItems, startIndex + pageSize);
-                const parts = [headerHtml];
-                for (let i = startIndex; i < endIndex; i++) parts.push(buildItemHtml(getItemAt(i), i));
-                parts.push(buildPlaceholderRows(pageSize - (endIndex - startIndex)));
-                listContainer.innerHTML = `<div class="list-inner-wrapper${wrapperClass}"${wrapperStyle}>${parts.join('')}</div>`;
+                listContainer.innerHTML = buildListWrapperHtml(headerHtml + buildRowsHtml(startIndex, endIndex)
+                    + buildPlaceholderRows(pageSize - (endIndex - startIndex)));
                 listContainer.dataset.lowMemoryResumePosition = String(pageIndex * LOW_MEMORY_PAGE_RESUME_UNIT);
                 listContainer.scrollTop = 0;
                 if (typeof config.onItemsRendered === 'function') config.onItemsRendered();
@@ -1982,7 +1998,7 @@ class UIInfoManager {
             listContainer.style.scrollSnapType = 'none';
             listContainer.dataset.virtualManagedSnap = 'true';
 
-            listContainer.innerHTML = `<div class="list-inner-wrapper${wrapperClass}"${wrapperStyle}>${headerHtml}<div class="virtual-scroll-body"></div></div>`;
+            listContainer.innerHTML = buildListWrapperHtml(headerHtml + '<div class="virtual-scroll-body"></div>');
 
             const innerWrapper = listContainer.querySelector('.list-inner-wrapper');
             const scrollBody = innerWrapper.querySelector('.virtual-scroll-body');
@@ -1996,11 +2012,9 @@ class UIInfoManager {
 
             // 先に実際の行高を確定し、仮の高さでのスクロールや描画を行わない。
             // CSSの小数行高を実測して使うため、数千行でも丸め誤差を積み上げない。
-            scrollBody.innerHTML = buildItemHtml(getItemAt(0), 0);
+            scrollBody.innerHTML = buildRowsHtml(0, 1);
             listContainer.style.display = 'block';
-            const initialFit = !config.disableRowViewportFit && this.selectorView && typeof this.selectorView.fitListViewportToWholeRows === 'function'
-                ? this.selectorView.fitListViewportToWholeRows({ minItemRows: 1 })
-                : null;
+            const initialFit = fitListViewport();
             const measured = this.selectorView && typeof this.selectorView.measureLogicalListRowStep === 'function'
                 ? this.selectorView.measureLogicalListRowStep(listContainer)
                 : 0;
@@ -2019,14 +2033,11 @@ class UIInfoManager {
                 if (!force && startIndex === lastRange.start && endIndex === lastRange.end) return;
                 lastRange = { start: startIndex, end: endIndex };
 
-                const rowsHtml = [];
-                for (let i = startIndex; i < endIndex; i++) {
-                    rowsHtml.push(buildItemHtml(getItemAt(i), i));
-                }
+                const rowsHtml = buildRowsHtml(startIndex, endIndex);
 
                 scrollBody.style.paddingTop = `${startIndex * rowHeight}px`;
                 scrollBody.style.paddingBottom = `${Math.max(0, (totalItems - endIndex) * rowHeight)}px`;
-                scrollBody.innerHTML = rowsHtml.join('');
+                scrollBody.innerHTML = rowsHtml;
                 if (typeof config.onItemsRendered === 'function') config.onItemsRendered();
 
                 if (!config.skipTextFit) scheduleListFrame(adjustTextFit);
@@ -2095,11 +2106,7 @@ class UIInfoManager {
                 listContainer.style.scrollSnapType = previousInlineScrollSnapType;
             };
 
-            scheduleListFrame(() => {
-                if (this.ui && typeof this.ui.updateCustomScrollbars === 'function') {
-                    this.ui.updateCustomScrollbars(listContainer);
-                }
-            });
+            scheduleListFrame(updateListScrollbars);
 
             return;
         }
@@ -2111,13 +2118,7 @@ class UIInfoManager {
         let requiredItems = config.scrollPos ? Math.ceil(config.scrollPos / assumedItemHeight) + 20 : INITIAL_RENDER_COUNT;
         const initialLimit = Math.min(totalItems, Math.max(INITIAL_RENDER_COUNT, requiredItems));
 
-        const initialHtmlParts = [headerHtml];
-
-        for (let i = 0; i < initialLimit; i++) {
-            initialHtmlParts.push(buildItemHtml(getItemAt(i), i));
-        }
-
-        listContainer.innerHTML = `<div class="list-inner-wrapper${wrapperClass}"${wrapperStyle}>${initialHtmlParts.join('')}</div>`;
+        listContainer.innerHTML = buildListWrapperHtml(headerHtml + buildRowsHtml(0, initialLimit));
         if (typeof config.onItemsRendered === 'function') config.onItemsRendered();
 
         const innerWrapper = listContainer.querySelector('.list-inner-wrapper');
@@ -2128,36 +2129,26 @@ class UIInfoManager {
 
         listContainer.style.display = 'block';
 
-        const rowFit = !config.disableRowViewportFit && this.selectorView && typeof this.selectorView.fitListViewportToWholeRows === 'function'
-            ? this.selectorView.fitListViewportToWholeRows({ minItemRows: 1 })
-            : null;
+        const rowFit = fitListViewport();
         if (rowFit && totalItems < rowFit.itemRows) {
             innerWrapper.insertAdjacentHTML('beforeend', buildPlaceholderRows(rowFit.itemRows - totalItems));
         }
 
         listContainer.scrollTop = config.scrollPos || 0;
 
-        scheduleListTimeout(() => {
-            if (this.ui && typeof this.ui.updateCustomScrollbars === 'function') {
-                this.ui.updateCustomScrollbars(listContainer);
-            }
-        }, 10);
+        scheduleListTimeout(updateListScrollbars, 10);
 
         if (totalItems > initialLimit) {
             let currentIndex = initialLimit;
             const renderNextChunk = () => {
                 if (this._currentListRenderId !== currentRenderId) return;
 
-                const chunkParts = [];
                 const endLimit = Math.min(currentIndex + CHUNK_SIZE, totalItems);
-
-                for (let i = currentIndex; i < endLimit; i++) {
-                    chunkParts.push(buildItemHtml(getItemAt(i), i));
-                }
+                const chunkHtml = buildRowsHtml(currentIndex, endLimit);
 
                 const innerWrapper = listContainer.querySelector('.list-inner-wrapper');
                 const firstNewChildIndex = innerWrapper && !config.skipTextFit ? innerWrapper.childElementCount : -1;
-                if (innerWrapper) innerWrapper.insertAdjacentHTML('beforeend', chunkParts.join(''));
+                if (innerWrapper) innerWrapper.insertAdjacentHTML('beforeend', chunkHtml);
                 if (typeof config.onItemsRendered === 'function') config.onItemsRendered();
 
                 if (firstNewChildIndex >= 0) {
@@ -2170,11 +2161,7 @@ class UIInfoManager {
                 }
                 currentIndex = endLimit;
 
-                scheduleListTimeout(() => {
-                    if (this.ui && typeof this.ui.updateCustomScrollbars === 'function') {
-                        this.ui.updateCustomScrollbars(listContainer);
-                    }
-                }, 10);
+                scheduleListTimeout(updateListScrollbars, 10);
 
                 if (currentIndex < totalItems) {
                     scheduleListFrame(renderNextChunk);
