@@ -3515,7 +3515,7 @@ Object.assign(WarManager.prototype, {
             // 最初の会話を出す責務はUIManager側に任せ、表示前のガード解除を先取りしない。
             this.game.ui.showDialog("他勢力に援軍を要請しますか？", true, 
                 () => {
-                    this.game.ui.showDefReinforcementSelector(allyCastles, defCastle, onComplete);
+                    this.game.ui.showDefReinforcementSelector(allyCastles, defCastle, null, onComplete);
                 },
                 () => {
                     return onComplete();

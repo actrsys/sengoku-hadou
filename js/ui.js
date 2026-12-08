@@ -3350,6 +3350,28 @@ class UIManager {
         this.updateCastleGlows();
     }
     
+    _appendPcCommandColumn(area) {
+        const col = document.createElement('div');
+        col.className = 'pc-cmd-col';
+        area.appendChild(col);
+        return col;
+    }
+
+    // 通常命令とは入力資格・取消処理が異なるため、単独ボタンの描画だけを共通化する。
+    _renderSingleCommandMenu(label, onClick) {
+        const areas = ['command-area', 'pc-new-command-area'].map(id => document.getElementById(id));
+        for (const area of areas) {
+            if (!area) continue;
+            area.innerHTML = '';
+            const targetNode = area.id === 'pc-new-command-area' ? this._appendPcCommandColumn(area) : area;
+            const btn = document.createElement('button');
+            btn.className = 'cmd-btn back';
+            btn.textContent = label;
+            btn.onclick = onClick;
+            targetNode.appendChild(btn);
+        }
+    }
+
     // ★ マップ選択中専用の、スッキリしたメニューを描く魔法
     renderSelectionModeMenu() {
         if (!this._canRenderSelectionModeMenu()) {
@@ -3366,9 +3388,6 @@ class UIManager {
             this._activeReinforcementFlag = true;
         }
         
-        const mobileArea = document.getElementById('command-area');
-        const pcArea = document.getElementById('pc-new-command-area');
-        
         // PCはコマンド領域の親コンテナも明示的に戻す。
         // スマホ側の可視性は_setCommandAreasVisible()だけを正規窓口とし、後段でdisplayを上書きしない。
         if (document.body.classList.contains('is-pc')) {
@@ -3376,92 +3395,75 @@ class UIManager {
             if (pcContainer) pcContainer.classList.remove('hidden');
         }
         
-        const areas = [mobileArea, pcArea];
-        
-        areas.forEach(area => {
-            if(!area) return;
-            area.innerHTML = '';
-            
-            let targetNode = area;
-            if (area.id === 'pc-new-command-area') {
-                const col = document.createElement('div');
-                col.className = 'pc-cmd-col';
-                area.appendChild(col);
-                targetNode = col;
+        // ★超重要修正！：e（イベント）を受け取って、クリックが裏のマップに貫通するのを防ぎます！
+        this._renderSingleCommandMenu("戻る", (e) => {
+            if (e) {
+                e.stopPropagation(); // 裏側の要素（マップの城など）にクリックを伝えないバリア！
+                e.preventDefault();
             }
             
-            const btn = document.createElement('button');
-            btn.className = 'cmd-btn back';
-            btn.textContent = "戻る";
+            // ★修正：敵のターン中（守備の援軍選択中）でも戻れるように、AI処理中のブロックを消し去ります！
+            // （ここにあった if(this.game.isProcessingAI) return; を削除しました）
+
+            const currentMode = String(this.game.selectionMode || "");
+            const currentData = this.game.tempReinfData || capturedData;
+
+            let isReinfAction = false;
+            if (currentMode.includes('reinf') || modeStrForCheck.includes('reinf') || 
+                currentMode.includes('ally') || modeStrForCheck.includes('ally') || 
+                currentMode.includes('self') || modeStrForCheck.includes('self') || 
+                currentData) {
+                isReinfAction = true;
+            }
             
-            // ★超重要修正！：e（イベント）を受け取って、クリックが裏のマップに貫通するのを防ぎます！
-            btn.onclick = (e) => {
-                if (e) {
-                    e.stopPropagation(); // 裏側の要素（マップの城など）にクリックを伝えないバリア！
-                    e.preventDefault();
-                }
+            // 裏側のデータが消え去っていても、フラグが立っていれば問答無用で援軍扱いします
+            if (this._activeReinforcementFlag) {
+                isReinfAction = true;
+            }
+
+            if (isReinfAction) {
+                // 会話幕の背面にフォーカスが残るとEnter等で再起動できる。
+                // 表示準備中も含め、既存の会話処理中は同じ取消確認を登録しない。
+                if (this.isDialogShowing) return;
+                let confirmMessage = "援軍を要請するのをやめますか？"; // 基本はこれ
                 
-                // ★修正：敵のターン中（守備の援軍選択中）でも戻れるように、AI処理中のブロックを消し去ります！
-                // （ここにあった if(this.game.isProcessingAI) return; を削除しました）
-
-                const currentMode = String(this.game.selectionMode || "");
-                const currentData = this.game.tempReinfData || capturedData;
-
-                let isReinfAction = false;
-                if (currentMode.includes('reinf') || modeStrForCheck.includes('reinf') || 
-                    currentMode.includes('ally') || modeStrForCheck.includes('ally') || 
-                    currentMode.includes('self') || modeStrForCheck.includes('self') || 
-                    currentData) {
-                    isReinfAction = true;
-                }
+                // 自軍のデータが入っているかどうかの確認
+                const isSelfMode = currentMode.includes('self') || modeStrForCheck.includes('self');
+                const isAllyMode = currentMode.includes('ally') || modeStrForCheck.includes('ally'); // ★追加
                 
-                // 裏側のデータが消え去っていても、フラグが立っていれば問答無用で援軍扱いします
-                if (this._activeReinforcementFlag) {
-                    isReinfAction = true;
+                let isSelfData = false;
+                // ★修正：諸勢力（自分の城にいる）へのお願いの時に「出す」と勘違いしないようにガードします！
+                if (!isAllyMode && currentData && currentData.candidates && currentData.candidates.length > 0) {
+                    if (currentData.candidates[0] && currentData.candidates[0].ownerClan === this.game.playerClanId) {
+                        isSelfData = true;
+                    }
                 }
 
-                if (isReinfAction) {
-                    let confirmMessage = "援軍を要請するのをやめますか？"; // 基本はこれ
-                    
-                    // 自軍のデータが入っているかどうかの確認
-                    const isSelfMode = currentMode.includes('self') || modeStrForCheck.includes('self');
-                    const isAllyMode = currentMode.includes('ally') || modeStrForCheck.includes('ally'); // ★追加
-                    
-                    let isSelfData = false;
-                    // ★修正：諸勢力（自分の城にいる）へのお願いの時に「出す」と勘違いしないようにガードします！
-                    if (!isAllyMode && currentData && currentData.candidates && currentData.candidates.length > 0) {
-                        if (currentData.candidates[0] && currentData.candidates[0].ownerClan === this.game.playerClanId) {
-                            isSelfData = true;
-                        }
-                    }
-
-                    if (isSelfMode || isSelfData) {
-                        confirmMessage = "援軍を出すのをやめますか？";
-                    }
-
-                    this.showDialog(confirmMessage, true,
-                        () => {
-                            // 「戻る」時はフラグを折って、記憶を復元してから安全にキャンセル処理へ向かいます
-                            this._activeReinforcementFlag = false;
-                            this.game.selectionMode = capturedMode || this.game.selectionMode;
-                            this.game.tempReinfData = currentData;
-                            
-                            const result = this.cancelMapSelection(false);
-                            this.scrollToActiveCastle();
-                            return result;
-                        },
-                        () => {
-                            // 「いいえ（やめない）」を選んだ時は何もしません
-                        },
-                        { okText: 'やめる', okClass: 'btn-danger', cancelText: '続ける', closeBeforeOk: true, closeBeforeCancel: true }
-                    );
-                } else {
-                    // 援軍以外の普通の行動なら、小窓を出さずにすぐキャンセル
-                    this.cancelMapSelection(false); 
-                    this.scrollToActiveCastle();
+                if (isSelfMode || isSelfData) {
+                    confirmMessage = "援軍を出すのをやめますか？";
                 }
-            };
-            targetNode.appendChild(btn);
+
+                this.showDialog(confirmMessage, true,
+                    () => {
+                        // 「戻る」時はフラグを折って、記憶を復元してから安全にキャンセル処理へ向かいます
+                        this._activeReinforcementFlag = false;
+                        this.game.selectionMode = capturedMode || this.game.selectionMode;
+                        this.game.tempReinfData = currentData;
+                        
+                        const result = this.cancelMapSelection(false);
+                        this.scrollToActiveCastle();
+                        return result;
+                    },
+                    () => {
+                        // 「いいえ（やめない）」を選んだ時は何もしません
+                    },
+                    { okText: 'やめる', okClass: 'btn-danger', cancelText: '続ける', closeBeforeOk: true, closeBeforeCancel: true }
+                );
+            } else {
+                // 援軍以外の普通の行動なら、小窓を出さずにすぐキャンセル
+                this.cancelMapSelection(false); 
+                this.scrollToActiveCastle();
+            }
         });
     }
     
@@ -3471,33 +3473,13 @@ class UIManager {
             return;
         }
         this._setCommandAreasVisible(true);
-        const mobileArea = document.getElementById('command-area');
-        const pcArea = document.getElementById('pc-new-command-area');
-        const areas = [mobileArea, pcArea];
-        areas.forEach(area => {
-            if(!area) return;
-            area.innerHTML = '';
-            
-            let targetNode = area;
-            if (area.id === 'pc-new-command-area') {
-                const col = document.createElement('div');
-                col.className = 'pc-cmd-col';
-                area.appendChild(col);
-                targetNode = col;
-            }
-            
-            const btn = document.createElement('button');
-            btn.className = 'cmd-btn back';
-            btn.textContent = "自拠点へ";
-            btn.onclick = () => {
-                // 描画後に観戦・AI処理・復元へ遷移していても、古いDOMから操作を通さない。
-                if (!this._canRenderEnemyViewMenu()) return;
-                const myCastle = this.game.getCurrentTurnCastle();
-                if (!myCastle) return;
-                this.showControlPanel(myCastle);
-                this.scrollToActiveCastle(myCastle);
-            };
-            targetNode.appendChild(btn);
+        this._renderSingleCommandMenu("自拠点へ", () => {
+            // 描画後に観戦・AI処理・復元へ遷移していても、古いDOMから操作を通さない。
+            if (!this._canRenderEnemyViewMenu()) return;
+            const myCastle = this.game.getCurrentTurnCastle();
+            if (!myCastle) return;
+            this.showControlPanel(myCastle);
+            this.scrollToActiveCastle(myCastle);
         });
     }
 
@@ -3555,32 +3537,52 @@ class UIManager {
         });
     }
 
+    _appendCommandMenuButton(area, label, cls, onClick, isDisabled = false) {
+        const btn = document.createElement('button');
+        btn.className = `cmd-btn ${cls || ''}`;
+        btn.textContent = label;
+        if (isDisabled) {
+            btn.disabled = true;
+            btn.classList.add('disabled');
+        }
+        btn.onclick = () => {
+            if (!this._canRenderCommandMenuForCurrentCastle()) return;
+            this.cancelMapSelection(true);
+            onClick();
+        };
+        area.appendChild(btn);
+    }
+
+    // メニュー項目の種類・表示名・実行資格はPC/スマホで同じ正本を参照する。
+    _appendCommandMenuItems(area, items, specs, onCategory, activeLabel = null) {
+        let count = 0;
+        for (const item of items || []) {
+            if (typeof item === 'string') {
+                const spec = specs[item];
+                if (!spec) continue;
+                const isDisabled = typeof this.game.commandSystem.canExecuteCommand === 'function' ? !this.game.commandSystem.canExecuteCommand(item) : false;
+                this._appendCommandMenuButton(area, spec.label, "", () => this.game.commandSystem.startCommand(item), isDisabled);
+            } else if (typeof item === 'object' && item !== null) {
+                const isActive = activeLabel === item.label;
+                const isDisabled = this.game.commandSystem.isCategoryDisabled(item.label);
+                this._appendCommandMenuButton(area, item.label, isActive ? "category active" : "category", () => onCategory(item.label, isActive), isDisabled);
+            } else {
+                continue;
+            }
+            count++;
+        }
+        return count;
+    }
+
     renderCommandMenu() {
         if (!this._canRenderCommandMenuForCurrentCastle()) {
             this.clearCommandMenu();
             return;
         }
         this._setCommandAreasVisible(true);
-        const overlay = document.getElementById('command-overlay');
         const mobileArea = document.getElementById('command-area');
         if (mobileArea) {
             mobileArea.innerHTML = '';
-            const createBtn = (label, cls, onClick, isDisabled = false) => {
-                const btn = document.createElement('button');
-                btn.className = `cmd-btn ${cls || ''}`;
-                btn.textContent = label;
-                if (isDisabled) {
-                    btn.disabled = true;
-                    btn.classList.add('disabled');
-                }
-                btn.onclick = () => {
-                    if (!this._canRenderCommandMenuForCurrentCastle()) return;
-                    this.cancelMapSelection(true);
-                    onClick();
-                };
-                mobileArea.appendChild(btn);
-            };
-            const cmd = (type) => this.game.commandSystem.startCommand(type);
             const menu = (targetMenu) => {
                 this.menuState = targetMenu;
                 this.renderCommandMenu();
@@ -3589,11 +3591,7 @@ class UIManager {
             const specs = this.game.commandSystem.getSpecs();
             
             if (this.menuState === 'MAIN') {
-                COMMAND_MENU_STRUCTURE.forEach(item => {
-                    // ★修正：ルールの専門家（command_system.js）にチェックしてもらいます
-                    const isDisabled = this.game.commandSystem.isCategoryDisabled(item.label);
-                    createBtn(item.label, "category", () => menu(item.label), isDisabled);
-                });
+                this._appendCommandMenuItems(mobileArea, COMMAND_MENU_STRUCTURE, specs, menu);
                 const finishBtn = document.createElement('button');
                 finishBtn.className = `cmd-btn finish`;
                 finishBtn.textContent = "命令終了";
@@ -3622,30 +3620,14 @@ class UIManager {
                 if (!currentMenuInfo) {
                     menu('MAIN');
                 } else {
-                    let btnCount = 0;
-                    if (currentMenuInfo.items) {
-                        currentMenuInfo.items.forEach(item => {
-                            if (typeof item === 'string') {
-                                const spec = specs[item];
-                                if (spec) {
-                                    const isDisabled = typeof this.game.commandSystem.canExecuteCommand === 'function' ? !this.game.commandSystem.canExecuteCommand(item) : false;
-                                    createBtn(spec.label, "", () => cmd(item), isDisabled);
-                                    btnCount++;
-                                }
-                            } else if (typeof item === 'object' && item !== null) {
-                                const isDisabled = this.game.commandSystem.isCategoryDisabled(item.label);
-                                createBtn(item.label, "category", () => menu(item.label), isDisabled);
-                                btnCount++;
-                            }
-                        });
-                    }
+                    const btnCount = this._appendCommandMenuItems(mobileArea, currentMenuInfo.items, specs, menu);
                     const emptyCount = 2 - (btnCount % 3);
                     for(let i=0; i<emptyCount; i++) {
                         const d = document.createElement('div');
                         mobileArea.appendChild(d);
                     }
                     
-                    createBtn("戻る", "back", () => menu(parentMenuName));
+                    this._appendCommandMenuButton(mobileArea, "戻る", "back", () => menu(parentMenuName));
                 }
             }
         }
@@ -3665,78 +3647,34 @@ class UIManager {
         if (!pcArea) return;
         pcArea.innerHTML = '';
         const specs = this.game.commandSystem.getSpecs();
-        const cmd = (type) => this.game.commandSystem.startCommand(type);
         if (!this.pcMenuPath) this.pcMenuPath = [];
-        const createCol = () => {
-            const col = document.createElement('div');
-            col.className = 'pc-cmd-col';
-            pcArea.appendChild(col);
-            return col;
-        };
-        const createBtn = (area, label, cls, onClick, isDisabled = false) => {
-            const btn = document.createElement('button');
-            btn.className = `cmd-btn ${cls || ''}`;
-            btn.textContent = label;
-            if (isDisabled) {
-                btn.disabled = true;
-                btn.classList.add('disabled');
-            }
-            btn.onclick = () => {
-                if (!this._canRenderCommandMenuForCurrentCastle()) return;
-                this.cancelMapSelection(true);
-                onClick();
-            };
-            area.appendChild(btn);
-        };
-        
-        const col1 = createCol();
-        COMMAND_MENU_STRUCTURE.forEach(item => {
-            const isActive = this.pcMenuPath[0] === item.label;
-            // ★修正：PC版でもルールの専門家（command_system.js）にチェックしてもらいます
-            const isDisabled = this.game.commandSystem.isCategoryDisabled(item.label);
-            createBtn(col1, item.label, isActive ? "category active" : "category", () => {
-                if (isActive) {
-                    this.pcMenuPath = [];
-                } else {
-                    this.pcMenuPath = [item.label];
-                }
-                this.renderPcCommandMenu();
-            }, isDisabled); // ★ここも忘れずに isDisabled を渡します
-        });
-        createBtn(col1, "命令終了", "finish", () => this._confirmFinishTurn());
+        const col1 = this._appendPcCommandColumn(pcArea);
+        this._appendCommandMenuItems(col1, COMMAND_MENU_STRUCTURE, specs, (label, isActive) => {
+            this.pcMenuPath = isActive ? [] : [label];
+            this.renderPcCommandMenu();
+        }, this.pcMenuPath[0]);
+        this._appendCommandMenuButton(col1, "命令終了", "finish", () => this._confirmFinishTurn());
 
-        const renderSubMenu = (menuList, pathIndex, parentCol) => {
+        const renderSubMenu = (menuList, pathIndex) => {
             if (this.pcMenuPath.length <= pathIndex) return;
             
             const activeLabel = this.pcMenuPath[pathIndex];
             const activeItem = menuList.find(m => typeof m === 'object' && m !== null && m.label === activeLabel);
             if (!activeItem) return;
             
-            const col = createCol();
+            const col = this._appendPcCommandColumn(pcArea);
             
             if (activeItem.items) {
-                activeItem.items.forEach(item => {
-                    if (typeof item === 'string') {
-                        const spec = specs[item];
-                        if (spec) {
-                            const isDisabled = typeof this.game.commandSystem.canExecuteCommand === 'function' ? !this.game.commandSystem.canExecuteCommand(item) : false;
-                            createBtn(col, spec.label, "", () => cmd(item), isDisabled);
-                        }
-                    } else if (typeof item === 'object' && item !== null) {
-                        const isActive = this.pcMenuPath[pathIndex + 1] === item.label;
-                        const isDisabled = this.game.commandSystem.isCategoryDisabled(item.label);
-                        createBtn(col, item.label, isActive ? "category active" : "category", () => {
-                            this.pcMenuPath = this.pcMenuPath.slice(0, pathIndex + 1);
-                            if (!isActive) this.pcMenuPath.push(item.label);
-                            this.renderPcCommandMenu();
-                        }, isDisabled);
-                    }
-                });
-                renderSubMenu(activeItem.items, pathIndex + 1, col);
+                this._appendCommandMenuItems(col, activeItem.items, specs, (label, isActive) => {
+                    this.pcMenuPath = this.pcMenuPath.slice(0, pathIndex + 1);
+                    if (!isActive) this.pcMenuPath.push(label);
+                    this.renderPcCommandMenu();
+                }, this.pcMenuPath[pathIndex + 1]);
+                renderSubMenu(activeItem.items, pathIndex + 1);
             }
         };
         
-        renderSubMenu(COMMAND_MENU_STRUCTURE, 0, col1);
+        renderSubMenu(COMMAND_MENU_STRUCTURE, 0);
     }
 
     clearCommandMenu() {
@@ -4939,18 +4877,21 @@ class UIManager {
 
     }
     
-    showReinforcementSelector(candidateCastles, atkCastle, targetCastle, atkBushos, sVal, rVal, hVal, gVal, selfReinfData) {
+    _showReinforcementMapSelector(mode, candidateCastles, data, message) {
         this.forceResetModals();
-        this.game.tempReinfData = {
-            candidates: candidateCastles, // ★ これを追加！
-            atkCastle, targetCastle, atkBushos, sVal, rVal, hVal, gVal, selfReinfData,
-            onCancel: () => this.game.warManager.startWar(atkCastle, targetCastle, atkBushos, sVal, rVal, hVal, gVal, null, selfReinfData)
-        };
-        this.game.selectionMode = 'atk_ally_reinforcement';
+        this.game.tempReinfData = { candidates: candidateCastles, ...data };
+        this.game.selectionMode = mode;
         this.game.validTargets = candidateCastles.map(c => c.id);
         this.renderMap();
-        this.log("援軍を要請する勢力の拠点を選択してください。", { history: false });
-        this.renderSelectionModeMenu(); // ★これを追加してメニューを「戻る」だけにします！
+        this.log(message, { history: false });
+        this.renderSelectionModeMenu();
+    }
+
+    showReinforcementSelector(candidateCastles, atkCastle, targetCastle, atkBushos, sVal, rVal, hVal, gVal, selfReinfData) {
+        this._showReinforcementMapSelector('atk_ally_reinforcement', candidateCastles, {
+            atkCastle, targetCastle, atkBushos, sVal, rVal, hVal, gVal, selfReinfData,
+            onCancel: () => this.game.warManager.startWar(atkCastle, targetCastle, atkBushos, sVal, rVal, hVal, gVal, null, selfReinfData)
+        }, "援軍を要請する勢力の拠点を選択してください。");
     }
 
     showReinforcementGoldSelector(helperCastle, selectedForce, atkCastle, targetCastle, atkBushos, sVal, rVal, hVal, gVal, selfReinfData, backToMap) {
@@ -4974,36 +4915,17 @@ class UIManager {
     }
 
     showSelfReinforcementSelector(candidateCastles, atkCastle, targetCastle, onComplete) {
-        this.forceResetModals();
-        this.game.tempReinfData = {
-            candidates: candidateCastles, // ★ これを追加！
+        this._showReinforcementMapSelector('atk_self_reinforcement', candidateCastles, {
             atkCastle, targetCastle, onComplete,
             onCancel: () => onComplete(null)
-        };
-        this.game.selectionMode = 'atk_self_reinforcement';
-        this.game.validTargets = candidateCastles.map(c => c.id);
-        this.renderMap();
-        this.log("援軍を出陣させる拠点を選択してください。", { history: false });
-        this.renderSelectionModeMenu(); // ★これを追加してメニューを「戻る」だけにします！
+        }, "援軍を出陣させる拠点を選択してください。");
     }
-    
+
     showDefReinforcementSelector(candidateCastles, defCastle, selfReinfData, onComplete) {
-        // ※引数のズレを吸収する処理
-        if (typeof selfReinfData === 'function') {
-            onComplete = selfReinfData;
-            selfReinfData = null;
-        }
-        this.forceResetModals();
-        this.game.tempReinfData = {
-            candidates: candidateCastles, // ★ これを追加！
+        this._showReinforcementMapSelector('def_ally_reinforcement', candidateCastles, {
             defCastle, onComplete, selfReinfData,
             onCancel: () => onComplete()
-        };
-        this.game.selectionMode = 'def_ally_reinforcement';
-        this.game.validTargets = candidateCastles.map(c => c.id);
-        this.renderMap();
-        this.log("援軍を要請する勢力の拠点を選択してください。", { history: false });
-        this.renderSelectionModeMenu(); // ★これを追加してメニューを「戻る」だけにします！
+        }, "援軍を要請する勢力の拠点を選択してください。");
     }
 
     showDefReinforcementGoldSelector(helperCastle, selectedForce, defCastle, onComplete, backToMap) {
@@ -5027,19 +4949,12 @@ class UIManager {
     }
 
     showDefSelfReinforcementSelector(candidateCastles, defCastle, onComplete) {
-        this.forceResetModals();
-        this.game.tempReinfData = {
-            candidates: candidateCastles, // ★ これを追加！
+        this._showReinforcementMapSelector('def_self_reinforcement', candidateCastles, {
             defCastle, onComplete,
             onCancel: () => onComplete(null)
-        };
-        this.game.selectionMode = 'def_self_reinforcement';
-        this.game.validTargets = candidateCastles.map(c => c.id);
-        this.renderMap();
-        this.log("援軍を出陣させる拠点を選択してください。", { history: false });
-        this.renderSelectionModeMenu(); // ★これを追加してメニューを「戻る」だけにします！
+        }, "援軍を出陣させる拠点を選択してください。");
     }
-    
+
     showSettingsModal() {
         this.info.showSettingsModal();
     }

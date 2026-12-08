@@ -1,3 +1,8 @@
+- [r1194 援軍取消確認の重複登録修正](./r1194_reinforcement_cancel_dialog_reentry_2026-12-08.md)
+- [r1193 援軍地図選択開始処理の共通化](./r1193_reinforcement_map_selector_cleanup_2026-12-08.md)
+- [r1192 通常コマンドメニュー項目の描画共通化](./r1192_command_menu_item_cleanup_2026-12-08.md)
+- [r1191 単独コマンドメニュー・PC列の描画共通化](./r1191_special_command_menu_cleanup_2026-12-08.md)
+- [r1190 通常コマンドメニューのボタン生成共通化・通常監査](./r1190_command_menu_button_cleanup_2026-12-08.md)
 - [r1189 内政結果表示の命令種別一元化・通常監査](./r1189_domestic_result_type_cleanup_2026-12-08.md)
 - [r1188 通常内政の実行分岐共通化](./r1188_domestic_execution_branch_cleanup_2026-12-07.md)
 - [r1187 AI内政の完了処理共通化](./r1187_ai_domestic_completion_cleanup_2026-12-07.md)

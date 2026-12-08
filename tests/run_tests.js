@@ -49760,12 +49760,12 @@ test('守備側援軍地図選択の取消確認は後続処理のPromiseを返�
     for (const script of ['js/ui.js','js/war.js','js/war_effort.js']) loadScript(ctx,script);
     const {UIManager,WarManager}=vm.runInContext('({UIManager,WarManager})',ctx);
     for (const mode of ['self','ally']) {
-        let dialog, release, calls=0, scrolls=0;
+        let dialog, release, calls=0, scrolls=0, dialogCount=0;
         const pending=new Promise(resolve=>{release=resolve;});
         const def={id:1,ownerClan:1,soldiers:1000,getConnectedCastles:()=>[1,2]}, helper={id:2,ownerClan:1,soldiers:500};
         const ui=Object.create(UIManager.prototype);
         const game={playerClanId:1,ui,getProvince:()=>({}),diplomacyManager:{findAvailableReinforcements:self=>self?[helper]:mode==='ally'?[{castle:helper}]:[]}};
-        Object.assign(ui,{game,forceResetModals(){},renderMap(){},log(){},renderCommandMenu(){},scrollToActiveCastle(){scrolls++;},_canRenderSelectionModeMenu:()=>true,_setCommandAreasVisible(){},showDialog:(_m,_c,ok,cancel,opts)=>{dialog={ok,cancel,opts};}});
+        Object.assign(ui,{game,forceResetModals(){},renderMap(){},log(){},renderCommandMenu(){},scrollToActiveCastle(){scrolls++;},_canRenderSelectionModeMenu:()=>true,_setCommandAreasVisible(){},showDialog:(_m,_c,ok,cancel,opts)=>{dialogCount++;ui.isDialogShowing=true;dialog={ok:()=>{ui.isDialogShowing=false;return ok();},cancel:()=>{ui.isDialogShowing=false;return cancel?.();},opts};}});
         const war=new WarManager(game);war.state={attacker:{ownerClan:2}};
         const finish=async()=>{calls++;await pending;};
         if(mode==='self') war.checkDefenderSelfReinforcement(def,data=>{assert.strictEqual(data,null);return war.checkDefenderReinforcement(def,2,finish);});
@@ -49773,6 +49773,10 @@ test('守備側援軍地図選択の取消確認は後続処理のPromiseを返�
         dialog.ok();
         assert.strictEqual(game.selectionMode,`def_${mode}_reinforcement`);
         area.button.onclick();assert.strictEqual(dialog.opts.closeBeforeOk,true);
+        const firstConfirmation=dialog, firstCount=dialogCount;
+        area.button.onclick();area.button.onclick();
+        assert.strictEqual(dialogCount,firstCount,'確認中の再入力で取消会話を重複登録しない');
+        assert.strictEqual(dialog,firstConfirmation);
         dialog.cancel();assert.strictEqual(calls,0);assert.strictEqual(game.selectionMode,`def_${mode}_reinforcement`);
         area.button.onclick();const returned=dialog.ok();
         assert.strictEqual(calls,1);assert.strictEqual(scrolls,1);assert.strictEqual(game.selectionMode,null);assert.strictEqual(game.tempReinfData,null);
