@@ -4,17 +4,17 @@
  */
 class DomesticRules {
     static calcDevelopment(busho, bonusRate = 1.0, isExecute = false) { 
-        if (isExecute) busho.expPolitics = (busho.expPolitics || 0) + 10;
+        if (isExecute) busho.expPolitics = (busho.expPolitics || 0) + GameConfig.Main.PoliticsExperience.DevelopmentAndRepair;
         return Math.max(1, Math.round((((busho.politics * 1.5) + (Math.sqrt(busho.loyalty) * 2)) / 20) * bonusRate)); 
     }
 
     static calcRepair(busho, bonusRate = 1.0, isExecute = false) { 
-        if (isExecute) busho.expPolitics = (busho.expPolitics || 0) + 10;
+        if (isExecute) busho.expPolitics = (busho.expPolitics || 0) + GameConfig.Main.PoliticsExperience.DevelopmentAndRepair;
         return Math.max(1, Math.round((((busho.politics * 1.5) + (Math.sqrt(busho.loyalty) * 2)) / 15) * bonusRate)); 
     }
 
     static calcCharity(busho, bonusRate = 1.0, isExecute = false) { 
-        if (isExecute) busho.expPolitics = (busho.expPolitics || 0) + 5;
+        if (isExecute) busho.expPolitics = (busho.expPolitics || 0) + GameConfig.Main.PoliticsExperience.Charity;
         return Math.max(1, Math.round((((busho.politics * 1.5) + busho.charm + (Math.sqrt(busho.loyalty) * 2)) / 30) * bonusRate)); 
     }
 

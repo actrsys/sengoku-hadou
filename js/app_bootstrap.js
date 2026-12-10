@@ -164,7 +164,6 @@
             const snapshot = MobileTransitionCheckpoint.readSnapshot();
             if (!snapshot) return;
             const { raw, data } = snapshot;
-            if (!data || !data.phase) return;
             if (MobileTransitionCheckpoint.expireIfStale(data, raw)) return;
             SystemDiagnosticBadgeView.show('title', data, () => MobileTransitionCheckpoint.clear(raw));
         } catch (_) {}

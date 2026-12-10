@@ -80,7 +80,7 @@ function createContext(extra = {}) {
         JSON,
         Date,
         RegExp,
-        GameConfig: { Limits: { ...global.GameConfig.Limits }, Main: { Diplomacy: global.GameConfig.Main.Diplomacy, Merit: global.GameConfig.Main.Merit, CommanderQualification: global.GameConfig.Main.CommanderQualification, Court: global.GameConfig.Main.Court } },
+        GameConfig: { Limits: { ...global.GameConfig.Limits }, Main: { Diplomacy: global.GameConfig.Main.Diplomacy, Merit: global.GameConfig.Main.Merit, CommanderQualification: global.GameConfig.Main.CommanderQualification, Court: global.GameConfig.Main.Court, PoliticsExperience: global.GameConfig.Main.PoliticsExperience } },
         ...extra
     };
     context.window = context;
@@ -16736,7 +16736,7 @@ test('停止診断は保存領域へのアクセス自体が拒否されても�
     assert.strictEqual(badgeLookups,0, '保存失敗時にバッジ消去を試みない');
 });
 
-test('破損した永続停止診断JSONは正常な同一タブ診断を妨げず、新しい記録も消さない', () => {
+test('構文・意味上不正な永続停止診断は正常な同一タブ診断を妨げず、新しい記録も消さない', () => {
     const now = 1700000000000;
     const records = new Map(), sessionRecords = new Map(), badges = new Map();
     let onRead = null, removeDenied = false;
@@ -16769,38 +16769,54 @@ test('破損した永続停止診断JSONは正常な同一タブ診断を妨げ�
     const sessionRaw = JSON.stringify({phase:'ai:domestic',index:2,total:5,time:now});
     const corrupt = '{"phase":';
     const fresh = JSON.stringify({phase:'ui:busho_detail:dom_done',time:now});
-    function reset() {
+    function reset(raw = corrupt) {
         records.clear(); sessionRecords.clear(); badges.clear(); onRead = null; removeDenied = false;
-        records.set(store.key, corrupt); sessionRecords.set(sessionKey, sessionRaw);
+        records.set(store.key, raw); sessionRecords.set(sessionKey, sessionRaw);
     }
-    // GameManagerだけが回収する場合と、先にタイトル側が回収する場合の両方。
-    for (const useEarly of [false, true]) {
-        reset();
-        if (useEarly) { early(); assert.strictEqual(badges.size, 0); }
+    const invalidValues = [corrupt, 'null', 'false', 'true', '{}', '[]', '42', '"text"',
+        '{"phase":null}', '{"phase":false}', '{"phase":42}', '{"phase":[]}', '{"phase":{}}',
+        '{"phase":""}', '{"phase":"   "}'];
+    for (const invalid of invalidValues) {
+        // タイトル先行/ゲーム直接、削除許可/拒否を同じ回収窓口で検証する。
+        for (const useEarly of [false, true]) {
+            for (const denied of [false, true]) {
+                reset(invalid); removeDenied = denied;
+                if (useEarly) { early(); assert.strictEqual(badges.size, 0, invalid); }
+                late();
+                const badge = badges.get('ai-last-checkpoint-badge');
+                assert.ok(badge, '不正な永続記録で正常なsession診断を隠さない: ' + invalid);
+                assert.strictEqual(badge.textContent, '前回停止位置: 2 / 5　ai:domestic');
+                assert.strictEqual(records.get(store.key), denied ? invalid : undefined);
+                badge.click();
+                assert.strictEqual(sessionRecords.get(sessionKey), sessionRaw);
+            }
+        }
+        // 読取後に別記録が入っても、旧不正値の解放は新記録を消さない。
+        reset(invalid); onRead = key => { records.set(key, fresh); onRead = null; };
+        early();
+        assert.strictEqual(records.get(store.key), fresh);
         late();
-        const badge = badges.get('ai-last-checkpoint-badge');
-        assert.ok(badge, '構文破損した永続記録で正常なsession診断を隠さない');
-        assert.strictEqual(badge.textContent, '前回停止位置: 2 / 5　ai:domestic');
+        assert.strictEqual(badges.get('ai-last-checkpoint-badge').textContent, '前回停止位置: 画面操作　ui:busho_detail:dom_done');
+        // 永続・sessionとも破損なら表示せず、sessionの既存保全契約を維持する。
+        reset(invalid); sessionRecords.set(sessionKey, corrupt); late();
+        assert.strictEqual(badges.size, 0);
         assert.strictEqual(records.has(store.key), false);
-        badge.click();
-        assert.strictEqual(sessionRecords.get(sessionKey), sessionRaw);
+        assert.strictEqual(sessionRecords.get(sessionKey), corrupt);
     }
-    // 読取後に別記録が入った場合、旧破損値の解放は比較削除の既存窓口を使う。
-    reset(); onRead = key => { records.set(key, fresh); onRead = null; };
-    early();
-    assert.strictEqual(records.get(store.key), fresh);
-    late();
-    assert.strictEqual(badges.get('ai-last-checkpoint-badge').textContent, '前回停止位置: 画面操作　ui:busho_detail:dom_done');
-    // 解放拒否でも、正常なsession診断は回収する。正常なsession保存値は削除しない。
-    reset(); removeDenied = true; late();
-    assert.ok(badges.has('ai-last-checkpoint-badge'));
-    assert.strictEqual(records.get(store.key), corrupt);
-    assert.strictEqual(sessionRecords.get(sessionKey), sessionRaw);
-    // 永続・sessionとも破損なら表示せず、sessionの既存保全契約を維持する。
-    reset(); sessionRecords.set(sessionKey, corrupt); late();
-    assert.strictEqual(badges.size, 0);
-    assert.strictEqual(records.has(store.key), false);
-    assert.strictEqual(sessionRecords.get(sessionKey), corrupt);
+    // 正規の記録はphase以外の有無や未知の処理名で排除しない。表示文字列を加工しない。
+    for (const data of [{phase:'ui:busho_detail:dom_start'}, {phase:'future:phase',time:now},
+        {phase:' ui:future ',time:0}, {phase:'ui:busho_detail:dom_done',time:now,stage:'dom_done',tabId:'a',generation:1}]) {
+        for (const show of [early, late]) {
+            const raw = JSON.stringify(data);
+            reset(raw); show();
+            assert.strictEqual(badges.size, 1);
+            assert.ok([...badges.values()][0].textContent.endsWith(data.phase));
+            assert.strictEqual(records.get(store.key), raw);
+            [...badges.values()][0].click();
+            assert.strictEqual(records.has(store.key), false);
+            assert.strictEqual(sessionRecords.get(sessionKey), sessionRaw);
+        }
+    }
 });
 
 test('停止診断の回収期限は両表示経路で共通化し新記録とsession診断を消さない', () => {
@@ -27392,7 +27408,7 @@ test('AI緊急・通常内政の修復と施しは共通実行で上限・功績
             assert.strictEqual(castle.defense, 1600-gap + (action === 'Repair' ? Math.min(gap, calc) : 0));
             assert.strictEqual(castle.peoplesLoyalty, 100-gap + (action === 'Charity' ? Math.min(gap, calc) : 0));
             assert.strictEqual(doer.achievementTotal, Math.floor((action === 'Repair' ? Math.min(gap, calc) : calc)*0.5));
-            assert.strictEqual(doer.expPolitics, action === 'Repair' ? 13 : 8);
+            assert.strictEqual(doer.expPolitics, 3 + ctx.GameConfig.Main.PoliticsExperience[action === 'Repair' ? 'DevelopmentAndRepair' : 'Charity']);
             assert.strictEqual(doer.isActionDone, true);
             assert.strictEqual(seen, 1);
         }
@@ -27403,6 +27419,66 @@ test('AI緊急・通常内政の修復と施しは共通実行で上限・功績
         assert.ok(source.includes('this._executeDomestic'+action+'(castle, castellan)'));
         assert.ok(source.includes('this._executeDomestic'+action+'(castle, doer)'));
     }
+});
+
+test('内政経験値は実行時のみ共通設定を加算し、役職成長と既存の能力境界を維持する', () => {
+    const math = Object.create(Math);
+    math.random = () => { throw new Error('内政・役職経験に乱数は不要'); };
+    const ctx = createContext({Math: math});
+    for (const file of ['config', 'constants', 'models', 'domestic_rules', 'personnel_rules', 'command_catalog', 'command_system']) loadScript(ctx, `js/${file}.js`);
+    const cfg = ctx.GameConfig.Main.PoliticsExperience;
+    const Busho = vm.runInContext('Busho', ctx);
+    const Command = vm.runInContext('CommandSystem', ctx);
+    const make = (id, extra = {}) => new Busho({id, name:'試験武将', clan:1, castleId:1, status:'active', birthYear:1530, startYear:1545, endYear:1600, politics:60, strength:60, leadership:60, diplomacy:60, intelligence:60, loyalty:90, charm:70, clanTenureMonths:60, ...extra});
+    for (const [type, method, gain, key, maxKey] of [
+        ['farm','calcDevelopment',cfg.DevelopmentAndRepair,'kokudaka','maxKokudaka'],
+        ['commerce','calcDevelopment',cfg.DevelopmentAndRepair,'commerce','maxCommerce'],
+        ['repair','calcRepair',cfg.DevelopmentAndRepair,'defense','maxDefense'],
+        ['charity','calcCharity',cfg.Charity,'peoplesLoyalty',null]
+    ]) {
+        const a = make(1, {expPolitics:100-gain}), b = make(2, {expPolitics:100-gain});
+        const castle = {id:1,name:'試験拠点',ownerClan:1,gold:99999,rice:99999,kokudaka:10,maxKokudaka:100,commerce:10,maxCommerce:100,defense:10,maxDefense:100,peoplesLoyalty:10,maxPeoplesLoyalty:100};
+        const rules = ctx.DomesticRules;
+        const preview = rules[method](a, 1, false);
+        assert.strictEqual(a.expPolitics,100-gain);
+        const expected = rules[method](make(3,{expPolitics:100}), 1, false);
+        const game = {playerClanId:1,getCurrentTurnCastle:()=>castle,getBusho:id=>id===1?a:b,ui:{showDialog() {throw new Error('unexpected rejection');}},factionSystem:{updateRecognition(){}}};
+        const cmd = new Command(game);
+        let finished = 0;
+        cmd.finishCommand = () => { finished++; };
+        if (type === 'charity') cmd.executeCharity([1,2]); else cmd.executeCommand(type,[1,2]);
+        assert.strictEqual(finished,1);
+        for (const officer of [a,b]) {
+            assert.strictEqual(officer.expPolitics,100);
+            assert.strictEqual(officer.politics,61);
+            assert.strictEqual(officer.isActionDone,true);
+            assert.strictEqual(officer.expLeadership,0);
+            assert.strictEqual(officer.expStrength,0);
+            assert.strictEqual(officer.expDiplomacy,0);
+            assert.strictEqual(officer.expIntelligence,0);
+        }
+        assert.strictEqual(castle[key],Math.min(maxKey?castle[maxKey]:100,10+2*expected));
+        assert.ok(preview <= expected);
+    }
+    for (const [roles, exp] of [
+        [{},[0,0,0,0,0]],
+        [{isCastellan:true},[0,1,cfg.CastellanMonthly,0,0]],
+        [{isGunshi:true},[2,0,cfg.GunshiMonthly,3,5]],
+        [{isCastellan:true,isDaimyo:true},[2,1,cfg.CastellanMonthly,3,2]],
+        [{isCastellan:true,isCommander:true},[2,1,cfg.CastellanMonthly,3,2]]
+    ]) {
+        const officer = make(1,{...roles,isActionDone:true});
+        ctx.PersonnelRules.applyMonthlyRoleProgress(officer,false);
+        assert.deepStrictEqual([officer.expLeadership,officer.expStrength,officer.expPolitics,officer.expDiplomacy,officer.expIntelligence],exp);
+        assert.strictEqual(officer.isActionDone,false);
+    }
+    const officer = make(1,{isCastellan:true});
+    for(let i=0;i<120;i++) {
+        ctx.PersonnelRules.applyMonthlyRoleProgress(officer,false);
+        ctx.DomesticRules.calcDevelopment(officer,1,true);
+    }
+    assert.strictEqual(officer.expPolitics,120*(cfg.CastellanMonthly+cfg.DevelopmentAndRepair));
+    assert.strictEqual(officer.politics,60+Math.floor(officer.expPolitics/100));
 });
 
 test('難易度のAI見積もりは上級と自家を維持し他家のみ段階補正する', () => {

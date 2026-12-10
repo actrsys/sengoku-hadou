@@ -10,7 +10,7 @@
  */
 window.GameConfig = {
     Meta: {
-        Version: 'r1240'
+        Version: 'r1242'
     },
 
     Ending: {
@@ -78,6 +78,13 @@ window.GameConfig = {
             CommanderFamilyMeritMultiplier: 1,
             RetainerMeritMultiplier: 5,
             MinimumRankGap: 2
+        },
+        // 内政経験値の付与量。開発・修復は共通、民施しと役職経験は別の成長経路。
+        PoliticsExperience: {
+            DevelopmentAndRepair: 8,
+            Charity: 5,
+            CastellanMonthly: 2,
+            GunshiMonthly: 2
         },
         Merit: {
             FullTenureMonths: 60,

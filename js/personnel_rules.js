@@ -378,7 +378,7 @@ class PersonnelRules {
 
         if (busho.isCastellan) {
             busho.expStrength = (busho.expStrength || 0) + 1;
-            busho.expPolitics = (busho.expPolitics || 0) + 3;
+            busho.expPolitics = (busho.expPolitics || 0) + GameConfig.Main.PoliticsExperience.CastellanMonthly;
         }
         if (busho.isDaimyo || busho.isCommander) {
             busho.expLeadership = (busho.expLeadership || 0) + 2;
@@ -388,7 +388,7 @@ class PersonnelRules {
         if (busho.isGunshi) {
             busho.expLeadership = (busho.expLeadership || 0) + 2;
             busho.expIntelligence = (busho.expIntelligence || 0) + 5;
-            busho.expPolitics = (busho.expPolitics || 0) + 2;
+            busho.expPolitics = (busho.expPolitics || 0) + GameConfig.Main.PoliticsExperience.GunshiMonthly;
             busho.expDiplomacy = (busho.expDiplomacy || 0) + 3;
         }
         if (!busho.isDaimyo && isGoldShort) {
