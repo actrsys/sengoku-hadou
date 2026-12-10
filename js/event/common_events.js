@@ -1974,7 +1974,6 @@ window.GameEvents.push({
             
             const clanId = currentCastle.ownerClan;
             const daimyo = game.getClanDaimyo(clanId);
-            const clanBushos = game.getClanBushos(clanId).filter(b => !window.LifeStatusRules.isDead(b));
             
             // 何らかの理由でその大名家に大名がいなければスキップします
             if (!daimyo) continue;

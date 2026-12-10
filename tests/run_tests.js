@@ -44702,11 +44702,11 @@ test('r833 月次浪人二人のAI仕官は途中再編を保留してイベン�
     const daimyo = { id: 100, clan: 2, status: 'active', affinity: 0 };
     const ronins = [101, 102].map(id => ({ id, clan: 0, castleId: 20, status: 'ronin', affinity: 0, name: '浪人', belongKunishuId: 0, isAutoLeader: false }));
     const castle = { id: 20, ownerClan: 2 };
-    let factions = 0, recruits = 0;
+    let factions = 0, recruits = 0, redundantRosterReads = 0;
     const game = { phase: 'game', year: 1570, month: 6, flags: {}, playerClanId: 1,
         bushos: [daimyo, ...ronins], castles: [castle], clans: [{ id: 2 }],
         getCastle(id){ return id === 20 ? castle : null; },
-        getClanBushos(id){ return this.bushos.filter(b => b.clan === id); },
+        getClanBushos(id){ redundantRosterReads++; return this.bushos.filter(b => b.clan === id); },
         getClanDaimyo(id){ return id === 2 ? daimyo : null; },
         getClan(id){ return this.clans.find(c => c.id === id); },
         factionSystem: { updateFactions(){ factions++; assert.strictEqual(recruits, 2, '全員が加入後に再選挙する'); } },
@@ -44720,6 +44720,7 @@ test('r833 月次浪人二人のAI仕官は途中再編を保留してイベン�
     game.eventManager = new (vm.runInContext('EventManager', ctx))(game);
     await game.eventManager.processEvents('startMonth_after');
     assert.strictEqual(recruits, 2);
+    assert.strictEqual(redundantRosterReads, 0, '宿敵判定の共通Rules以外で未使用の仕官先名簿を取得しない');
     assert.strictEqual(factions, 1, '全国の派閥更新は一度だけ');
 });
 

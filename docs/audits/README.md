@@ -1,3 +1,4 @@
+- [r1254 月次浪人仕官の未使用名簿集計撤去（PERF-1254-01）](./r1254_ronin_employment_unused_roster_cleanup_2026-12-11.md)
 - [r1253 拠点割譲時の国主検索の所属索引再利用（PERF-1253-01）](./r1253_cession_commander_index_reuse_2026-12-10.md)
 - [r1252 史実イベントの官位・明智家臣検索の所属索引再利用（PERF-1252-01）](./r1252_historical_rank_and_retainer_index_reuse_2026-12-10.md)
 - [r1251 史実イベントの処遇対象検索の所属索引再利用（PERF-1251-01）](./r1251_historical_aftermath_index_reuse_2026-12-10.md)
