@@ -10,7 +10,7 @@
  */
 window.GameConfig = {
     Meta: {
-        Version: 'r1257'
+        Version: 'r1258'
     },
 
     Ending: {

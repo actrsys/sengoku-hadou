@@ -21719,6 +21719,14 @@ test('r456 攻城戦の援軍帰還で戦死者を二重計上しない', () => 
     const fieldOnly = manager.getReinforcementReturnCounts({ soldiers: 400, fieldLoss: 100 }, 'reinforcement', {});
     assert.strictEqual(fieldOnly.survivingSoldiers, 400);
     assert.strictEqual(fieldOnly.totalLoss, 100);
+    // 野戦逃亡と大雪の双方がある場合も、戦闘損害の帰属のみを補正する。
+    const mixed = { soldiers: 250, fieldLoss: 100, fieldDesertionLoss: 40, siegeSnowLoss: 15 };
+    const mixedState = { reinforcement: mixed, _siegeReinforcementStartSoldiers: { reinforcement: 300 } };
+    const mixedCounts = manager.getReinforcementReturnCounts(mixed, 'reinforcement', mixedState);
+    assert.strictEqual(mixedCounts.totalLoss, 150);
+    assert.strictEqual(mixedCounts.recordedLoss, 95);
+    const bounded = manager.getReinforcementReturnCounts({soldiers: 0, fieldLoss: 10, fieldDesertionLoss: 20, siegeSnowLoss: 30}, 'reinforcement', {});
+    assert.strictEqual(bounded.recordedLoss, 0, '各段階の損害以上は差し引かない');
     assert.ok(read('js/war.js').includes('this.recordSiegeReinforcementStartingSoldiers(s);'));
     assert.ok(read('js/war_effort.js').includes('this.getReinforcementReturnCounts(reinf, reinforcementKey, s)'));
 });
@@ -36956,7 +36964,10 @@ test('r708 実家滅亡時の未亡人帰還は死亡夫の旧姻戚キャッシ
 test('r709 野戦で全滅した援軍の兵糧は陣営の継戦判定に含めない', () => {
     const ctx = createContext({ addEventListener() {}, document: { getElementById() { return null; } } });
     loadScript(ctx, 'js/field_war.js');
+    loadScript(ctx, 'js/war.js');
+    loadScript(ctx, 'js/war_effort.js');
     const Field = vm.runInContext('FieldWarManager', ctx);
+    const War = vm.runInContext('WarManager', ctx);
     const create = (missingSide) => {
         const war = new Field({ playerClanId: 1 });
         war.active = true;
@@ -36988,6 +36999,27 @@ test('r709 野戦で全滅した援軍の兵糧は陣営の継戦判定に含め
         assert.strictEqual(war.groupStats[side + '_ally'].rice, 100, '部隊消滅時点では兵糧箱は残る');
         assert.strictEqual(war.checkEndCondition(), true, '生存隊の兵糧が尽きれば決着する');
         assert.strictEqual(war.result, side === 'atk' ? 'attacker_lose' : 'attacker_win_fatal');
+    }
+    // 攻守・自他援軍の逃亡だけを、実際の所属データに記録する。
+    for (const side of ['atk', 'def']) for (const self of [false, true]) {
+        const field = create(side);
+        const key = side === 'atk' ? (self ? 'selfReinforcement' : 'reinforcement') : (self ? 'defSelfReinforcement' : 'defReinforcement');
+        const group = side + (self ? '_self' : '_ally');
+        field.warState[key] = { soldiers: 500, fieldLoss: 500 };
+        field.warState.deadSoldiers = {attacker: 100, defender: 100};
+        const reinf = field.warState[key];
+        field.groupStats[group] = {rice: 100, morale: 0, training: 50};
+        const unit = {groupId: group, isAttacker: side === 'atk', isReinforcement: true, isSelfReinforcement: self};
+        field.units = [{...unit,id: 3,soldiers: 200},{...unit,id: 4,soldiers: 250}];
+        assert.strictEqual(field.checkMoraleCollapse(), true);
+        assert.strictEqual(field.checkMoraleCollapse(), false, '同じ逃亡兵を再加算しない');
+        assert.strictEqual(reinf.fieldDesertionLoss, 450);
+        assert.deepStrictEqual(field.warState.deadSoldiers, {attacker: 100, defender: 100});
+        reinf.soldiers = 0;
+        const manager = new War({});
+        const counts = manager.getReinforcementReturnCounts(reinf, key, field.warState);
+        assert.strictEqual(counts.totalLoss, 500, '援軍自身の既存回復対象は維持');
+        assert.strictEqual(counts.recordedLoss, 50, '本隊から差し引くのは援軍の実戦闘損害のみ');
     }
     for (const side of ['atk', 'def']) {
         const war = create(side);

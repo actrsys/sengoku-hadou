@@ -2713,6 +2713,14 @@ class FieldWarManager {
             if (unitMorale <= 0 && u.soldiers > 0) {
                 this.game?.warManager?.recordOtherWarProgressEvent?.('field', this.warState, `${u.name}隊の士気が崩壊`);
                 this.log(`士気が完全に崩壊し、${u.name}隊の兵士たちは戦場から逃亡した！`);
+                // 逃亡は戦闘損害総計に入らない。援軍分だけ帰還時の損害帰属に残す。
+                if (u.isReinforcement) {
+                    const key = u.isAttacker
+                        ? (u.isSelfReinforcement ? 'selfReinforcement' : 'reinforcement')
+                        : (u.isSelfReinforcement ? 'defSelfReinforcement' : 'defReinforcement');
+                    const reinf = this.warState?.[key];
+                    if (reinf) reinf.fieldDesertionLoss = (reinf.fieldDesertionLoss || 0) + u.soldiers;
+                }
                 u.soldiers = 0;
                 
                 // マップ上にアイコンが残っていたら隠します
