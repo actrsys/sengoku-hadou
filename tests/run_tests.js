@@ -339,8 +339,8 @@ test('r652 AI軍団新設の随伴家臣は一つの資格・人数式を任命�
     assert.strictEqual((body.match(/const getDirectFactionEscorts =/g) || []).length, 1, '随伴資格の定義は一箇所');
     assert.strictEqual((body.match(/b\.factionId !== newCommander\.factionId/g) || []).length, 1, '随伴資格の派閥判定は一箇所');
     assert.strictEqual((body.match(/Math\.floor\(directBushos\.length \/ 3\)/g) || []).length, 1, '随伴上限計算の重複なし');
-    assert.strictEqual((body.match(/getDirectFactionEscorts\((?:plannedEscortCount)?\)/g) || []).length, 2, '見積りと任命後にそれぞれ資格を取得する');
-    assert.ok(body.indexOf('getDirectFactionEscorts(plannedEscortCount)', body.indexOf('this.game.affiliationSystem.moveCastle(newCommander')) > 0,
+    assert.strictEqual((body.match(/getDirectFactionEscorts\(newCommander(?:, plannedEscortCount)?\)/g) || []).length, 2, '見積りと任命後にそれぞれ資格を取得する');
+    assert.ok(body.indexOf('getDirectFactionEscorts(newCommander, plannedEscortCount)', body.indexOf('this.game.affiliationSystem.moveCastle(newCommander')) > 0,
         '国主移動後に候補を再取得する');
 });
 
@@ -43457,59 +43457,91 @@ test('r808 同城国主任命は名簿の順序と着任履歴を維持する', 
 
 // AIの新軍団編成も、所属Systemの通常転任を経由しつつ国主席の確定まで城主選考を保留する。
 test('r808 AI国主新設は転任途中の仮城主任命履歴と重複描画を作らない', () => {
-    const ctx=createContext({
-        Legion:class Legion{constructor(d){Object.assign(this,d);}},
-        BushoStatusRules:{isActive:b=>b.status==='active'},
-        LifeStatusRules:{isPresent:b=>b.status==='active'}
-    });
-    loadScript(ctx,'js/affiliation_system.js'); loadScript(ctx,'js/ai_staffing.js'); loadScript(ctx,'js/castle_manager.js');
-    const Aff=vm.runInContext('AffiliationSystem',ctx), Staff=vm.runInContext('AIStaffing',ctx);
-    const castles=Array.from({length:8},(_,i)=>({id:i+1,ownerClan:4,legionId:0,
-        provinceId:i===0?1:2,castellanId:0,samuraiIds:[],
-        name:`直轄${i+1}`,soldiers:5000,kokudaka:i===1?5000:500,
-        maxKokudaka:i===1?7000:1000,defense:i===1?800:200,maxDefense:i===1?1000:300}));
-    const makeBusho=(id,castleId,extra={})=>({id,clan:4,castleId,status:'active',fullName:`武将${id}`,
-        name:`武将${id}`,loyalty:95,leadership:60,strength:60,politics:60,diplomacy:60,
-        baseLeadership:60,baseIntelligence:60,basePolitics:60,baseDiplomacy:60,
-        intelligence:60,charm:60,achievementTotal:100,isDaimyo:false,isCastellan:false,
-        isCommander:false,isFactionLeader:false,isGunshi:false,factionId:0,...extra});
-    const leader=makeBusho(1,1,{isDaimyo:true,isCastellan:true});
-    const candidate=makeBusho(20,8,{achievementTotal:1500,leadership:95,strength:90,intelligence:90});
-    const bushos=[leader,candidate];
-    for(let i=2;i<=8;i++) bushos.push(makeBusho(100+i,i,{leadership:20,strength:20,politics:20,
-        diplomacy:20,intelligence:20,charm:20,isCastellan:i!==2}));
-    castles[0].castellanId=1;
-    for(const b of bushos) castles[b.castleId-1].samuraiIds.push(b.id);
-    for(let i=3;i<=8;i++) castles[i-1].castellanId=100+i;
-    const history=[];let paints=0; const game={year:1570,month:1,phase:'game',playerClanId:99,
-        legions:[],castles,bushos,
-        getCurrentTurnId:()=>1570*12+1,
-        getBusho:id=>bushos.find(b=>b.id===Number(id)),
-        getCastle:id=>castles.find(c=>c.id===Number(id)),
-        getClan:id=>id===4?{name:'AI家'}:null,
-        getClanBushos:id=>bushos.filter(b=>b.clan===Number(id)),
-        getClanCastles:id=>castles.filter(c=>c.ownerClan===Number(id)),
-        getClanDaimyo:()=>leader,getDaimyoHomeCastle:()=>castles[0],
-        getCastleBushos:id=>game.getCastle(id).samuraiIds.map(n=>game.getBusho(n)).filter(Boolean),
-        getLegionByClanNo:(id,no)=>game.legions.find(l=>l.clanId===id&&l.legionNo===no),
-        factionSystem:{handleMove(){}},historySystem:{record:t=>history.push(t)},
-        aiOperationManager:{operations:{}},castleManager:{disbandLegion(){}},
+    const run = (mode) => {
+        const ctx=createContext({
+            Legion:class Legion{constructor(d){Object.assign(this,d);}},
+            BushoStatusRules:{isActive:b=>b.status==='active'},
+            LifeStatusRules:{isPresent:b=>b.status==='active'}
+        });
+        loadScript(ctx,'js/affiliation_system.js'); loadScript(ctx,'js/ai_staffing.js'); loadScript(ctx,'js/castle_manager.js');
+        const Aff=vm.runInContext('AffiliationSystem',ctx), Staff=vm.runInContext('AIStaffing',ctx);
+        const castles=Array.from({length:8},(_,i)=>({id:i+1,ownerClan:4,legionId:0,
+            provinceId:i===0?1:2,castellanId:0,samuraiIds:[],
+            name:`直轄${i+1}`,soldiers:5000,kokudaka:i===1?5000:500,
+            maxKokudaka:i===1?7000:1000,defense:i===1?800:200,maxDefense:i===1?1000:300}));
+        const makeBusho=(id,castleId,extra={})=>({id,clan:4,castleId,status:'active',fullName:`武将${id}`,
+            name:`武将${id}`,loyalty:95,leadership:60,strength:60,politics:60,diplomacy:60,
+            baseLeadership:60,baseIntelligence:60,basePolitics:60,baseDiplomacy:60,
+            intelligence:60,charm:60,achievementTotal:100,isDaimyo:false,isCastellan:false,
+            isCommander:false,isFactionLeader:false,isGunshi:false,factionId:0,...extra});
+        const leader=makeBusho(1,1,{isDaimyo:true,isCastellan:true});
+        const candidate=makeBusho(20,8,{achievementTotal:1500,leadership:95,strength:90,intelligence:90});
+        const bushos=[leader,candidate];
+        // 首位の国主が単独在城で転任できない場合も、次順位を試す。
+        if (mode === 'commander') {
+            const blocked = makeBusho(30,7,{achievementTotal:2000,isFactionLeader:true,factionId:30,isCastellan:true});
+            bushos.push(blocked);
+        }
+        for(let i=2;i<=8;i++) if (!(mode === 'commander' && i === 7)) bushos.push(makeBusho(100+i,i,{leadership:20,strength:20,politics:20,
+            diplomacy:20,intelligence:20,charm:20,isCastellan:i!==2}));
+        castles[0].castellanId=1;
+        for(const b of bushos) castles[b.castleId-1].samuraiIds.push(b.id);
+        for(let i=3;i<=8;i++) castles[i-1].castellanId=100+i;
+        if (mode === 'commander') castles[6].castellanId=30;
+        // 二番目の国の本拠は5。首位の国が後方化、または人員不足なら次の国を使う。
+        if (mode === 'rear' || mode === 'staff' || mode === 'none') {
+            for (let i=4;i<8;i++) castles[i].provinceId=3;
+            castles[4].maxKokudaka=3000; castles[4].kokudaka=2500;
+            castles[4].maxDefense=600; castles[4].defense=500;
+            if (mode === 'staff') {
+                for (const b of bushos) if (b.castleId>=2 && b.castleId<=4) b.status='dead';
+            }
+        }
+        const history=[];let paints=0; const game={year:1570,month:1,phase:'game',playerClanId:99,
+            legions:[],castles,bushos,
+            getCurrentTurnId:()=>1570*12+1,
+            getBusho:id=>bushos.find(b=>b.id===Number(id)),
+            getCastle:id=>castles.find(c=>c.id===Number(id)),
+            getClan:id=>id===4?{name:'AI家'}:null,
+            getClanBushos:id=>bushos.filter(b=>b.clan===Number(id)),
+            getClanCastles:id=>castles.filter(c=>c.ownerClan===Number(id)),
+            getClanDaimyo:()=>leader,getDaimyoHomeCastle:()=>castles[0],
+            getCastleBushos:id=>game.getCastle(id).samuraiIds.map(n=>game.getBusho(n)).filter(Boolean),
+            getLegionByClanNo:(id,no)=>game.legions.find(l=>l.clanId===id&&l.legionNo===no),
+            factionSystem:{handleMove(){}},historySystem:{record:t=>history.push(t)},
+            aiOperationManager:{operations:{}},castleManager:{disbandLegion(){}},
+        };
+        game.affiliationSystem=new Aff(game);
+        game.affiliationSystem.updateUI=()=>{paints++;};
+        game.updateCastleLord=c=>game.affiliationSystem.updateCastleLord(c);
+        const staffing=new Staff(game);
+        staffing._hasPotentialEnemyNeighbor=(_,cs)=>mode !== 'none' && (mode !== 'rear' || cs[0].provinceId === 3);
+        game.castleManager = new (vm.runInContext('CastleManager', ctx))(game);
+        if (vm.runInContext('typeof AIOperationManager', ctx) === 'undefined') loadScript(ctx, 'js/ai_operation.js');
+        game.aiOperationManager = new (vm.runInContext('AIOperationManager', ctx))(game);
+        const created=staffing.createNewLegionIfNeeded(4);
+        if (mode === 'none') {
+            assert.strictEqual(created,false);
+            assert.strictEqual(game.legions.length,0);assert.strictEqual(candidate.castleId,8);
+            assert.strictEqual(history.length,0);assert.strictEqual(paints,0);
+            assert.ok(castles.every(c=>c.legionId===0));
+            return;
+        }
+        assert.strictEqual(created,true,'正常な8直轄城と前線を持つAIの軍団新設は成立する');
+        assert.strictEqual(candidate.isCommander,true);
+        assert.strictEqual(game.getCastle(candidate.castleId).castellanId,20,'最終的な国主城主は新国主');
+        assert.strictEqual(history.filter(t=>t.includes('【城主任命】')&&t.includes(game.getCastle(candidate.castleId).name)).length,0,
+            '国主席確定前の一時的な城主選考・任命履歴を発生させない');
+        assert.strictEqual(paints,1,'任命が済んでから描画をまとめて一度だけ行う');
+        assert.strictEqual(candidate.castleId, mode === 'rear' || mode === 'staff' ? 5 : 2);
+        if (mode === 'commander') {
+            assert.strictEqual(game.getBusho(30).castleId,7);
+            assert.strictEqual(game.getBusho(30).isCommander,false);
+            assert.strictEqual(castles[6].castellanId,30);
+        }
+        assert.strictEqual(game.legions.filter(l=>l.commanderId>0).length,1);
     };
-    game.affiliationSystem=new Aff(game);
-    game.affiliationSystem.updateUI=()=>{paints++;};
-    game.updateCastleLord=c=>game.affiliationSystem.updateCastleLord(c);
-    const staffing=new Staff(game);
-    staffing._hasPotentialEnemyNeighbor=()=>true;
-    game.castleManager = new (vm.runInContext('CastleManager', ctx))(game);
-    if (vm.runInContext('typeof AIOperationManager', ctx) === 'undefined') loadScript(ctx, 'js/ai_operation.js');
-    game.aiOperationManager = new (vm.runInContext('AIOperationManager', ctx))(game);
-    const created=staffing.createNewLegionIfNeeded(4);
-    assert.strictEqual(created,true,'正常な8直轄城と前線を持つAIの軍団新設は成立する');
-    assert.strictEqual(candidate.isCommander,true);
-    assert.strictEqual(game.getCastle(candidate.castleId).castellanId,20,'最終的な国主城主は新国主');
-    assert.strictEqual(history.filter(t=>t.includes('【城主任命】')&&t.includes('直轄2')).length,0,
-        '国主席確定前の一時的な城主選考・任命履歴を発生させない');
-    assert.strictEqual(paints,1,'任命が済んでから描画をまとめて一度だけ行う');
+    for (const mode of ['normal','commander','rear','staff','none']) run(mode);
 });
 
 
@@ -52349,7 +52381,7 @@ test('AI居城移転の人口帯と軍団新設の代表選定は元の候補順
     const d={...c,id:5};reachable=[from,d,c];staffing.relocateDaimyo(from,leader);assert.strictEqual(destination,5,'同点は到達順');
     const source=read('js/ai_staffing.js');
     const section=source.slice(source.indexOf('        // 新国主の選定'),source.indexOf('        // 対象城の選定'));
-    const select=vm.runInContext('(function(clanId){'+section+';return newCommander.id;})',ctx);
+    const select=vm.runInContext('(function(clanId){'+section+';return candidates[0].id;})',ctx);
     const member=(id,factionId,achievementTotal,isFactionLeader=false)=>({id,factionId,achievementTotal,isFactionLeader,status:'active',baseLeadership:60,baseIntelligence:60,basePolitics:60,baseDiplomacy:60});
     let roster=[member(1,1,2000,true),member(2,2,3000,true),member(3,1,0),member(4,1,0)];
     const pick=()=>select.call({game:{getClanBushos:()=>roster}},2);

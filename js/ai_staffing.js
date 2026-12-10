@@ -346,38 +346,23 @@ class AIStaffing {
         const candidates = myBushos.filter(b => !b.isDaimyo && !b.isCommander && PersonnelRules.canAIAppointCommander(b));
         if (candidates.length === 0) return false; // ★変更：失敗時は false を返す
         
-        let newCommander = null;
-        const factionLeaders = candidates.filter(b => b.isFactionLeader);
-        if (factionLeaders.length > 0) {
-            if (factionLeaders.length === 1) {
-                newCommander = factionLeaders[0];
-            } else {
-                // 同じ厳密factionIdごとの人数を一度だけ数える。
-                const factionMemberCounts = new Map();
-                myBushos.forEach(b => {
-                    if (Number.isNaN(b.factionId)) return; // NaN === NaN は従来falseなので数えない
-                    factionMemberCounts.set(b.factionId, (factionMemberCounts.get(b.factionId) || 0) + 1);
-                });
-                let bestCount = -1;
-                for (const candidate of factionLeaders) {
-                    const count = Number.isNaN(candidate.factionId) ? 0 : (factionMemberCounts.get(candidate.factionId) || 0);
-                    if (count > bestCount || (count === bestCount
-                        && (candidate.achievementTotal || 0) - (newCommander.achievementTotal || 0) > 0)) {
-                        newCommander = candidate;
-                        bestCount = count;
-                    }
-                }
-            }
-        } else {
-            // 同点なら旧stable sortと同じく元の名簿で先に現れた候補を維持する。
-            newCommander = candidates[0];
-            for (let i = 1; i < candidates.length; i++) {
-                const candidate = candidates[i];
-                if ((candidate.achievementTotal || 0) - (newCommander.achievementTotal || 0) > 0) {
-                    newCommander = candidate;
-                }
+        // 派閥主・派閥人数・功績・名簿順の既存優先順位を全候補に適用する。
+        const factionMemberCounts = new Map();
+        if (candidates.filter(b => b.isFactionLeader).length > 1) {
+            for (const b of myBushos) {
+                if (Number.isNaN(b.factionId)) continue;
+                factionMemberCounts.set(b.factionId, (factionMemberCounts.get(b.factionId) || 0) + 1);
             }
         }
+        const factionSize = candidate => Number.isNaN(candidate.factionId) ? 0 : (factionMemberCounts.get(candidate.factionId) || 0);
+        candidates.sort((a, b) => {
+            if (!!a.isFactionLeader !== !!b.isFactionLeader) return a.isFactionLeader ? -1 : 1;
+            if (a.isFactionLeader && b.isFactionLeader) {
+                const diff = factionSize(b) - factionSize(a);
+                if (diff !== 0) return diff;
+            }
+            return (b.achievementTotal || 0) - (a.achievementTotal || 0);
+        });
 
         // 対象城の選定：大名の居城移動ロジック（スコア計算）を参照して平均を基準に評価
         let sumMaxKoku = 0, sumMaxDef = 0, sumKoku = 0, sumDef = 0;
@@ -399,49 +384,21 @@ class AIStaffing {
             kokudaka: avgKoku,
             defense: avgDef
         };
-        const castleScores = [];
-        let best = null;
-        for (const target of candidateCastles) {
-            const score = this._scoreCastleRelativeToBaseline(target, relativeBaseline);
-            const entry = { castle: target, score };
-            castleScores.push(entry);
-            // 同点は従来の安定ソートと同じく候補の先着を優先。
-            if (best === null || score > best.score) best = entry;
+        // 各国の本拠と担当拠点は旧来どおり上位2/3城。国の順位は本拠評価順とする。
+        const castleScores = candidateCastles.map(target => ({
+            castle: target, score: this._scoreCastleRelativeToBaseline(target, relativeBaseline)
+        }));
+        castleScores.sort((a, b) => b.score - a.score);
+        const castlesByProvince = new Map();
+        for (const { castle } of castleScores) {
+            let group = castlesByProvince.get(castle.provinceId);
+            if (!group) castlesByProvince.set(castle.provinceId, group = []);
+            const maxAssignCount = occupiedProvinces.has(castle.provinceId) ? 2 : 3;
+            if (group.length < maxAssignCount) group.push(castle);
         }
-        const baseCastle = best.castle;
 
-        // 選ばれた本拠と同じ国だけを順位付けする。他国の候補は採用しない。
-        const sameProvinceCastles = castleScores.filter(cs => cs.castle.provinceId === baseCastle.provinceId);
-        sameProvinceCastles.sort((a, b) => b.score - a.score);
-        const maxAssignCount = occupiedProvinces.has(baseCastle.provinceId) ? 2 : 3;
-        const targetCastles = sameProvinceCastles.slice(0, maxAssignCount).map(cs => cs.castle);
-
-        // ==========================================
-        // ★今回追加：解散条件を満たすような無駄な新設をブロックする魔法
-        // ==========================================
-        // 【ブロック条件①】すべての隣接拠点が「自勢力」または「同盟・支配・従属」しかない場合
-        const hasEnemyNeighbor = this._hasPotentialEnemyNeighbor(clanId, targetCastles);
-        if (!hasEnemyNeighbor) return false; // ★変更：失敗時は false を返す
-
-        // 【ブロック条件②】新設後の武将数が拠点数を下回る場合（人手不足）
-        const futureLegionBushoIds = new Set();
-        // 国主任命と同時に移す派閥家臣も含め、元の城に留守居が残るかを確定前に判定する。
-        const plannedMoverIds = new Set([newCommander.id]);
-        
-        // 1. 元々軍団の対象となる城にいる武将をカウント
-        targetCastles.forEach(c => {
-            for (const b of this.game.getCastleBushos(c.id)) {
-                if (window.BushoStatusRules.isActiveClanMember(b, clanId)) futureLegionBushoIds.add(b.id);
-            }
-        });
-        
-        // 2. 新国主をカウント
-        futureLegionBushoIds.add(newCommander.id);
-        
-        // 3. お供の武将をカウント（同じ派閥の直轄武将の1/3）。
-        // 任命後に旧城の城主が変わり得るため、候補資格は再取得しつつ、
-        // 事前に確定した随伴人数は引き継いで人員見積りを維持する。
-        const getDirectFactionEscorts = (plannedCount = null) => {
+        // 任命前後で随伴資格・1/3上限の正本を共有する。
+        const getDirectFactionEscorts = (newCommander, plannedCount = null) => {
             const directBushos = [];
             // 任命前は全候補数が必要。任命後は予定人数が上限なので、名簿順の先頭から必要数だけ取得する。
             if (plannedCount === 0) return directBushos;
@@ -456,29 +413,42 @@ class AIStaffing {
             if (plannedCount === null) directBushos.length = Math.floor(directBushos.length / 3);
             return directBushos;
         };
-        let plannedEscortCount = 0;
-        if (newCommander.factionId !== 0) {
-            const plannedEscorts = getDirectFactionEscorts();
-            plannedEscortCount = plannedEscorts.length;
-            for (const b of plannedEscorts) {
-                futureLegionBushoIds.add(b.id);
-                plannedMoverIds.add(b.id);
+        // 事前判定中は状態を変更しない。同じ国主の随伴見積りは今回の探索内だけ再利用する。
+        const commanderPlans = new Map();
+        let selected = null;
+        for (const targetCastles of castlesByProvince.values()) {
+            if (!this._hasPotentialEnemyNeighbor(clanId, targetCastles)) continue;
+            const baseCastle = targetCastles[0];
+            const residentIds = new Set();
+            for (const c of targetCastles) {
+                for (const b of this.game.getCastleBushos(c.id)) {
+                    if (window.BushoStatusRules.isActiveClanMember(b, clanId)) residentIds.add(b.id);
+                }
             }
+            for (const newCommander of candidates) {
+                let plan = commanderPlans.get(newCommander);
+                if (!plan) {
+                    const escorts = newCommander.factionId !== 0 ? getDirectFactionEscorts(newCommander) : [];
+                    const plannedMoverIds = new Set([newCommander.id, ...escorts.map(b => b.id)]);
+                    const originCastle = this.game.getCastle(newCommander.castleId);
+                    const needsStayBehind = originCastle && Number(originCastle.ownerClan) === Number(clanId);
+                    const hasStayBehind = !needsStayBehind || this.game.getCastleBushos(originCastle.id).some(b =>
+                        window.BushoStatusRules.isActiveClanMember(b, clanId) && !plannedMoverIds.has(b.id));
+                    plan = { plannedMoverIds, plannedEscortCount: escorts.length, originCastle, hasStayBehind };
+                    commanderPlans.set(newCommander, plan);
+                }
+                if (!plan.hasStayBehind && Number(plan.originCastle.id) !== Number(baseCastle.id)) continue;
+                const futureLegionBushoIds = new Set(residentIds);
+                for (const id of plan.plannedMoverIds) futureLegionBushoIds.add(id);
+                if (futureLegionBushoIds.size < targetCastles.length) continue;
+                selected = { newCommander, baseCastle, targetCastles, plannedEscortCount: plan.plannedEscortCount };
+                break;
+            }
+            if (selected) break;
         }
+        if (!selected) return false;
+        const { newCommander, baseCastle, targetCastles, plannedEscortCount } = selected;
 
-        // 自発的な国主任命で元の拠点が無人になると、城主不在でAIの拠点行動が失われる。
-        // 軍団の席を確保した後で取り消すのではなく、正規の人事が始まる前に見送る。
-        const originCastle = this.game.getCastle(newCommander.castleId);
-        if (originCastle && Number(originCastle.ownerClan) === Number(clanId)
-            && Number(originCastle.id) !== Number(baseCastle.id)) {
-            const hasStayBehind = this.game.getCastleBushos(originCastle.id).some(b =>
-                window.BushoStatusRules.isActiveClanMember(b, clanId) && !plannedMoverIds.has(b.id));
-            if (!hasStayBehind) return false;
-        }
-
-        if (futureLegionBushoIds.size < targetCastles.length) return false; // ★変更：失敗時は false を返す
-        // ==========================================
-        
         // ★修正：人事部の魔法を呼び出します！
         const newLegionNo = this.assignNewLegion(clanId, newCommander.id);
         
@@ -502,7 +472,7 @@ class AIStaffing {
         // 見積りの人数は保持し、最新の役職資格で随伴者を再評価する。
         // 複数の転任元・到着先は所属Systemで収集して最後に一度だけ更新する。
         if (newCommander.factionId !== 0) {
-            const escorts = getDirectFactionEscorts(plannedEscortCount).filter(b =>
+            const escorts = getDirectFactionEscorts(newCommander, plannedEscortCount).filter(b =>
                 Number(b.castleId) !== Number(baseCastle.id));
             if (escorts.length > 0) {
                 this.game.affiliationSystem.moveCastleGroup(escorts, baseCastle.id, {
