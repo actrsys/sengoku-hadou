@@ -4368,8 +4368,8 @@ class DiplomacyManager {
             availablePrincess = unmarriedPrincesses[0] || null;
         }
         if (availablePrincess) {
-            const targetBushos = this.game.bushos
-                .filter(b => Number(b.clan) === Number(targetClanId) && window.BushoStatusRules.isActive(b) && !b.female && (!aiVsAi || !Array.isArray(b.wifeIds) || b.wifeIds.length === 0))
+            const targetBushos = this.game.getClanBushos(targetClanId)
+                .filter(b => window.BushoStatusRules.isActive(b) && !b.female && (!aiVsAi || !Array.isArray(b.wifeIds) || b.wifeIds.length === 0))
                 .sort((a, b) => {
                     const weight = busho => {
                         const familyIds = Array.isArray(busho.familyIds) ? busho.familyIds : [];

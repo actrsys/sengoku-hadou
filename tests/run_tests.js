@@ -2967,6 +2967,34 @@ test('和睦条件の姫はAI同士で架空姫だけ、プレイヤーへの要
     assert.strictEqual(marriage, undefined, 'AI同士で架空姫がいなければ史実姫を自動消費しない');
 });
 
+test('和睦縁組の候補は共有所属索引を使い、同点順・現役資格・所属変更を維持する', () => {
+    const ctx = createContext({addEventListener() {}});
+    for (const file of ['constants', 'game', 'affiliation_system', 'diplomacy']) loadScript(ctx, `js/${file}.js`);
+    const game = vm.runInContext('Object.create(GameManager.prototype)', ctx);
+    const Diplomacy = vm.runInContext('DiplomacyManager', ctx);
+    const Affiliation = vm.runInContext('AffiliationSystem', ctx);
+    const groom = (id, clan, extra = {}) => ({id, clan, status: 'active', birthYear: 1540, female: false, wifeIds: [], familyIds: [], ...extra});
+    const first = groom(201, '2'), second = groom(202, 2), outsider = groom(203, 3);
+    game.bushos = [groom(204, 2, {status:'unborn'}), groom(205, 2, {status:'dead'}),
+        groom(206, 2, {female:true}), groom(207, 2, {wifeIds:[1], birthYear:1545}), first, outsider, second];
+    game.clans = [{id:1, princessIds:[90001]}, {id:2, princessIds:[]}, {id:3, princessIds:[]}];
+    game.princesses = [{id:90001, status:'unmarried', birthYear:1545}];
+    game.castles = [];
+    game.playerClanId = 3;
+    const diplomacy = new Diplomacy(game), affiliation = new Affiliation(game);
+    const select = aiVsAi => diplomacy._buildTruceConditionOptions(1, '2', {aiVsAi}).find(o => o.type === 'marriage')?.busho;
+    const initialOrder = game.getClanBushos(2).slice();
+    assert.strictEqual(select(true), first, '同点時は元名簿順。数値文字列の所属も同じ候補');
+    assert.strictEqual(select(false), first, '既婚者は未婚者より下位の従来評価');
+    assert.deepStrictEqual(game.getClanBushos(2), initialOrder, '共有配列をソートしない');
+    affiliation.setClanIdRaw(first, 3);
+    assert.strictEqual(select(true), second, '所属変更後は旧所属候補を再利用しない');
+    second.status = 'dead';
+    assert.strictEqual(select(true), undefined, '現役状態は索引に固定しない');
+    affiliation.setClanIdRaw(outsider, 2);
+    assert.strictEqual(select(true), outsider, '移籍先に新候補を反映する');
+});
+
 test('架空姫は共通BINの汎用姫名と読みを保持して姫情報画面へ渡す', () => {
     const ctx = createContext({
         FamilyLinker: { rebuildAllFamilyIds() {} },
@@ -9918,6 +9946,10 @@ test('厳密な現役所属資格は内政給金・外交断交・割譲・調�
         const expectedScore = 30 + (baseGold < spend*2 && ratio > .5 ? 20*Math.min(1,(ratio-.5)/1.5) : 0);
         assert.strictEqual(ctx.AIDomesticPriorityRules.calcCommerceBaseScore(game,source,{}),expectedScore);
         assert.deepStrictEqual(salaryCalls,eligible ? [3,4] : [4]);
+        salaryCalls.length = 0;
+        const economyEligible = Number(clan) === Number(owner) && status === 'active' && belongKunishuId === 0;
+        assert.strictEqual(ctx.EconomyRules.calcCastleSalary(source, game), economyEligible ? 200 : 100);
+        assert.deepStrictEqual(salaryCalls, economyEligible ? [3,4] : [4], '給金見積もりの所属・諸勢力条件と加算順を維持する');
         const strategy = new Strategy(game);
         assert.strictEqual(strategy.getAssassinateProb(5,4),Math.max(0,.1-(eligible?.06:0)));
         const diplomacy = new Diplomacy(game);
@@ -18122,17 +18154,18 @@ test('AI上洛経路・過去所領の共有は同じ作戦生成に閉じ、次
     loadScript(context, 'js/ai.js');
     const Engine = vm.runInContext('AIEngine', context);
     const origin = {id: 1, ownerClan: 1, legionId: 0, soldiers: 3000, rice: 10000,
-        provinceId: 1, adjacentCastleIds: []};
+        provinceId: 1, adjacentCastleIds: [26]};
     const kyoto = {id: 26, ownerClan: 2, legionId: 0, soldiers: 3000, rice: 10000,
         provinceId: 1, adjacentCastleIds: []};
     const general = {id: 1, clan: 1, status: 'active', belongKunishuId: 0,
         courtRankIds: [80], castleId: 1, intelligence: 90, personality: 'normal'};
     let shogunChecks = 0, ownedHistoryReads = 0;
+    let roster = [general];
     let historyId = 41;
     const game = {
         castles: [origin, kyoto], provinces: [], clans: [], playerClanId: 0,
         getClanDaimyo: () => general,
-        getClanBushos: () => {shogunChecks++; return [general];},
+        getClanBushos: () => {shogunChecks++; return roster;},
         getCastleBushos: () => [general],
         getClanCastles: () => [origin],
         getCastle: id => id === 1 ? origin : id === 26 ? kyoto : null,
@@ -18150,6 +18183,7 @@ test('AI上洛経路・過去所領の共有は同じ作戦生成に閉じ、次
     const shared = {};
     assert.strictEqual(engine.decideAttackTarget(origin, general, [], shared), null);
     assert.strictEqual(engine.decideAttackTarget(origin, general, [], shared), null);
+    assert.deepStrictEqual(Array.from(shared.jorakuTargets), [26]);
     assert.strictEqual(shogunChecks, 1, '上洛の対象資格探索は一度だけ');
     assert.strictEqual(ownedHistoryReads, 1, '過去所領の集合化も一度だけ');
     assert.deepStrictEqual(Array.from(shared.pastOwnedSet), [41]);
@@ -18162,6 +18196,26 @@ test('AI上洛経路・過去所領の共有は同じ作戦生成に閉じ、次
     engine.decideAttackTarget(origin, general, []);
     assert.strictEqual(shogunChecks, 3, '共有文脈を渡さない単発判断は従来どおり独立');
     assert.strictEqual(ownedHistoryReads, 3);
+
+    // 官位の数値化と現役・諸勢力資格は従来どおり。毎回新規作戦を生成する。
+    for (const [members, expected] of [
+        [[], []],
+        [[{...general, courtRankIds: ['80']}], [26]],
+        [[{...general, courtRankIds: ['080', 9]}], [26]],
+        [[{...general, courtRankIds: [8, 81]}], []],
+        [[{...general, courtRankIds: null}], []],
+        [[{...general, courtRankIds: '80'}], []],
+        [[{...general, status: 'dead'}, {...general, status: 'unborn'}], []],
+        [[{...general, belongKunishuId: 1}, {...general, belongKunishuId: '1'}], []],
+        [[{...general, status: 'dead'}, {...general, courtRankIds: [80], belongKunishuId: '0'}], [26]]
+    ]) {
+        roster = members;
+        const before = JSON.stringify(roster);
+        const plan = {};
+        engine.decideAttackTarget(origin, general, [], plan);
+        assert.deepStrictEqual(Array.from(plan.jorakuTargets), expected);
+        assert.strictEqual(JSON.stringify(roster), before, '共有索引の順序・内容を変更しない');
+    }
 });
 
 test('AI攻撃評価の勢力広域調査は作戦生成内で一度だけ計算し次計画では更新する', () => {

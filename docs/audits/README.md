@@ -1,3 +1,6 @@
+- [r1249 和睦条件の縁組候補検索の軽量化（PERF-1249-01）](./r1249_truce_marriage_index_reuse_2026-12-10.md)
+- [r1248 上洛作戦の将軍候補存在判定の軽量化（PERF-1248-01）](./r1248_joraku_candidate_search_2026-12-10.md)
+- [r1247 給金見積もり・AI鉱山優先度の集計軽量化（PERF-1247-01）](./r1247_salary_aggregation_2026-12-10.md)
 - [r1246 計略在城集計の軽量化（PERF-1246-01）](./r1246_strategy_roster_aggregation_2026-12-10.md)
 - [r1245 計略防諜集計の共通化・軽量化（PERF-1245-01）](./r1245_counterintelligence_aggregation_2026-12-10.md)
 - [r1244 登用メニューの所属索引再利用・軽量化（PERF-1244-01）](./r1244_employment_eligibility_index_reuse_2026-12-10.md)

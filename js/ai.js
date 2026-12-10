@@ -672,20 +672,15 @@ class AIEngine {
         let jorakuTargets = operationDecisionContext && operationDecisionContext.jorakuTargets;
         if (!jorakuTargets) {
             jorakuTargets = new Set();
-            let hasShogunCandidate = false;
-        
             // 自勢力に正式所属する通常の活動中武将だけから「左馬頭（ID: 80）」を探す。
             // 自領に滞在している浪人・諸勢力人物を、自家の将軍候補として誤認しない。
-            const myBushos = this.game.getClanBushos(myClanId).filter(b =>
+            // 存在判定だけなので、所属索引・官位配列から直接探して該当時点で終了する。
+            const hasShogunCandidate = this.game.getClanBushos(myClanId).some(b =>
                 Number(b.belongKunishuId || 0) === 0
                 && window.BushoStatusRules.isActive(b)
+                && Array.isArray(b.courtRankIds)
+                && b.courtRankIds.some(id => Number(id) === 80)
             );
-            for (const b of myBushos) {
-                if (Array.isArray(b.courtRankIds) && b.courtRankIds.map(Number).includes(80)) {
-                    hasShogunCandidate = true;
-                    break;
-                }
-            }
 
             // 将軍候補がいたら、京都への道を探します！
             if (hasShogunCandidate) {

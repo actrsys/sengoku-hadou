@@ -28,11 +28,11 @@ class AIDomesticPriorityRules {
         let score = 30;
         const monthlyGoldIncome = EconomyRules.calcBaseGoldIncome(castle);
         let monthlyGoldConsume = 0;
-        const bushos = game.getCastleBushos(castle.id)
-            .filter(b => window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan));
-        bushos.forEach(b => {
-            monthlyGoldConsume += b.getSalary(daimyo);
-        });
+        for (const b of game.getCastleBushos(castle.id)) {
+            if (window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan)) {
+                monthlyGoldConsume += b.getSalary(daimyo);
+            }
+        }
         if (monthlyGoldIncome < monthlyGoldConsume * 2) {
             let shortageRatio = monthlyGoldIncome > 0 ? (monthlyGoldConsume / monthlyGoldIncome) : 2.0;
             shortageRatio = Math.min(2.0, shortageRatio);
