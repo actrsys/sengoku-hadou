@@ -2289,6 +2289,7 @@ async function validateDomImageDecode(cdp) {
 // r602: 連続台詞で同じ顔画像を張り替えない。スマホWebViewでの画像の再合成を避ける。
 // 共通会話・面談の両方を実ブラウザDOMの要素同一性で検証する。
 async function validateDialogPortraitReuse(cdp) {
+    const settingsSource = fs.readFileSync(path.join(ROOT, 'js', 'user_settings.js'), 'utf8');
     const uiSource = fs.readFileSync(path.join(ROOT, 'js', 'ui.js'), 'utf8');
     const interviewSource = fs.readFileSync(path.join(ROOT, 'js', 'interview_view.js'), 'utf8');
     const css = fs.readFileSync(path.join(ROOT, 'css', 'style.css'), 'utf8');
@@ -2302,17 +2303,18 @@ async function validateDialogPortraitReuse(cdp) {
         </body></html>`;
     for (const [width, height, pc] of [[1280, 720, true], [390, 844, false]]) {
         await cdp.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: !pc });
-        await cdp.call('Runtime.evaluate', {
+        const loaded = await cdp.call('Runtime.evaluate', {
             expression: `document.open();document.write(${JSON.stringify(html)});document.close();
                 document.body.classList.toggle('is-pc', ${pc});
-                ${uiSource}\n${interviewSource}\ntrue`, returnByValue: true
+                (()=>{${settingsSource}\n${uiSource}\n${interviewSource}\nwindow.DialogPortraitTestClasses={UIManager,InterviewView};})(); true`, returnByValue: true
         });
+        if (loaded.exceptionDetails) throw new Error('連続会話fixture読み込み失敗: '+JSON.stringify(loaded.exceptionDetails));
         const result = await cdp.call('Runtime.evaluate', {
             expression: `(async () => {
                 const portrait=(color)=>'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="85" height="85"><rect width="85" height="85" fill="'+color+'"/></svg>');
                 const img1=document.createElement('img');img1.src=portrait('red');
                 const img2=document.createElement('img');img2.src=portrait('blue');await new Promise(r=>setTimeout(r,120));
-                const ui=Object.create(UIManager.prototype);
+                const ui=Object.create(window.DialogPortraitTestClasses.UIManager.prototype);
                 ui.game={isWatchMode:false};ui.dialogQueue=[];ui.isDialogShowing=false;
                 ui._dialogGeneration=0;ui._dialogGuardHeld=false;
                 ui.hideAIGuardTemporarily=()=>{};ui.restoreAIGuard=()=>{};ui.completeVisualHandoff=()=>{};
@@ -2339,7 +2341,7 @@ async function validateDialogPortraitReuse(cdp) {
                 const changedFace=start!==faceRoot.querySelector('img');
                 const changedSrc=faceRoot.querySelector('img')?.getAttribute('src');
                 mo.disconnect();
-                const interview=Object.create(InterviewView.prototype);
+                const interview=Object.create(window.DialogPortraitTestClasses.InterviewView.prototype);
                 interview.dialogFace=document.getElementById('interview-face');
                 interview.dialogName=document.getElementById('interview-name');
                 interview.dialogName.classList.add('hidden');

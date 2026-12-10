@@ -14,6 +14,8 @@ window.onerror = function(message, source, lineno, colno, error) {
    - 計算規則は DomesticRules / EconomyRules / PersonnelRules / GameMath へ分離
    - 表示整形は StatPresenter、地図探索は MapGraphService が担当
    ========================================================================== */
+const SYSTEM_DIAGNOSTIC_KEY = 'sengoku_ai_last_checkpoint_v1';
+
 class GameManager {
     constructor() { 
         this.year = window.MainParams.StartYear; 
@@ -136,52 +138,47 @@ class GameManager {
                 phase: phase || '',
                 time: Date.now()
             };
-            sessionStorage.setItem('sengoku_ai_last_checkpoint_v1', JSON.stringify(data));
+            if (!this.restoreSystemDiagnosticRaw(JSON.stringify(data))) return;
             const oldBadge = document.getElementById('ai-last-checkpoint-badge');
             if (oldBadge) oldBadge.remove();
         } catch (e) {
         }
     }
 
+    // 診断の保存値は地図ズームなどの一時記録でも同じ窓口から退避・復元する。
+    readSystemDiagnosticRaw() {
+        try {
+            if (typeof sessionStorage === 'undefined') return undefined;
+            return sessionStorage.getItem(SYSTEM_DIAGNOSTIC_KEY);
+        } catch (_) { return null; }
+    }
+
+    restoreSystemDiagnosticRaw(raw) {
+        try {
+            if (typeof sessionStorage === 'undefined') return false;
+            if (raw) sessionStorage.setItem(SYSTEM_DIAGNOSTIC_KEY, raw);
+            else sessionStorage.removeItem(SYSTEM_DIAGNOSTIC_KEY);
+            return true;
+        } catch (_) { return false; }
+    }
+
     // 正常にタイトル復帰が完了したときだけ、旧ゲームの最後の実機診断を破棄する。
     // クラッシュ・画面失効時は呼ばず、次回起動で停止位置を確認できるようにする。
     clearSystemDiagnosticAfterCleanTitleReturn() {
-        try {
-            if (typeof sessionStorage !== 'undefined') {
-                sessionStorage.removeItem('sengoku_ai_last_checkpoint_v1');
-            }
-        } catch (_) {
-            // 診断保存領域のアクセス可否がゲーム遷移を妨げてはならない。
-        }
-    }
-
-    writeAIDiagnostic(castle, phase) {
-        this.writeSystemDiagnostic(phase, castle);
+        this.restoreSystemDiagnosticRaw(null);
     }
 
     _showPreviousAIDiagnostic() {
-        if (typeof sessionStorage === 'undefined' && typeof localStorage === 'undefined') return;
         try {
             // WebKitのページプロセスが強制終了すると、ゲームDOM自体が消えてその場ではログを表示できない。
             // 一覧→詳細の短い遷移だけはlocalStorageへも退避しているため、次回正常起動時はそちらを優先して回収する。
-            let raw = null;
-            let fromPersistentTransition = false;
-            if (typeof localStorage !== 'undefined') {
-                raw = localStorage.getItem('sengoku_mobile_transition_checkpoint_v1');
-                fromPersistentTransition = !!raw;
-            }
-            if (!raw && typeof sessionStorage !== 'undefined') {
-                raw = sessionStorage.getItem('sengoku_ai_last_checkpoint_v1');
-            }
+            let raw = MobileTransitionCheckpoint.read();
+            const fromPersistentTransition = !!raw;
+            if (!raw) raw = this.readSystemDiagnosticRaw();
             if (!raw) return;
             const data = JSON.parse(raw);
             if (!data || data.phase === 'turn_finished' || data.phase === 'player_turn:ready') return;
-            if (data.time && Date.now() - data.time > 2 * 60 * 60 * 1000) {
-                if (fromPersistentTransition && typeof localStorage !== 'undefined') {
-                    localStorage.removeItem('sengoku_mobile_transition_checkpoint_v1');
-                }
-                return;
-            }
+            if (MobileTransitionCheckpoint.expireIfStale(data, fromPersistentTransition ? raw : null)) return;
             if (document.getElementById('ai-last-checkpoint-badge') || document.getElementById('mobile-transition-checkpoint-badge')) return;
 
             const el = document.createElement('div');
@@ -200,7 +197,7 @@ class GameManager {
             // 永続checkpointは表示しただけでは消さない。バッジをユーザーが閉じた時、または正常遷移完了時に消す。
             if (fromPersistentTransition) {
                 el.addEventListener('click', () => {
-                    try { localStorage.removeItem('sengoku_mobile_transition_checkpoint_v1'); } catch (_) {}
+                    MobileTransitionCheckpoint.clear(raw);
                 }, { once: true });
             }
         } catch (e) {

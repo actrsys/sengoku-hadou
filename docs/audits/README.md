@@ -1,3 +1,8 @@
+- [r1235 AI停止診断の旧転送窓口撤去・全視覚回帰完走](./r1235_ai_diagnostic_call_ownership_2026-12-10.md)
+- [r1234 同一タブ停止診断の保存窓口一元化](./r1234_session_diagnostic_storage_ownership_2026-12-10.md)
+- [r1233 停止診断の有効期限判定・期限切れ処理一元化](./r1233_checkpoint_expiry_ownership_2026-12-10.md)
+- [r1232 モバイル遅延遷移の永続診断管理一元化（DIAG-1231-01 部分対応）](./r1232_mobile_transition_checkpoint_ownership_2026-12-09.md)
+- [r1231 連続会話視覚回帰fixtureの独立化（SEL-1230-VIS-02解決）](./r1231_dialog_portrait_visual_fixture_isolation_2026-12-09.md)
 - [r1230 派閥一覧の更新資格・取得済みDOM再利用／視覚検査契約の修復](./r1230_faction_refresh_dom_ownership_2026-12-09.md)
 - [r1229 共通選択モーダルの取得済み固定DOM再利用](./r1229_selector_shell_snapshot_reuse_2026-12-09.md)
 - [r1228 共通選択モーダルの未使用DOM取得・旧代替経路撤去](./r1228_selector_shell_dom_lookup_cleanup_2026-12-09.md)

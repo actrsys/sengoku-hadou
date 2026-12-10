@@ -12,6 +12,7 @@ const ROOT = path.resolve(__dirname, '..');
 // ブラウザではindex.htmlが先行読込する純粋な共通計算Rules。
 // Node直実行とvm単独実行でも、本番と同じ依存を先に用意する。
 const GAME_MATH_SOURCE = fs.readFileSync(path.join(ROOT, 'js/game_math.js'), 'utf8');
+const MOBILE_TRANSITION_CHECKPOINT_SOURCE = fs.readFileSync(path.join(ROOT, 'js/mobile_transition_checkpoint.js'), 'utf8');
 const gameMathRuntime = { window: {} };
 vm.runInNewContext(GAME_MATH_SOURCE, gameMathRuntime, { filename: 'js/game_math.js' });
 global.GameMath = gameMathRuntime.window.GameMath;
@@ -84,6 +85,7 @@ function createContext(extra = {}) {
     context.window = context;
     vm.createContext(context);
     vm.runInContext(GAME_MATH_SOURCE, context, { filename: 'js/game_math.js' });
+    vm.runInContext(MOBILE_TRANSITION_CHECKPOINT_SOURCE, context, { filename: 'js/mobile_transition_checkpoint.js' });
     return context;
 }
 
@@ -995,7 +997,8 @@ test('WebKit停止checkpointはGameManager前のタイトル初期化でも回�
     const bootstrap = read('js/app_bootstrap.js');
     const game = read('js/game.js');
     assert.ok(bootstrap.includes('showEarlyPersistentTransitionCheckpoint()'));
-    assert.ok(bootstrap.includes("localStorage.getItem(MOBILE_TRANSITION_CHECKPOINT_KEY)"));
+    assert.ok(bootstrap.includes('MobileTransitionCheckpoint.read()'));
+    assert.ok(bootstrap.includes('MobileTransitionCheckpoint.clear(raw)'));
     assert.ok(bootstrap.includes('前回停止位置: 画面操作'));
     assert.ok(game.includes('永続checkpointは表示しただけでは消さない'));
 });
@@ -10628,7 +10631,7 @@ test('モーダル閉鎖時の実機診断は復帰処理を段階別に記録�
     assert.ok(ui.includes("mark('clan_colors_start')"));
     assert.ok(ui.includes("mark('snow_start')"));
     assert.ok(ui.includes("mark('keep_highlight_start')"));
-    assert.ok(turn.includes("writeAIDiagnostic(castle, 'ai_turn:scheduled')"), 'プレイ時/観戦時共通AIターンで次の診断へ進める');
+    assert.ok(turn.includes("writeSystemDiagnostic('ai_turn:scheduled', castle)"), 'プレイ時/観戦時共通AIターンで次の診断へ進める');
 });
 
 
@@ -12165,7 +12168,7 @@ test('旧端末安全モードは短いUIクリックSEを鳴らさず音声初�
 test('武将一覧→詳細のRenderer停止診断は一時的にlocalStorageへ退避し安定後に消す', () => {
     const info = read('js/ui_info.js');
     const game = read('js/game.js');
-    assert.ok(info.includes("'sengoku_mobile_transition_checkpoint_v1'"));
+    assert.ok(read('js/mobile_transition_checkpoint.js').includes("'sengoku_mobile_transition_checkpoint_v1'"));
     assert.ok(info.includes("mark('transition_start')"));
     assert.ok(info.includes("mark('background_pause_start')"));
     assert.ok(info.includes("mark('background_pause_done')"));
@@ -12176,9 +12179,10 @@ test('武将一覧→詳細のRenderer停止診断は一時的にlocalStorageへ
     assert.ok(info.includes("mark('next_frame_done')"));
     assert.ok(info.includes("mark('stable_750ms')"));
     assert.strictEqual((info.match(/this\._clearDeferredModalCheckpoint\(\);/g) || []).length, 2, '正常完了と取消の診断解放は同じ窓口');
-    assert.ok(info.includes('this._activePersistentTransitionKey = persistentDiagnosticKey;'));
-    assert.ok(info.includes('localStorage.removeItem(this._activePersistentTransitionKey)'));
-    assert.ok(game.includes("localStorage.getItem('sengoku_mobile_transition_checkpoint_v1')"));
+    assert.ok(info.includes('this._activePersistentTransitionRaw = raw;'));
+    assert.ok(info.includes('MobileTransitionCheckpoint.clear(this._activePersistentTransitionRaw)'));
+    assert.ok(game.includes('MobileTransitionCheckpoint.read()'));
+    assert.ok(game.includes('MobileTransitionCheckpoint.clear(raw)'));
     assert.ok(game.includes('fromPersistentTransition'));
 });
 
@@ -16538,7 +16542,7 @@ test('共通一覧の同期・スマホ遅延遷移で履歴位置と描画寿�
             SelectorModalView: class {stopListRendering() {events.push('stop');} close() {} releaseListContent() {events.push('release');}},
             setTimeout: (fn, ms) => {const id = ++nextTimer; timers.set(id, {fn, ms}); return id;},
             clearTimeout: id => timers.delete(id), requestAnimationFrame: fn => frames.push(fn),
-            localStorage: {setItem: (key, val) => checkpoint.set(key, val), removeItem: key => checkpoint.delete(key)}
+            localStorage: {getItem: key => checkpoint.get(key) ?? null, setItem: (key, val) => checkpoint.set(key, val), removeItem: key => checkpoint.delete(key)}
         });
         loadScript(ctx, 'js/ui_info.js');
         loadScript(ctx, 'js/ui_info_busho.js');
@@ -16635,6 +16639,125 @@ test('共通一覧の同期・スマホ遅延遷移で履歴位置と描画寿�
         assert.strictEqual(timers.size, 0);
         assert.strictEqual(checkpoint.size, 0);
     }
+});
+
+test('複数タブの遅延遷移では失効した旧所有者の記録更新・取消・旧バッジ閉鎖が新記録を壊さない', () => {
+    const records = new Map();
+    const storage = {
+        getItem: key => records.get(key) ?? null,
+        setItem: (key, value) => records.set(key, value),
+        removeItem: key => records.delete(key)
+    };
+    function makeTab(id) {
+        const timers = new Map(), frames = [];
+        let timerId = 0;
+        const ctx = createContext({
+            localStorage: storage, addEventListener() {}, crypto: {randomUUID: () => id},
+            document: {body:{classList:{contains: () => false}}, getElementById: () => null},
+            __mobileLowMemoryMode: true,
+            SelectorModalView: class {stopListRendering() {} close() {} releaseListContent() {}},
+            setTimeout: (fn, ms) => {const n = ++timerId; timers.set(n, {fn, ms}); return n;},
+            clearTimeout: n => timers.delete(n), requestAnimationFrame: fn => frames.push(fn)
+        });
+        loadScript(ctx, 'js/tab_session.js');
+        loadScript(ctx, 'js/ui_info.js');
+        loadScript(ctx, 'js/ui_info_busho.js');
+        const Session = vm.runInContext('TabSessionCoordinator', ctx);
+        const Info = vm.runInContext('UIInfoManager', ctx);
+        const session = new Session(ctx);
+        const info = new Info({}, {phase:'title', tabSession:session, year:1560, month:1});
+        info._renderBushoSelector = () => {};
+        info._renderBushoDetail = () => {};
+        return {session, info, timers, frames, ctx, store:vm.runInContext('MobileTransitionCheckpoint', ctx),
+            enter() {assert.strictEqual(session.claim(), true); info.pushModal('busho_selector', []); info.showBushoDetailModal({id:42});},
+            tick() {const n = info._deferredModalTimer; const timer = timers.get(n); timers.delete(n); timer.fn();}};
+    }
+    const a = makeTab('a'), b = makeTab('b');
+    a.enter();
+    const old = a.store.read();
+    assert.strictEqual(JSON.parse(old).tabId, 'a');
+    b.enter(); // storageイベントの配信・旧タイトル復帰より先に新タブが記録を作った状態。
+    const current = b.store.read();
+    assert.notStrictEqual(current, old);
+    assert.strictEqual(JSON.parse(current).tabId, 'b');
+    assert.strictEqual(a.session.isOwner(), false);
+    a.tick(); // 旧0ms予約はまだ取消前。
+    a.frames.shift()();
+    assert.strictEqual(b.store.read(), current, '旧段階から新記録を上書きしない');
+    a.info.closeCommonModal();
+    assert.strictEqual(b.store.read(), current, '旧タブ取消から新記録を削除しない');
+    a.store.clear(old); // 旧起動時バッジの閉鎖と同じ共通窓口。
+    assert.strictEqual(b.store.read(), current, '旧表示の閉鎖から新記録を削除しない');
+    const c = makeTab('c');
+    assert.strictEqual(c.store.read(), current, '新しいdocumentで未完了の永続記録を回収できる');
+    b.tick(); b.frames.shift()(); b.tick();
+    assert.strictEqual(b.store.read(), null, '現行タブの正常完了では記録を消す');
+    b.enter(); b.info.popModal();
+    assert.strictEqual(b.store.read(), null, '現行タブの通常取消も維持');
+    const legacy = JSON.stringify({phase:'ui:busho_detail:dom_start',time:Date.now()});
+    storage.setItem(a.store.key, legacy);
+    assert.strictEqual(c.store.read(), legacy, '旧版の停止記録も回収可能');
+    c.store.clear(legacy);
+    assert.strictEqual(c.store.read(), null);
+    const unavailable = createContext({localStorage:{getItem(){throw Error('denied');},setItem(){throw Error('denied');},removeItem(){throw Error('denied');}}});
+    const store = vm.runInContext('MobileTransitionCheckpoint', unavailable);
+    assert.strictEqual(store.read(), null); assert.strictEqual(store.write({phase:'test'}), null); store.clear(legacy);
+});
+
+test('停止診断の回収期限は両表示経路で共通化し新記録とsession診断を消さない', () => {
+    const now = 1700000000000, ttl = 2 * 60 * 60 * 1000;
+    const records = new Map();
+    const storage = {
+        getItem: key => records.get(key) ?? null,
+        setItem: (key, value) => records.set(key, value),
+        removeItem: key => records.delete(key)
+    };
+    const badges = new Map();
+    const document = {
+        getElementById: id => badges.get(id) ?? null,
+        createElement: () => ({addEventListener() {}, remove() {badges.delete(this.id);}}),
+        body: {appendChild: el => badges.set(el.id, el)}
+    };
+    const ctx = createContext({localStorage: storage, sessionStorage: storage, document, Date: {now: () => now}, addEventListener() {}});
+    loadScript(ctx, 'js/game.js');
+    const bootstrap = read('js/app_bootstrap.js');
+    const start = bootstrap.indexOf('    function showEarlyPersistentTransitionCheckpoint()');
+    const end = bootstrap.indexOf('\n    //', start);
+    assert.ok(start >= 0 && end > start);
+    vm.runInContext(bootstrap.slice(start, end), ctx);
+    const store = vm.runInContext('MobileTransitionCheckpoint', ctx);
+    const early = () => vm.runInContext('showEarlyPersistentTransitionCheckpoint()', ctx);
+    const late = () => vm.runInContext('GameManager.prototype._showPreviousAIDiagnostic()', ctx);
+    const sessionKey = 'sengoku_ai_last_checkpoint_v1';
+    const record = time => ({phase: 'ui:busho_detail:dom_start', time});
+    for (const show of [early, late]) {
+        for (const [time, expired] of [[now - ttl - 1, true], [now - ttl, false], [now - ttl + 1, false], [undefined, false], [0, false]]) {
+            records.clear(); badges.clear();
+            const raw = store.write(record(time));
+            show();
+            assert.strictEqual(badges.size, expired ? 0 : 1);
+            assert.strictEqual(store.read(), expired ? null : raw);
+        }
+    }
+    records.clear(); badges.clear();
+    const stale = store.write(record(now - ttl - 1));
+    const fresh = store.write(record(now));
+    assert.strictEqual(store.expireIfStale(JSON.parse(stale), stale), true);
+    assert.strictEqual(store.read(), fresh, '古い期限判定で新しい永続記録を消さない');
+    records.clear(); badges.clear();
+    const sessionRaw = JSON.stringify(record(now - ttl - 1));
+    storage.setItem(sessionKey, sessionRaw);
+    late();
+    assert.strictEqual(badges.size, 0);
+    assert.strictEqual(storage.getItem(sessionKey), sessionRaw, '従来どおりsession診断は期限判定で削除しない');
+    records.clear(); badges.clear();
+    store.write(record(now - ttl - 1));
+    storage.setItem(sessionKey, JSON.stringify(record(now)));
+    late();
+    assert.strictEqual(badges.size, 0, '期限切れ永続記録を処理した同じ呼出しではsession診断に切り替えない');
+    assert.strictEqual(store.read(), null);
+    assert.ok(bootstrap.includes('MobileTransitionCheckpoint.expireIfStale(data, raw)'));
+    assert.ok(read('js/game.js').includes('MobileTransitionCheckpoint.expireIfStale(data, fromPersistentTransition ? raw : null)'));
 });
 
 test('拠点情報の武将一覧だけ専用の身分順profileを渡す', () => {
@@ -17925,6 +18048,52 @@ test('地図リセットは中断したズーム診断を終了し次シナリ�
     const endAt = map.indexOf('_endMapZoomDiagnostic()');
     const endBlock = map.slice(endAt, map.indexOf('initMapDrag()', endAt));
     assert.ok(endBlock.includes('this._mapZoomPreviousDiagnostic = undefined;'), '診断終了時に旧checkpoint保持状態を必ず解放する');
+});
+
+test('地図ズームの一時診断はGameManagerの保存窓口で旧値を退避・復元する', () => {
+    const key = 'sengoku_ai_last_checkpoint_v1';
+    for (const mode of ['normal', 'absent', 'denied']) {
+        const records = new Map();
+        let pc = false, badgeRemoved = 0;
+        const storage = {
+            getItem(k) { if (mode === 'denied') throw Error('denied'); return records.get(k) ?? null; },
+            setItem(k, v) { if (mode === 'denied') throw Error('denied'); records.set(k, v); },
+            removeItem(k) { if (mode === 'denied') throw Error('denied'); records.delete(k); }
+        };
+        const ctx = createContext({UIManager: class {}, addEventListener() {}, document: {
+            body: {classList: {contains: () => pc}},
+            getElementById: () => ({remove() {badgeRemoved++;}})
+        }, ...(mode === 'absent' ? {} : {sessionStorage: storage})});
+        loadScript(ctx, 'js/game.js');
+        loadScript(ctx, 'js/ui_map.js');
+        const game = vm.runInContext('Object.create(GameManager.prototype)', ctx);
+        Object.assign(game, {phase:'game', year:1560, month:5, currentIndex:0, turnQueue:[]});
+        const ui = new ctx.UIManager(); ui.game = game;
+        for (const previous of [null, '旧診断の原文']) {
+            records.clear(); badgeRemoved = 0;
+            if (previous) records.set(key, previous);
+            ui._beginMapZoomDiagnostic(1);
+            ui._beginMapZoomDiagnostic(2);
+            if (mode === 'normal') {
+                assert.strictEqual(JSON.parse(records.get(key)).phase, 'map_zoom:start:2');
+                assert.strictEqual(ui._mapZoomPreviousDiagnostic, previous);
+                assert.strictEqual(badgeRemoved, 2);
+            } else {
+                assert.strictEqual(ui._mapZoomPreviousDiagnostic, mode === 'absent' ? undefined : null);
+                assert.strictEqual(badgeRemoved, 0);
+            }
+            ui._endMapZoomDiagnostic();
+            assert.strictEqual(ui._mapZoomPreviousDiagnostic, undefined);
+            assert.strictEqual(records.get(key) ?? null, previous);
+            pc = true;
+            ui._beginMapZoomDiagnostic(1); ui._endMapZoomDiagnostic();
+            assert.strictEqual(ui._mapZoomPreviousDiagnostic, undefined);
+            assert.strictEqual(records.get(key) ?? null, previous);
+            pc = false;
+        }
+    }
+    assert.ok(!read('js/ui_map.js').includes(key), '地図側は保存キーを所有しない');
+    assert.strictEqual(read('js/game.js').split(key).length - 1, 1, '保存キーの定義は一か所');
 });
 
 test('イベント地図の観戦自動送りtimerは先行タップ時に解放する', () => {
@@ -27908,6 +28077,7 @@ test('r548 直轄拠点の開始・軍師コールバックも翌月へ持ち越
 
 test('r548 観戦終了の非同期確認待ちを翌月のターン継続に使わない', async () => {
     const timers = [];
+    const diagnostics = [];
     const ctx = createContext({setTimeout: fn => {timers.push(fn); return timers.length;}, clearTimeout() {}});
     loadScript(ctx, 'js/turn_manager.js');
     let releaseReturn;
@@ -27917,13 +28087,14 @@ test('r548 観戦終了の非同期確認待ちを翌月のターン継続に使
         currentIndex: 0, turnQueue: [castle], isProcessingAI: true,
         selectionMode: null, warManager: {state: {active: false}},
         getCurrentTurnCastle() {return this.turnQueue[this.currentIndex] || null;},
-        writeAIDiagnostic() {},
+        writeSystemDiagnostic(phase, target) {diagnostics.push([phase, target]);},
         ui: {aiGuard: {classList: new FakeClassList()}, restoreAIGuardText() {}, clearCommandMenu() {}},
         tryProcessQueuedWatchReturn: () => new Promise(resolve => {releaseReturn = resolve;})
     };
     const manager = new ctx.TurnManager(game);
     const pending = manager.finishTurn();
     assert.strictEqual(game.currentIndex, 1, '拠点ターンは待機前に正規終了済み');
+    assert.deepStrictEqual(diagnostics, [['turn_end:event', castle], ['turn_finished', castle]], '共通診断に旧来の順序と拠点を渡す');
     game.year = 1571;
     game.month = 1;
     releaseReturn(false);
@@ -35806,7 +35977,8 @@ test('r687 初回ページにCSS・本編JSより前の独立ロード幕と遅�
     const manifest = html.slice(start, end);
     const files = [...manifest.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1].split('?')[0]);
     assert.strictEqual(files[0], 'js/user_settings.js');
-    assert.strictEqual(files[1], 'js/app_bootstrap.js');
+    assert.strictEqual(files[1], 'js/mobile_transition_checkpoint.js');
+    assert.strictEqual(files[2], 'js/app_bootstrap.js');
     assert.ok(files.indexOf('js/config.js') < files.indexOf('js/game.js'));
     assert.ok(files.indexOf('js/pako.min.js') < files.indexOf('js/data_manager.js'));
     assert.strictEqual(files[files.length - 1], 'js/game.js');

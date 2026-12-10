@@ -480,7 +480,7 @@ class TurnManager {
         }
         // 観戦かプレイ中かでAI進行ロジックは変えない。UIを閉じた直後に落ちた場合も
         // modal_closeの古い診断が残らないよう、共通AIターンの予約地点を記録します。
-        if (typeof game.writeAIDiagnostic === 'function') game.writeAIDiagnostic(castle, 'ai_turn:scheduled');
+        if (typeof game.writeSystemDiagnostic === 'function') game.writeSystemDiagnostic('ai_turn:scheduled', castle);
         game.ui.updateAIProgress(game.currentIndex + 1, game.turnQueue.length);
         if (game.ui) game.ui.currentCastle = castle;
 
@@ -742,8 +742,8 @@ class TurnManager {
         const castle = game.getCurrentTurnCastle(); 
         if(castle) {
             castle.isDone = true;
-            if (wasProcessingAI) game.writeAIDiagnostic(castle, 'turn_end:event');
-            if (wasProcessingAI) game.writeAIDiagnostic(castle, 'turn_finished');
+            if (wasProcessingAI) game.writeSystemDiagnostic('turn_end:event', castle);
+            if (wasProcessingAI) game.writeSystemDiagnostic('turn_finished', castle);
         }
     
         game.currentIndex++;

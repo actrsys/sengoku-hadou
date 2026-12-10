@@ -38,7 +38,7 @@ class UIInfoManager {
         this._deferredModalGeneration = 0;
         // 描画待ちと安定確認待ちは直列。現在の遷移の予約IDだけを保持する。
         this._deferredModalTimer = null;
-        this._activePersistentTransitionKey = '';
+        this._activePersistentTransitionRaw = null;
         // AI処理中に共通武将一覧を開いた時のAIガード一時非表示は、一覧の再描画ではなく
         // 共通モーダルの表示寿命で1回だけ所有する。タブ切替やソートの再描画で参照カウントを増やさない。
         this._commonModalOwnsAIGuardHide = false;
@@ -246,17 +246,15 @@ class UIInfoManager {
             this._deferredModalTimer = null;
         }
         // 正常な「戻る／閉じる／別画面へ進む」で遅延遷移を中断した場合は、
-        // crash診断を次回起動へ誤って残さない。新規UIInfoManager生成時はkeyが空なので、
+        // crash診断を次回起動へ誤って残さない。新規UIInfoManager生成時は記録が空なので、
         // 前回ページプロセス停止で残ったlocalStorage checkpointはGameManagerが回収できる。
         this._clearDeferredModalCheckpoint();
     }
 
     // 正常完了と取消で共通の永続診断の解放窓口。
     _clearDeferredModalCheckpoint() {
-        if (this._activePersistentTransitionKey && typeof localStorage !== 'undefined') {
-            try { localStorage.removeItem(this._activePersistentTransitionKey); } catch (e) {}
-        }
-        this._activePersistentTransitionKey = '';
+        if (this._activePersistentTransitionRaw) MobileTransitionCheckpoint.clear(this._activePersistentTransitionRaw);
+        this._activePersistentTransitionRaw = null;
     }
 
     // 古いスマホでは「一覧DOMを消す」と「詳細DOMを作る」を同じイベント処理内で続けると、
@@ -267,10 +265,7 @@ class UIInfoManager {
     _pushModalAfterMobileYield(pageType, renderArgs, { beforeYield = null, diagnosticPrefix = '' } = {}) {
         this._cancelDeferredModalTransition();
         const transitionGeneration = this._deferredModalGeneration;
-        const persistentDiagnosticKey = diagnosticPrefix === 'ui:busho_detail'
-            ? 'sengoku_mobile_transition_checkpoint_v1'
-            : '';
-        this._activePersistentTransitionKey = persistentDiagnosticKey;
+        const persistDiagnostic = diagnosticPrefix === 'ui:busho_detail';
         const mark = (stage) => {
             const phase = diagnosticPrefix ? `${diagnosticPrefix}:${stage}` : '';
             if (phase && this.game && typeof this.game.writeSystemDiagnostic === 'function') {
@@ -278,16 +273,19 @@ class UIInfoManager {
             }
             // Safari/WebKitのページプロセス自体が落ちるとゲーム内DOMは表示できない。
             // 武将一覧→詳細だけは小さなcheckpointをlocalStorageにも残し、次回起動で回収できるようにする。
-            if (!persistentDiagnosticKey || typeof localStorage === 'undefined') return;
-            try {
-                localStorage.setItem(persistentDiagnosticKey, JSON.stringify({
-                    phase,
-                    stage,
-                    year: this.game ? this.game.year : 0,
-                    month: this.game ? this.game.month : 0,
-                    time: Date.now()
-                }));
-            } catch (e) {}
+            if (!persistDiagnostic) return;
+            const session = this.game && this.game.tabSession;
+            if (session && !session.isOwner()) return;
+            const raw = MobileTransitionCheckpoint.write({
+                phase,
+                stage,
+                year: this.game ? this.game.year : 0,
+                month: this.game ? this.game.month : 0,
+                time: Date.now(),
+                tabId: session ? session.id : '',
+                generation: transitionGeneration
+            });
+            if (raw) this._activePersistentTransitionRaw = raw;
         };
         const isTransitionCurrent = () => transitionGeneration === this._deferredModalGeneration
             && !!this.currentModalInfo && this.currentModalInfo.pageType === pageType;

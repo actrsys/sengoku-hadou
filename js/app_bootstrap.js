@@ -13,7 +13,6 @@
  */
 (function bootstrapApplication() {
     const TITLE_FONT_TIMEOUT_MS = 2500;
-    const MOBILE_TRANSITION_CHECKPOINT_KEY = 'sengoku_mobile_transition_checkpoint_v1';
     const PC_LOGICAL_WIDTH = 1280;
     const PC_LOGICAL_HEIGHT = 720;
     const MOBILE_TARGET_RATIO = 9 / 16;
@@ -161,16 +160,12 @@
     }
 
     function showEarlyPersistentTransitionCheckpoint() {
-        if (typeof localStorage === 'undefined') return;
         try {
-            const raw = localStorage.getItem(MOBILE_TRANSITION_CHECKPOINT_KEY);
+            const raw = MobileTransitionCheckpoint.read();
             if (!raw) return;
             const data = JSON.parse(raw);
             if (!data || !data.phase) return;
-            if (data.time && Date.now() - data.time > 2 * 60 * 60 * 1000) {
-                localStorage.removeItem(MOBILE_TRANSITION_CHECKPOINT_KEY);
-                return;
-            }
+            if (MobileTransitionCheckpoint.expireIfStale(data, raw)) return;
             if (document.getElementById('mobile-transition-checkpoint-badge') || document.getElementById('ai-last-checkpoint-badge')) return;
             const el = document.createElement('div');
             el.id = 'mobile-transition-checkpoint-badge';
@@ -178,7 +173,7 @@
             el.title = 'タップすると閉じます';
             el.addEventListener('click', () => {
                 el.remove();
-                try { localStorage.removeItem(MOBILE_TRANSITION_CHECKPOINT_KEY); } catch (_) {}
+                MobileTransitionCheckpoint.clear(raw);
             });
             document.body.appendChild(el);
         } catch (_) {}

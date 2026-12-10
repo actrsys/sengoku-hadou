@@ -723,12 +723,8 @@ Object.assign(UIManager.prototype, {
     // 正常終了したら直前の診断値へ戻すため、普段のAI診断を汚しません。
     _beginMapZoomDiagnostic(level) {
         if (document.body.classList.contains('is-pc')) return;
-        try {
-            if (this._mapZoomPreviousDiagnostic === undefined && typeof sessionStorage !== 'undefined') {
-                this._mapZoomPreviousDiagnostic = sessionStorage.getItem('sengoku_ai_last_checkpoint_v1');
-            }
-        } catch (e) {
-            this._mapZoomPreviousDiagnostic = null;
+        if (this._mapZoomPreviousDiagnostic === undefined) {
+            this._mapZoomPreviousDiagnostic = this.game.readSystemDiagnosticRaw();
         }
         if (this.game && typeof this.game.writeSystemDiagnostic === 'function') {
             this.game.writeSystemDiagnostic(`map_zoom:start:${level}`);
@@ -738,15 +734,7 @@ Object.assign(UIManager.prototype, {
     _endMapZoomDiagnostic() {
         if (document.body.classList.contains('is-pc')) return;
         if (this._mapZoomPreviousDiagnostic === undefined) return;
-        try {
-            if (typeof sessionStorage !== 'undefined') {
-                if (this._mapZoomPreviousDiagnostic) {
-                    sessionStorage.setItem('sengoku_ai_last_checkpoint_v1', this._mapZoomPreviousDiagnostic);
-                } else {
-                    sessionStorage.removeItem('sengoku_ai_last_checkpoint_v1');
-                }
-            }
-        } catch (e) {}
+        this.game.restoreSystemDiagnosticRaw(this._mapZoomPreviousDiagnostic);
         this._mapZoomPreviousDiagnostic = undefined;
     },
 

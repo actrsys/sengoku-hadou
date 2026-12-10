@@ -290,7 +290,7 @@ class AIEngine {
             // ★追加：AIが考え始める前に一瞬だけ処理を休ませて（息継ぎをして）、スマホがパンクするのを防ぎます！
             await new Promise(resolve => setTimeout(resolve, 0));
             if (!isCurrentTurnFlow()) return;
-            if (this.game.writeAIDiagnostic) this.game.writeAIDiagnostic(castle, 'exec:start');
+            if (this.game.writeSystemDiagnostic) this.game.writeSystemDiagnostic('exec:start', castle);
             
             // ★イベント追加：コマンドの選択前（AI操作時）
             if (this.game.eventManager) {
@@ -322,7 +322,7 @@ class AIEngine {
             }
             
             // ★大名のお引越しと、軍師任命の処理を「人事部」に任せます！
-            if (this.game.writeAIDiagnostic) this.game.writeAIDiagnostic(castle, 'staffing:relocate');
+            if (this.game.writeSystemDiagnostic) this.game.writeSystemDiagnostic('staffing:relocate', castle);
             const isRelocated = this.game.aiStaffing.relocateDaimyo(castle, castellan);
             
             if (isRelocated) {
@@ -362,7 +362,7 @@ class AIEngine {
                 this.game.aiOperationManager.canUseAsAttackBase(castle)) {
                 // そして、自分のお城がその「出撃元（stagingBase）」に選ばれている場合だけ出陣します！
                 if (myOperation.stagingBase === castle.id) {
-                    if (this.game.writeAIDiagnostic) this.game.writeAIDiagnostic(castle, 'operation:reachability:start');
+                    if (this.game.writeSystemDiagnostic) this.game.writeSystemDiagnostic('operation:reachability:start', castle);
                     
                     // ★追加：出陣する前に、道が繋がっているか、まだ「敵」かどうかの最終チェックをします！
                     let canReach = false;
@@ -388,7 +388,7 @@ class AIEngine {
                                     // 自領の別のお城にいるかもしれないので、道が繋がっているか確認します
                                     canReach = MapGraphService.isReachable(this.game, castle, targetCastle, castle.ownerClan);
 
-                                    if (this.game.writeAIDiagnostic) this.game.writeAIDiagnostic(castle, 'operation:reachability:done');
+                                    if (this.game.writeSystemDiagnostic) this.game.writeSystemDiagnostic('operation:reachability:done', castle);
                                 }
                             }
                         }
@@ -405,7 +405,7 @@ class AIEngine {
                                 canReach = MapGraphService.isReachable(this.game, castle, targetCastle, castle.ownerClan);
                                 isHeavySnow = this._isAttackBlockedByHeavySnow(castle.provinceId, targetProvId, false);
 
-                                if (this.game.writeAIDiagnostic) this.game.writeAIDiagnostic(castle, 'operation:reachability:done');
+                                if (this.game.writeSystemDiagnostic) this.game.writeSystemDiagnostic('operation:reachability:done', castle);
                                 
                                 // ★追加：お休み期間（immunityUntil）ではないか、味方や同盟国になっていないかチェックします！
                                 // 今の月（TurnId）よりもお休み期間の方が未来なら、攻撃は我慢します
@@ -478,8 +478,8 @@ class AIEngine {
                         isHeavySnow = this._isAttackBlockedByHeavySnow(castle.provinceId, targetProvId, myOperation.isEventOperation);
                     }
 
-                    if (this.game.writeAIDiagnostic && myOperation.isEventOperation) {
-                        this.game.writeAIDiagnostic(castle, 'operation:reachability:done');
+                    if (this.game.writeSystemDiagnostic && myOperation.isEventOperation) {
+                        this.game.writeSystemDiagnostic('operation:reachability:done', castle);
                     }
 
                     // もし道が途切れていたり、すでに敵じゃなくなっていたら、作戦のメモを消して中止します！
@@ -496,14 +496,14 @@ class AIEngine {
                             if (myOperation.isKunishuTarget) {
                                 const targetKunishu = this.game.kunishuSystem.getKunishu(myOperation.targetId);
                                 if (targetKunishu) {
-                                    if (this.game.writeAIDiagnostic) this.game.writeAIDiagnostic(castle, 'operation:war_dispatch:kunishu');
+                                    if (this.game.writeSystemDiagnostic) this.game.writeSystemDiagnostic('operation:war_dispatch:kunishu', castle);
                                     this.executeKunishuSubjugateAI(castle, targetKunishu, castellan, myOperation.requiredForce, myOperation.requiredRice);
                                 }
                             } else {
                                 const targetCastle = this.game.getCastle(myOperation.targetId);
                                 if (targetCastle) {
                                     // ★変更：一番最後に「myOperation（作戦のメモ）」も一緒に渡してあげます！
-                                    if (this.game.writeAIDiagnostic) this.game.writeAIDiagnostic(castle, 'operation:war_dispatch:daimyo');
+                                    if (this.game.writeSystemDiagnostic) this.game.writeSystemDiagnostic('operation:war_dispatch:daimyo', castle);
                                     this.executeAttack(castle, targetCastle, castellan, myOperation.requiredForce, myOperation.requiredRice, myOperation);
                                 }
                             }
@@ -1626,7 +1626,7 @@ class AIEngine {
     async execInternalAffairs(castle, castellan, turnFlowContext = null) {
         const isCurrentTurnFlow = () => !turnFlowContext || this._isTurnFlowContextCurrent(turnFlowContext);
         if (!isCurrentTurnFlow()) return;
-        if (this.game.writeAIDiagnostic) this.game.writeAIDiagnostic(castle, 'internal:start');
+        if (this.game.writeSystemDiagnostic) this.game.writeSystemDiagnostic('internal:start', castle);
 
         // ① 大名を取得します（全体で使う用）
         const daimyo = this.game.getClanDaimyo(castle.ownerClan) || castellan;
@@ -2242,7 +2242,7 @@ class AIEngine {
             // ★追加：大雪なら移動しません！
             if (this.game.aiStaffing && !isSrcHeavySnow) {
                 // 移動候補と大雪通行制限はAIStaffingの地図共通探索で確定する。
-                if (this.game.writeAIDiagnostic) this.game.writeAIDiagnostic(castle, 'internal:plan_move');
+                if (this.game.writeSystemDiagnostic) this.game.writeSystemDiagnostic('internal:plan_move', castle);
                 const moveActions = this.game.aiStaffing.planMoveAction(castle, availableBushos);
                 if (moveActions && moveActions.length > 0) {
                     // 何人もの移動リストを、そのまま全部行動の候補に追加します！
@@ -2443,7 +2443,7 @@ class AIEngine {
                         // ★追加：リーダーの智謀による「見誤り」の最大誤差を決めます
                         const maxError = GameMath.applyAIEstimateDifficulty(GameMath.calcOfficerEstimateErrorRange(leader.intelligence, 0.3), castle.ownerClan, this.game.playerClanId, window.UserSettings?.difficulty, window.GameConfig?.AI?.AI?.DifficultyModifiers);
                         
-                        if (this.game.writeAIDiagnostic) this.game.writeAIDiagnostic(castle, `internal:strategy_scan:${enemyBushos.length}`);
+                        if (this.game.writeSystemDiagnostic) this.game.writeSystemDiagnostic(`internal:strategy_scan:${enemyBushos.length}`, castle);
 
                         // ★軽量化：同じ敵勢力についての「一門・役職」早見表は1回だけ作ります。
                         const officerStatusContext = (this.game.strategySystem && typeof this.game.strategySystem.buildOfficerStatusContext === 'function')
