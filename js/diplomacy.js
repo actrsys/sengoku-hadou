@@ -2665,7 +2665,7 @@ class DiplomacyManager {
         const sameLegionCastle = myCastles.find(c => c.legionId === castleA.legionId);
         const daimyo = this.game.getClanDaimyo(subordinateClanId);
         const isDaimyoInA = (daimyo && daimyo.castleId === castleId);
-        const commanderInA = this.game.bushos.find(b =>
+        const commanderInA = this.game.getClanBushos(subordinateClanId).find(b =>
             Number(b.castleId) === Number(castleId) &&
             b.isCommander &&
             Number(b.clan) === Number(subordinateClanId) &&

@@ -1,3 +1,7 @@
+- [r1253 拠点割譲時の国主検索の所属索引再利用（PERF-1253-01）](./r1253_cession_commander_index_reuse_2026-12-10.md)
+- [r1252 史実イベントの官位・明智家臣検索の所属索引再利用（PERF-1252-01）](./r1252_historical_rank_and_retainer_index_reuse_2026-12-10.md)
+- [r1251 史実イベントの処遇対象検索の所属索引再利用（PERF-1251-01）](./r1251_historical_aftermath_index_reuse_2026-12-10.md)
+- [r1250 史実イベント配役の所属索引再利用（PERF-1250-01）](./r1250_historical_cast_index_reuse_2026-12-10.md)
 - [r1249 和睦条件の縁組候補検索の軽量化（PERF-1249-01）](./r1249_truce_marriage_index_reuse_2026-12-10.md)
 - [r1248 上洛作戦の将軍候補存在判定の軽量化（PERF-1248-01）](./r1248_joraku_candidate_search_2026-12-10.md)
 - [r1247 給金見積もり・AI鉱山優先度の集計軽量化（PERF-1247-01）](./r1247_salary_aggregation_2026-12-10.md)
