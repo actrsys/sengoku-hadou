@@ -1000,7 +1000,7 @@ test('WebKit停止checkpointはGameManager前のタイトル初期化でも回�
     const bootstrap = read('js/app_bootstrap.js');
     const game = read('js/game.js');
     assert.ok(bootstrap.includes('showEarlyPersistentTransitionCheckpoint()'));
-    assert.ok(bootstrap.includes('MobileTransitionCheckpoint.read()'));
+    assert.ok(bootstrap.includes('MobileTransitionCheckpoint.readSnapshot()'));
     assert.ok(bootstrap.includes('MobileTransitionCheckpoint.clear(raw)'));
     assert.ok(bootstrap.includes("SystemDiagnosticBadgeView.show('title', data,"));
     assert.ok(!bootstrap.includes('前回停止位置:'));
@@ -12190,7 +12190,7 @@ test('武将一覧→詳細のRenderer停止診断は一時的にlocalStorageへ
     assert.strictEqual((info.match(/this\._clearDeferredModalCheckpoint\(\);/g) || []).length, 2, '正常完了と取消の診断解放は同じ窓口');
     assert.ok(info.includes('this._activePersistentTransitionRaw = raw;'));
     assert.ok(info.includes('MobileTransitionCheckpoint.clear(this._activePersistentTransitionRaw)'));
-    assert.ok(game.includes('MobileTransitionCheckpoint.read()'));
+    assert.ok(game.includes('MobileTransitionCheckpoint.readSnapshot()'));
     assert.ok(game.includes('MobileTransitionCheckpoint.clear(raw)'));
     assert.ok(game.includes('fromPersistentTransition'));
 });
@@ -16734,6 +16734,73 @@ test('停止診断は保存領域へのアクセス自体が拒否されても�
     game.phase='game'; document.body.classList.contains=()=>true; game.writeSystemDiagnostic('month_start');
     assert.strictEqual(reads,0);
     assert.strictEqual(badgeLookups,0, '保存失敗時にバッジ消去を試みない');
+});
+
+test('破損した永続停止診断JSONは正常な同一タブ診断を妨げず、新しい記録も消さない', () => {
+    const now = 1700000000000;
+    const records = new Map(), sessionRecords = new Map(), badges = new Map();
+    let onRead = null, removeDenied = false;
+    const localStorage = {
+        getItem(key) { const value = records.get(key) ?? null; if (onRead) onRead(key); return value; },
+        setItem: (key, value) => records.set(key, value),
+        removeItem(key) { if (removeDenied) throw Error('denied'); records.delete(key); }
+    };
+    const sessionStorage = {
+        getItem: key => sessionRecords.get(key) ?? null,
+        setItem: (key, value) => sessionRecords.set(key, value),
+        removeItem: key => sessionRecords.delete(key)
+    };
+    const document = {
+        getElementById: id => badges.get(id) ?? null,
+        createElement: () => ({ addEventListener(type, fn) { this.click = fn; }, remove() { badges.delete(this.id); } }),
+        body: { appendChild: el => badges.set(el.id, el), classList: {contains: () => false} }
+    };
+    const ctx = createContext({localStorage, sessionStorage, document, Date:{now:()=>now}, addEventListener() {}});
+    loadScript(ctx, 'js/game.js');
+    const bootstrap = read('js/app_bootstrap.js');
+    const start = bootstrap.indexOf('    function showEarlyPersistentTransitionCheckpoint()');
+    const end = bootstrap.indexOf('\n    //', start);
+    assert.ok(start >= 0 && end > start);
+    vm.runInContext(bootstrap.slice(start, end), ctx);
+    const early = () => vm.runInContext('showEarlyPersistentTransitionCheckpoint()', ctx);
+    const late = () => vm.runInContext('GameManager.prototype._showPreviousAIDiagnostic()', ctx);
+    const store = vm.runInContext('MobileTransitionCheckpoint', ctx);
+    const sessionKey = 'sengoku_ai_last_checkpoint_v1';
+    const sessionRaw = JSON.stringify({phase:'ai:domestic',index:2,total:5,time:now});
+    const corrupt = '{"phase":';
+    const fresh = JSON.stringify({phase:'ui:busho_detail:dom_done',time:now});
+    function reset() {
+        records.clear(); sessionRecords.clear(); badges.clear(); onRead = null; removeDenied = false;
+        records.set(store.key, corrupt); sessionRecords.set(sessionKey, sessionRaw);
+    }
+    // GameManagerだけが回収する場合と、先にタイトル側が回収する場合の両方。
+    for (const useEarly of [false, true]) {
+        reset();
+        if (useEarly) { early(); assert.strictEqual(badges.size, 0); }
+        late();
+        const badge = badges.get('ai-last-checkpoint-badge');
+        assert.ok(badge, '構文破損した永続記録で正常なsession診断を隠さない');
+        assert.strictEqual(badge.textContent, '前回停止位置: 2 / 5　ai:domestic');
+        assert.strictEqual(records.has(store.key), false);
+        badge.click();
+        assert.strictEqual(sessionRecords.get(sessionKey), sessionRaw);
+    }
+    // 読取後に別記録が入った場合、旧破損値の解放は比較削除の既存窓口を使う。
+    reset(); onRead = key => { records.set(key, fresh); onRead = null; };
+    early();
+    assert.strictEqual(records.get(store.key), fresh);
+    late();
+    assert.strictEqual(badges.get('ai-last-checkpoint-badge').textContent, '前回停止位置: 画面操作　ui:busho_detail:dom_done');
+    // 解放拒否でも、正常なsession診断は回収する。正常なsession保存値は削除しない。
+    reset(); removeDenied = true; late();
+    assert.ok(badges.has('ai-last-checkpoint-badge'));
+    assert.strictEqual(records.get(store.key), corrupt);
+    assert.strictEqual(sessionRecords.get(sessionKey), sessionRaw);
+    // 永続・sessionとも破損なら表示せず、sessionの既存保全契約を維持する。
+    reset(); sessionRecords.set(sessionKey, corrupt); late();
+    assert.strictEqual(badges.size, 0);
+    assert.strictEqual(records.has(store.key), false);
+    assert.strictEqual(sessionRecords.get(sessionKey), corrupt);
 });
 
 test('停止診断の回収期限は両表示経路で共通化し新記録とsession診断を消さない', () => {

@@ -161,9 +161,9 @@
 
     function showEarlyPersistentTransitionCheckpoint() {
         try {
-            const raw = MobileTransitionCheckpoint.read();
-            if (!raw) return;
-            const data = JSON.parse(raw);
+            const snapshot = MobileTransitionCheckpoint.readSnapshot();
+            if (!snapshot) return;
+            const { raw, data } = snapshot;
             if (!data || !data.phase) return;
             if (MobileTransitionCheckpoint.expireIfStale(data, raw)) return;
             SystemDiagnosticBadgeView.show('title', data, () => MobileTransitionCheckpoint.clear(raw));

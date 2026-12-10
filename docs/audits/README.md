@@ -1,3 +1,4 @@
+- [r1240 永続停止診断JSONの回収境界一元化（DIAG-1240-01解決）](./r1240_persistent_diagnostic_json_recovery_2026-12-10.md)
 - [r1239 停止診断の保存領域アクセス拒否時の例外漏出修正](./r1239_system_diagnostic_storage_access_guard_2026-12-10.md)
 - [r1238 停止診断バッジの文言生成責務一元化](./r1238_system_diagnostic_badge_text_ownership_2026-12-10.md)
 - [r1237 停止診断バッジの自動消去責務・ID管理一元化](./r1237_system_diagnostic_badge_dismissal_ownership_2026-12-10.md)

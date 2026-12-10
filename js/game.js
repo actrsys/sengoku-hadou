@@ -170,11 +170,11 @@ class GameManager {
         try {
             // WebKitのページプロセスが強制終了すると、ゲームDOM自体が消えてその場ではログを表示できない。
             // 一覧→詳細の短い遷移だけはlocalStorageへも退避しているため、次回正常起動時はそちらを優先して回収する。
-            let raw = MobileTransitionCheckpoint.read();
-            const fromPersistentTransition = !!raw;
-            if (!raw) raw = this.readSystemDiagnosticRaw();
+            const snapshot = MobileTransitionCheckpoint.readSnapshot();
+            const fromPersistentTransition = !!snapshot;
+            const raw = snapshot ? snapshot.raw : this.readSystemDiagnosticRaw();
             if (!raw) return;
-            const data = JSON.parse(raw);
+            const data = snapshot ? snapshot.data : JSON.parse(raw);
             if (!data || data.phase === 'turn_finished' || data.phase === 'player_turn:ready') return;
             if (MobileTransitionCheckpoint.expireIfStale(data, fromPersistentTransition ? raw : null)) return;
             // ページプロセス停止後はユーザーが報告する前に再度落ちる可能性があるため、

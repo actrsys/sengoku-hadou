@@ -6,6 +6,18 @@ const MobileTransitionCheckpoint = {
         try { return localStorage.getItem(this.key); } catch (_) { return null; }
     },
 
+    // 回収時だけJSONを解釈する。構文破損した永続記録は同じ保存値に限り解放し、
+    // 同一タブの正常な診断の回収を妨げない。読取・解放の例外管理は既存窓口に委ねる。
+    readSnapshot() {
+        const raw = this.read();
+        if (!raw) return null;
+        try { return { raw, data: JSON.parse(raw) }; }
+        catch (_) {
+            this.clear(raw);
+            return null;
+        }
+    },
+
     write(data) {
         try {
             const raw = JSON.stringify(data);
