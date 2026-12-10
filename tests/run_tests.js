@@ -13,6 +13,7 @@ const ROOT = path.resolve(__dirname, '..');
 // Node直実行とvm単独実行でも、本番と同じ依存を先に用意する。
 const GAME_MATH_SOURCE = fs.readFileSync(path.join(ROOT, 'js/game_math.js'), 'utf8');
 const MOBILE_TRANSITION_CHECKPOINT_SOURCE = fs.readFileSync(path.join(ROOT, 'js/mobile_transition_checkpoint.js'), 'utf8');
+const SYSTEM_DIAGNOSTIC_BADGE_VIEW_SOURCE = fs.readFileSync(path.join(ROOT, 'js/system_diagnostic_badge_view.js'), 'utf8');
 const gameMathRuntime = { window: {} };
 vm.runInNewContext(GAME_MATH_SOURCE, gameMathRuntime, { filename: 'js/game_math.js' });
 global.GameMath = gameMathRuntime.window.GameMath;
@@ -86,6 +87,7 @@ function createContext(extra = {}) {
     vm.createContext(context);
     vm.runInContext(GAME_MATH_SOURCE, context, { filename: 'js/game_math.js' });
     vm.runInContext(MOBILE_TRANSITION_CHECKPOINT_SOURCE, context, { filename: 'js/mobile_transition_checkpoint.js' });
+    vm.runInContext(SYSTEM_DIAGNOSTIC_BADGE_VIEW_SOURCE, context, { filename: 'js/system_diagnostic_badge_view.js' });
     return context;
 }
 
@@ -989,8 +991,9 @@ test('低メモリ端末はモーダル中の地図と独自スクロールbar�
     assert.ok(ui.includes('const useNativeLowMemoryScroll = !!(window.__mobileLowMemoryMode'));
     assert.ok(ui.includes('Array.from(CustomScrollbar.instances).forEach(instance => instance.destroy());'));
     assert.ok(ui.includes("listEl.classList.remove('hide-native-scroll')"));
-    assert.ok(bootstrap.includes("el.id = 'mobile-transition-checkpoint-badge'"));
-    assert.ok(game.includes("document.getElementById('mobile-transition-checkpoint-badge')"));
+    assert.ok(bootstrap.includes("SystemDiagnosticBadgeView.show('title'"));
+    assert.ok(game.includes("SystemDiagnosticBadgeView.show('game'"));
+    assert.ok(read('js/system_diagnostic_badge_view.js').includes("document.getElementById(SYSTEM_DIAGNOSTIC_BADGE_IDS.title) || document.getElementById(SYSTEM_DIAGNOSTIC_BADGE_IDS.game)"));
 });
 
 test('WebKit停止checkpointはGameManager前のタイトル初期化でも回収できる', () => {
@@ -999,7 +1002,9 @@ test('WebKit停止checkpointはGameManager前のタイトル初期化でも回�
     assert.ok(bootstrap.includes('showEarlyPersistentTransitionCheckpoint()'));
     assert.ok(bootstrap.includes('MobileTransitionCheckpoint.read()'));
     assert.ok(bootstrap.includes('MobileTransitionCheckpoint.clear(raw)'));
-    assert.ok(bootstrap.includes('前回停止位置: 画面操作'));
+    assert.ok(bootstrap.includes("SystemDiagnosticBadgeView.show('title', data,"));
+    assert.ok(!bootstrap.includes('前回停止位置:'));
+    assert.ok(!game.includes('前回停止位置:'));
     assert.ok(game.includes('永続checkpointは表示しただけでは消さない'));
 });
 
@@ -8674,7 +8679,7 @@ test('実機診断は古いキュー位置の持越しと通常active_castle上�
     const map = read('js/ui_map.js');
     const info = read('js/ui_info.js');
     assert.ok(game.includes('const isQueuePhase = !!castle'), '対象城のない月次/UI処理へ旧AIキュー番号を持ち越さない');
-    assert.ok(game.includes("startsWith('ui:')"), '画面操作の診断はキュー番号ではなく画面操作として表示する');
+    assert.ok(read('js/system_diagnostic_badge_view.js').includes("startsWith('ui:')"), '画面操作の診断はキュー番号ではなく画面操作として表示する');
     assert.ok(info.includes('`ui:modal:${pageType}`'), '武将一覧など実際に開いている画面を診断へ残す');
     assert.ok(map.includes("diagnostic: false"));
     assert.ok(map.includes("options.diagnostic !== false"));
@@ -11713,7 +11718,11 @@ test('前回AI停止位置の診断表示は静的inline styleとonclick代入�
     const block = game.slice(start, end);
     assert.ok(!block.includes('style.cssText'));
     assert.ok(!block.includes('.onclick ='));
-    assert.ok(block.includes("addEventListener('click'"));
+    const view = read('js/system_diagnostic_badge_view.js');
+    assert.ok(block.includes('SystemDiagnosticBadgeView.show('));
+    assert.ok(!view.includes('style.cssText'));
+    assert.ok(!view.includes('.onclick ='));
+    assert.ok(view.includes("addEventListener('click'"));
     assert.ok(css.includes('#ai-last-checkpoint-badge,\n#mobile-transition-checkpoint-badge {'));
 });
 
@@ -16704,6 +16713,29 @@ test('複数タブの遅延遷移では失効した旧所有者の記録更新�
     assert.strictEqual(store.read(), null); assert.strictEqual(store.write({phase:'test'}), null); store.clear(legacy);
 });
 
+test('停止診断は保存領域へのアクセス自体が拒否されてもゲーム処理へ例外を漏らさない', () => {
+    let badgeLookups = 0;
+    const document = {body:{classList:{contains:()=>false}},getElementById(){badgeLookups++;return null;}};
+    const ctx = createContext({document, addEventListener() {}});
+    loadScript(ctx, 'js/game.js');
+    vm.runInContext(`Object.defineProperty(globalThis, 'sessionStorage', {configurable:true, get(){throw Error('storage denied');}})`, ctx);
+    const game = vm.runInContext('Object.create(GameManager.prototype)', ctx);
+    Object.assign(game, {phase:'game',year:1560,month:1});
+    assert.doesNotThrow(()=>game.writeSystemDiagnostic('month_start:staffing:start'));
+    assert.strictEqual(game.readSystemDiagnosticRaw(), null);
+    assert.strictEqual(game.restoreSystemDiagnosticRaw('test'), false);
+    // 保存領域の有無も既存窓口で処理し、タイトル・PCには書き込まない。
+    vm.runInContext(`delete globalThis.sessionStorage`, ctx);
+    assert.doesNotThrow(()=>game.writeSystemDiagnostic('ui:modal:busho'));
+    assert.strictEqual(game.restoreSystemDiagnosticRaw('test'), false);
+    let reads = 0;
+    Object.defineProperty(ctx, 'sessionStorage', {configurable:true,get(){reads++;throw Error('storage denied');}});
+    game.phase='title'; game.writeSystemDiagnostic('month_start');
+    game.phase='game'; document.body.classList.contains=()=>true; game.writeSystemDiagnostic('month_start');
+    assert.strictEqual(reads,0);
+    assert.strictEqual(badgeLookups,0, '保存失敗時にバッジ消去を試みない');
+});
+
 test('停止診断の回収期限は両表示経路で共通化し新記録とsession診断を消さない', () => {
     const now = 1700000000000, ttl = 2 * 60 * 60 * 1000;
     const records = new Map();
@@ -16715,8 +16747,8 @@ test('停止診断の回収期限は両表示経路で共通化し新記録とse
     const badges = new Map();
     const document = {
         getElementById: id => badges.get(id) ?? null,
-        createElement: () => ({addEventListener() {}, remove() {badges.delete(this.id);}}),
-        body: {appendChild: el => badges.set(el.id, el)}
+        createElement: () => ({addEventListener(type, fn, options) { assert.strictEqual(type, 'click'); this.click = () => { if (options?.once) this.click = () => {}; fn(); }; }, remove() {badges.delete(this.id);}}),
+        body: {appendChild: el => badges.set(el.id, el), classList: {contains: () => false}}
     };
     const ctx = createContext({localStorage: storage, sessionStorage: storage, document, Date: {now: () => now}, addEventListener() {}});
     loadScript(ctx, 'js/game.js');
@@ -16756,6 +16788,82 @@ test('停止診断の回収期限は両表示経路で共通化し新記録とse
     late();
     assert.strictEqual(badges.size, 0, '期限切れ永続記録を処理した同じ呼出しではsession診断に切り替えない');
     assert.strictEqual(store.read(), null);
+    // 先に表示された側を維持し、表示しただけでは記録を消さない。
+    for (const [first, second, id] of [[early, late, 'mobile-transition-checkpoint-badge'], [late, early, 'ai-last-checkpoint-badge']]) {
+        records.clear(); badges.clear();
+        const old = store.write(record(now));
+        first();
+        const badge = badges.get(id);
+        assert.ok(badge);
+        assert.strictEqual(badge.textContent, '前回停止位置: 画面操作　ui:busho_detail:dom_start');
+        assert.strictEqual(badge.title, 'タップすると閉じます');
+        assert.strictEqual(store.read(), old);
+        second();
+        assert.strictEqual(badges.size, 1);
+        assert.strictEqual(badges.get(id), badge);
+        const newer = store.write({phase:'ui:busho_detail:dom_done',time:now});
+        badge.click();
+        assert.strictEqual(badges.size, 0);
+        assert.strictEqual(store.read(), newer);
+        first();
+        badges.get(id).click();
+        assert.strictEqual(store.read(), null);
+    }
+    records.clear(); badges.clear();
+    const activeSession = JSON.stringify({phase:'ai:domestic',index:2,total:5,castleId:7,castleName:'城A',time:now});
+    storage.setItem(sessionKey, activeSession);
+    late();
+    const sessionBadge = badges.get('ai-last-checkpoint-badge');
+    assert.ok(sessionBadge);
+    assert.strictEqual(sessionBadge.textContent, '前回停止位置: 2 / 5　城A(ID:7)　ai:domestic');
+    sessionBadge.click();
+    assert.strictEqual(badges.size, 0);
+    assert.strictEqual(storage.getItem(sessionKey), activeSession);
+    // 表示元による文言差と進捗の優先順位を、実際の回収経路で確認する。
+    for (const [data, expected] of [
+        [{phase:'month_start'}, '月次処理　month_start'],
+        [{phase:'monthly'}, '月次処理　monthly'],
+        [{phase:'ui:modal:busho_selector'}, '画面操作　ui:modal:busho_selector'],
+        [{phase:'other'}, '処理中　other'],
+        [{}, '処理中　不明'],
+        [{phase:'month_start', total:'5', index:0, castleId:7}, '? / 5　城(ID:7)　month_start'],
+        [{phase:'ui:modal', total:2, index:1, castleId:9, castleName:'城B'}, '1 / 2　城B(ID:9)　ui:modal']
+    ]) {
+        records.clear(); badges.clear();
+        storage.setItem(sessionKey, JSON.stringify(data));
+        late();
+        assert.strictEqual(badges.get('ai-last-checkpoint-badge').textContent, `前回停止位置: ${expected}`);
+    }
+    records.clear(); badges.clear();
+    store.write({phase:'month_start', total:2, index:1, castleId:9, castleName:'城B'});
+    early();
+    assert.strictEqual(badges.get('mobile-transition-checkpoint-badge').textContent, '前回停止位置: 画面操作　month_start');
+    // 通常の診断更新は保存成功後だけゲーム内バッジを退役させる。
+    const game = vm.runInContext('Object.create(GameManager.prototype)', ctx);
+    Object.assign(game, {phase:'game', year:1560, month:1});
+    for (const [show, id, remains] of [[early, 'mobile-transition-checkpoint-badge', true], [late, 'ai-last-checkpoint-badge', false]]) {
+        records.clear(); badges.clear();
+        const persistent = store.write(record(now));
+        show();
+        const badge = badges.get(id);
+        assert.ok(badge);
+        game.writeSystemDiagnostic('ui:modal:busho');
+        assert.strictEqual(badges.get(id), remains ? badge : undefined);
+        assert.strictEqual(store.read(), persistent, '自動消去はユーザー閉鎖の保存解放を呼ばない');
+        assert.strictEqual(JSON.parse(storage.getItem(sessionKey)).phase, 'ui:modal:busho');
+    }
+    records.clear(); badges.clear();
+    const persistent = store.write(record(now));
+    late();
+    const beforeFailure = badges.get('ai-last-checkpoint-badge');
+    const originalSet = storage.setItem;
+    storage.setItem = () => { throw Error('unavailable'); };
+    try { game.writeSystemDiagnostic('ui:modal:busho'); }
+    finally { storage.setItem = originalSet; }
+    assert.strictEqual(badges.get('ai-last-checkpoint-badge'), beforeFailure);
+    assert.strictEqual(store.read(), persistent);
+    assert.ok(!read('js/game.js').includes('ai-last-checkpoint-badge'));
+    assert.ok(!bootstrap.includes('mobile-transition-checkpoint-badge'));
     assert.ok(bootstrap.includes('MobileTransitionCheckpoint.expireIfStale(data, raw)'));
     assert.ok(read('js/game.js').includes('MobileTransitionCheckpoint.expireIfStale(data, fromPersistentTransition ? raw : null)'));
 });
@@ -35978,7 +36086,8 @@ test('r687 初回ページにCSS・本編JSより前の独立ロード幕と遅�
     const files = [...manifest.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1].split('?')[0]);
     assert.strictEqual(files[0], 'js/user_settings.js');
     assert.strictEqual(files[1], 'js/mobile_transition_checkpoint.js');
-    assert.strictEqual(files[2], 'js/app_bootstrap.js');
+    assert.strictEqual(files[2], 'js/system_diagnostic_badge_view.js');
+    assert.strictEqual(files[3], 'js/app_bootstrap.js');
     assert.ok(files.indexOf('js/config.js') < files.indexOf('js/game.js'));
     assert.ok(files.indexOf('js/pako.min.js') < files.indexOf('js/data_manager.js'));
     assert.strictEqual(files[files.length - 1], 'js/game.js');

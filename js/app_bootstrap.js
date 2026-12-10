@@ -166,16 +166,7 @@
             const data = JSON.parse(raw);
             if (!data || !data.phase) return;
             if (MobileTransitionCheckpoint.expireIfStale(data, raw)) return;
-            if (document.getElementById('mobile-transition-checkpoint-badge') || document.getElementById('ai-last-checkpoint-badge')) return;
-            const el = document.createElement('div');
-            el.id = 'mobile-transition-checkpoint-badge';
-            el.textContent = `前回停止位置: 画面操作　${data.phase}`;
-            el.title = 'タップすると閉じます';
-            el.addEventListener('click', () => {
-                el.remove();
-                MobileTransitionCheckpoint.clear(raw);
-            });
-            document.body.appendChild(el);
+            SystemDiagnosticBadgeView.show('title', data, () => MobileTransitionCheckpoint.clear(raw));
         } catch (_) {}
     }
 

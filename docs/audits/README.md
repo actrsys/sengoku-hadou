@@ -1,3 +1,7 @@
+- [r1239 停止診断の保存領域アクセス拒否時の例外漏出修正](./r1239_system_diagnostic_storage_access_guard_2026-12-10.md)
+- [r1238 停止診断バッジの文言生成責務一元化](./r1238_system_diagnostic_badge_text_ownership_2026-12-10.md)
+- [r1237 停止診断バッジの自動消去責務・ID管理一元化](./r1237_system_diagnostic_badge_dismissal_ownership_2026-12-10.md)
+- [r1236 停止診断バッジの表示責務一元化・保留検査完了](./r1236_system_diagnostic_badge_view_ownership_2026-12-10.md)
 - [r1235 AI停止診断の旧転送窓口撤去・全視覚回帰完走](./r1235_ai_diagnostic_call_ownership_2026-12-10.md)
 - [r1234 同一タブ停止診断の保存窓口一元化](./r1234_session_diagnostic_storage_ownership_2026-12-10.md)
 - [r1233 停止診断の有効期限判定・期限切れ処理一元化](./r1233_checkpoint_expiry_ownership_2026-12-10.md)

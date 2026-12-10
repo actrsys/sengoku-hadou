@@ -119,11 +119,10 @@ class GameManager {
 
     writeSystemDiagnostic(phase, castle = null) {
         // ★Round5 実機診断：AI城だけでなく月末・月初・プレイヤー復帰まで記録します。
-        if (typeof sessionStorage === 'undefined') return;
         // 初期化中・タイトル中は前回クラッシュ位置を上書きしない。
         if (!this.phase || this.phase === 'title') return;
-        if (document.body && document.body.classList.contains('is-pc')) return;
         try {
+            if (document.body && document.body.classList.contains('is-pc')) return;
             // キュー位置は対象城を明示している処理だけに付ける。
             // 月次・UI・イベント等へ直前のAI currentIndex を持ち越さない。
             const isQueuePhase = !!castle;
@@ -139,8 +138,7 @@ class GameManager {
                 time: Date.now()
             };
             if (!this.restoreSystemDiagnosticRaw(JSON.stringify(data))) return;
-            const oldBadge = document.getElementById('ai-last-checkpoint-badge');
-            if (oldBadge) oldBadge.remove();
+            SystemDiagnosticBadgeView.dismissGameBadge();
         } catch (e) {
         }
     }
@@ -179,27 +177,10 @@ class GameManager {
             const data = JSON.parse(raw);
             if (!data || data.phase === 'turn_finished' || data.phase === 'player_turn:ready') return;
             if (MobileTransitionCheckpoint.expireIfStale(data, fromPersistentTransition ? raw : null)) return;
-            if (document.getElementById('ai-last-checkpoint-badge') || document.getElementById('mobile-transition-checkpoint-badge')) return;
-
-            const el = document.createElement('div');
-            el.id = 'ai-last-checkpoint-badge';
-            const castleText = data.castleId ? `　${data.castleName || '城'}(ID:${data.castleId})` : '';
-            let checkpointText = '処理中';
-            if (Number(data.total) > 0) checkpointText = `${data.index || '?'} / ${data.total}`;
-            else if (String(data.phase || '').startsWith('month_') || String(data.phase || '').startsWith('month')) checkpointText = '月次処理';
-            else if (String(data.phase || '').startsWith('ui:')) checkpointText = '画面操作';
-            el.textContent = `前回停止位置: ${checkpointText}${castleText}　${data.phase || '不明'}`;
-            el.title = 'タップすると閉じます';
-            el.addEventListener('click', () => el.remove());
-            document.body.appendChild(el);
-
             // ページプロセス停止後はユーザーが報告する前に再度落ちる可能性があるため、
             // 永続checkpointは表示しただけでは消さない。バッジをユーザーが閉じた時、または正常遷移完了時に消す。
-            if (fromPersistentTransition) {
-                el.addEventListener('click', () => {
-                    MobileTransitionCheckpoint.clear(raw);
-                }, { once: true });
-            }
+            SystemDiagnosticBadgeView.show('game', data,
+                fromPersistentTransition ? () => MobileTransitionCheckpoint.clear(raw) : null);
         } catch (e) {
         }
     }
