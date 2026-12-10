@@ -449,8 +449,11 @@ class StrategySystem {
 
         // 暗殺対象の拠点にいる、相手と同じ勢力の武将１人につき成功率が６％ダウン。（※暗殺対象本人は含めません）
         if (targetCastle) {
-            const sameClanBushos = this.game.getCastleBushos(targetCastle.id).filter(b => window.BushoStatusRules.isActiveClanMember(b, target.clan) && b.id !== target.id);
-            prob -= (sameClanBushos.length * 0.06);
+            let sameClanCount = 0;
+            for (const b of this.game.getCastleBushos(targetCastle.id)) {
+                if (window.BushoStatusRules.isActiveClanMember(b, target.clan) && b.id !== target.id) sameClanCount++;
+            }
+            prob -= (sameClanCount * 0.06);
         }
 
         // 成功率は最低０％で、うまく条件が噛み合わない限り絶対失敗する仕様
@@ -589,17 +592,16 @@ class StrategySystem {
     getCastleBestStats(castleId) {
         const castle = this.game.getCastle(castleId);
         if (!castle) return { bestStr: 0, bestInt: 0 };
-        const bushos = this.game.getCastleBushos(castleId).filter(b =>
-            Number(b.clan) === Number(castle.ownerClan)
-            && Number(b.belongKunishuId || 0) === 0
-            && window.BushoStatusRules.isActive(b)
-        );
         let bestStr = 0;
         let bestInt = 0;
-        bushos.forEach(b => {
-            if (b.strength > bestStr) bestStr = b.strength;
-            if (b.intelligence > bestInt) bestInt = b.intelligence;
-        });
+        for (const b of this.game.getCastleBushos(castleId)) {
+            if (Number(b.clan) === Number(castle.ownerClan)
+                && Number(b.belongKunishuId || 0) === 0
+                && window.BushoStatusRules.isActive(b)) {
+                if (b.strength > bestStr) bestStr = b.strength;
+                if (b.intelligence > bestInt) bestInt = b.intelligence;
+            }
+        }
         return { bestStr, bestInt };
     }
 

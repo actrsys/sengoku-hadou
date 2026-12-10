@@ -455,43 +455,26 @@ class SkillManager {
         return this.getAptitudeLevel(busho.aptBugei);
     }
     
-    // ＜暗殺防諜＞ ターゲット拠点の武芸Lvを合計して、暗殺の成功率を下げる（重複可）
-    static calcBugeiAssassinateDefense(castleId, game) {
+    // 拠点の武芸による防諜効果（通常計略・暗殺共通、上限適用前）
+    static calcBugeiDefense(castleId, game) {
         if (!game || !castleId) return 0;
         const castle = game.getCastle(castleId);
         if (!castle) return 0;
-        const bushos = game.getCastleBushos(castleId).filter(b =>
-            Number(b.clan) === Number(castle.ownerClan)
-            && Number(b.belongKunishuId || 0) === 0
-            && window.BushoStatusRules.isActive(b)
-        );
         let totalLvl = 0;
-        bushos.forEach(b => {
-            totalLvl += this.getBugeiLevel(b);
-        });
+        for (const b of game.getCastleBushos(castleId)) {
+            if (Number(b.clan) === Number(castle.ownerClan)
+                && Number(b.belongKunishuId || 0) === 0
+                && window.BushoStatusRules.isActive(b)) {
+                totalLvl += this.getBugeiLevel(b);
+            }
+        }
         // 1レベルにつき2%（0.02）マイナスします
         return totalLvl * 0.02;
     }
 
-    // ＜防諜効果＞ 拠点の武将の武芸レベルを合計して、計略の成功率を下げる（最大20％）
+    // ＜防諜効果＞ 通常計略は武芸による防諜効果を最大20％に制限する
     static calcBugeiCounterIntelligenceBonus(castleId, game) {
-        if (!game || !castleId) return 0;
-        // お城で活動中の武将全員を集めます
-        const castle = game.getCastle(castleId);
-        if (!castle) return 0;
-        const bushos = game.getCastleBushos(castleId).filter(b =>
-            Number(b.clan) === Number(castle.ownerClan)
-            && Number(b.belongKunishuId || 0) === 0
-            && window.BushoStatusRules.isActive(b)
-        );
-        let totalLvl = 0;
-        bushos.forEach(b => {
-            totalLvl += this.getBugeiLevel(b);
-        });
-        // 1レベルにつき2%（0.02）マイナスします
-        let bonus = totalLvl * 0.02;
-        // 最大で20%（0.20）までに制限して返します
-        return Math.min(0.20, bonus); 
+        return Math.min(0.20, this.calcBugeiDefense(castleId, game));
     }
 
     // ＜訓練効果アップ＞ 訓練実行時、Lv2以上で+1、Lv4以上でさらに+1（合計+2）
@@ -561,11 +544,10 @@ class SkillManager {
     // ＜暗殺防諜＞ ターゲット勢力全体の忍術レベルを合計して、暗殺の成功率を下げる（重複可）
     static calcNinjutsuAssassinateDefense(clanId, game) {
         if (!game || clanId === 0) return 0;
-        const bushos = game.getClanBushos(clanId).filter(b => window.BushoStatusRules.isActive(b));
         let totalLvl = 0;
-        bushos.forEach(b => {
-            totalLvl += this.getNinjutsuLevel(b);
-        });
+        for (const b of game.getClanBushos(clanId)) {
+            if (window.BushoStatusRules.isActive(b)) totalLvl += this.getNinjutsuLevel(b);
+        }
         // 1レベルにつき1%（0.01）マイナスします
         return totalLvl * 0.01;
     }
@@ -1236,7 +1218,7 @@ class SkillManager {
         if (actionType === 'sabotage' || actionType === 'incite' || actionType === 'rumor' || actionType === 'headhunt') {
             probPenalty += this.calcBugeiCounterIntelligenceBonus(targetCastleId, game);
         } else if (actionType === 'assassinate') {
-            probPenalty += this.calcBugeiAssassinateDefense(targetCastleId, game);
+            probPenalty += this.calcBugeiDefense(targetCastleId, game);
             if (targetClanId) {
                 probPenalty += this.calcNinjutsuAssassinateDefense(targetClanId, game);
             }

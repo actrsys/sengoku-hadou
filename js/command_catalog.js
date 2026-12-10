@@ -95,9 +95,8 @@ const CAN_EXECUTE_RULES = {
         return game.getClanBushos(game.playerClanId).some(b => CAN_EXECUTE_RULES.isGunshiAppointmentCandidate(b));
     },
     hasEmployableRonin: (game) => {
-        return game.bushos.some(b => {
-            return PersonnelRules.canEmployRonin(game, b);
-        });
+        // 登用資格は所属0に限定される。活動状態と所在は共通Rulesで毎回確認する。
+        return game.getClanBushos(0).some(b => PersonnelRules.canEmployRonin(game, b));
     },
     // 国主任命・所領分配メニューと国主任命先一覧の拠点保護条件。
     // 判定に必要な居城と現職国主の在城地は呼出しごとに一度だけ取得する。

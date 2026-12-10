@@ -221,11 +221,12 @@ class FactionSystem {
             ? this.game.clans
             : this.game.clans.filter(c => Number(c.id) === targetId);
 
-        // ★高速化：勢力ごとに毎回4000人をfilterするのをやめ、全武将を最大1回だけ走査します。
+        // 全国再編は全武将を一度だけ走査し、個別再編は既存の所属索引で対象家に限定する。
+        // 活動状態は索引に固定せず、再編時の現役資格と元の武将順序を維持する。
         const membersByClan = new Map();
-        for (const b of this.game.bushos) {
+        const sourceMembers = targetId === null ? this.game.bushos : this.game.getClanBushos(targetId);
+        for (const b of sourceMembers) {
             if (!window.BushoStatusRules.isActive(b) || Number(b.clan) === 0) continue;
-            if (targetId !== null && Number(b.clan) !== targetId) continue;
             const cid = Number(b.clan);
             if (!membersByClan.has(cid)) membersByClan.set(cid, []);
             membersByClan.get(cid).push(b);

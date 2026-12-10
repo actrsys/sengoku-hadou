@@ -1,3 +1,7 @@
+- [r1246 計略在城集計の軽量化（PERF-1246-01）](./r1246_strategy_roster_aggregation_2026-12-10.md)
+- [r1245 計略防諜集計の共通化・軽量化（PERF-1245-01）](./r1245_counterintelligence_aggregation_2026-12-10.md)
+- [r1244 登用メニューの所属索引再利用・軽量化（PERF-1244-01）](./r1244_employment_eligibility_index_reuse_2026-12-10.md)
+- [r1243 派閥再編の所属索引再利用・軽量化（PERF-1243-01）](./r1243_faction_member_index_reuse_2026-12-10.md)
 - [r1242 内政経験値の成長バランス調整（BAL-1242-01）](./r1242_politics_experience_balance_2026-12-10.md)
 - [r1241 永続停止診断の必須処理名検証（DIAG-1240-02解決）](./r1241_persistent_diagnostic_phase_validation_2026-12-10.md)
 - [r1240 永続停止診断JSONの回収境界一元化（DIAG-1240-01解決）](./r1240_persistent_diagnostic_json_recovery_2026-12-10.md)

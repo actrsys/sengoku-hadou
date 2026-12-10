@@ -12310,14 +12310,88 @@ test('通常大名家の防諜は城主家所属の通常武将だけを参照�
     assert.ok(block.includes('Number(b.belongKunishuId || 0) === 0'));
 
     const skill = read('js/skill_manager.js');
-    ['calcBugeiAssassinateDefense', 'calcBugeiCounterIntelligenceBonus'].forEach(name => {
-        const pos = skill.indexOf(`static ${name}`);
-        assert.ok(pos >= 0);
-        const part = skill.slice(pos, pos + 850);
-        assert.ok(part.includes('const castle = game.getCastle(castleId);'));
-        assert.ok(part.includes('Number(b.clan) === Number(castle.ownerClan)'));
-        assert.ok(part.includes('Number(b.belongKunishuId || 0) === 0'));
-    });
+    const pos = skill.indexOf('static calcBugeiDefense(');
+    assert.ok(pos >= 0);
+    const part = skill.slice(pos, skill.indexOf('static calcBugeiCounterIntelligenceBonus', pos));
+    assert.ok(part.includes('const castle = game.getCastle(castleId);'));
+    assert.ok(part.includes('Number(b.clan) === Number(castle.ownerClan)'));
+    assert.ok(part.includes('Number(b.belongKunishuId || 0) === 0'));
+    assert.ok(skill.includes('Math.min(0.20, this.calcBugeiDefense(castleId, game))'));
+    assert.ok(skill.includes('probPenalty += this.calcBugeiDefense(targetCastleId, game)'));
+    assert.ok(!skill.includes('calcBugeiAssassinateDefense'));
+});
+
+test('暗殺護衛人数と隠密防諜の最高能力値は固有資格と現在の名簿を維持する', () => {
+    const ctx = createContext({ BushoStatusRules: productionBushoStatusRules });
+    loadScript(ctx, 'js/strategy_system.js');
+    const Strategy = vm.runInContext('StrategySystem', ctx);
+    const target = {id: 1, clan: 2, status: 'active', castleId: 10, strength: 20, intelligence: 30};
+    const doer = {id: 9, clan: 1, intelligence: 1000};
+    const guard = {id: 2, clan: 2, status: 'active', strength: 40, intelligence: 50};
+    const numericString = {id: 3, clan: '2', status: 'active', strength: 60, intelligence: 70};
+    const kunishu = {id: 4, clan: 2, status: 'active', belongKunishuId: 5, strength: 99, intelligence: 99};
+    const outsider = {id: 5, clan: 3, status: 'active', strength: 98, intelligence: 98};
+    const dead = {id: 6, clan: 2, status: 'dead', strength: 97, intelligence: 97};
+    const ronin = {id: 7, clan: 2, status: 'ronin', strength: 96, intelligence: 96};
+    const castle = {id: 10, ownerClan: 2, soldiers: 0};
+    let roster = [target, guard, numericString, kunishu, outsider, dead, ronin];
+    const game = { getCastle: id => id === 10 ? castle : null,
+        getBusho: id => id === 9 ? doer : target,
+        getCastleBushos: () => roster };
+    const strategy = new Strategy(game);
+    const check = (count, str, int) => {
+        assert.strictEqual(strategy.getAssassinateProb(9, 1), Math.max(0, 1 - count * 0.06));
+        const stats = strategy.getCastleBestStats(10);
+        assert.strictEqual(stats.bestStr, str);
+        assert.strictEqual(stats.bestInt, int);
+    };
+    // 護衛は厳密所属一致（諸勢力も旧条件では含む）、隠密は数値所属一致かつ通常武将。
+    check(2, 60, 70);
+    guard.status = 'dead'; check(1, 60, 70);
+    numericString.clan = 3; check(1, 20, 30);
+    castle.ownerClan = 3; check(1, 98, 98);
+    target.clan = '2'; check(0, 98, 98);
+    roster = []; check(0, 0, 0);
+    assert.strictEqual(strategy.getCastleBestStats(999).bestStr, 0);
+    assert.strictEqual(strategy.getCastleBestStats(999).bestInt, 0);
+    target.castleId = 999;
+    assert.strictEqual(strategy.getAssassinateProb(9, 1), 1);
+});
+
+test('防諜の共通集計は武芸の上限差・忍術の所属範囲・現役条件を維持する', () => {
+    const ctx = createContext({ BushoStatusRules: productionBushoStatusRules });
+    loadScript(ctx, 'js/skill_manager.js');
+    const skill = vm.runInContext('SkillManager', ctx);
+    const castle = { id: 10, ownerClan: 2 };
+    const people = [
+        { clan: 2, status: 'active', aptBugei: 'S', aptNinjutsu: 'A' },
+        { clan: '2', status: 'active', aptBugei: 'S', aptNinjutsu: 'D' },
+        { clan: 2, status: 'active', aptBugei: 'C', aptNinjutsu: 'S' },
+        { clan: 3, status: 'active', aptBugei: 'S', aptNinjutsu: 'S' },
+        { clan: 2, status: 'dead', aptBugei: 'S', aptNinjutsu: 'S' },
+        { clan: 2, status: 'unborn', aptBugei: 'S', aptNinjutsu: 'S' },
+        { clan: 2, status: 'active', belongKunishuId: 5, aptBugei: 'S', aptNinjutsu: 'B' },
+        { clan: 2, status: 'active', aptBugei: 'E', aptNinjutsu: '' }
+    ];
+    let roster = people;
+    const game = { getCastle: id => id === 10 ? castle : null,
+        getCastleBushos: () => roster, getClanBushos: id => people.filter(b => Number(b.clan) === Number(id)) };
+    assert.strictEqual(skill.calcBugeiDefense(10, game), 12 * 0.02);
+    assert.strictEqual(skill.calcBugeiCounterIntelligenceBonus(10, game), 0.20);
+    assert.strictEqual(skill.calcNinjutsuAssassinateDefense(2, game), 13 * 0.01);
+    people[0].status = 'dead';
+    assert.strictEqual(skill.calcBugeiDefense(10, game), 7 * 0.02);
+    assert.strictEqual(skill.calcBugeiCounterIntelligenceBonus(10, game), 7 * 0.02);
+    assert.strictEqual(skill.calcNinjutsuAssassinateDefense(2, game), 9 * 0.01);
+    castle.ownerClan = 3;
+    assert.strictEqual(skill.calcBugeiDefense(10, game), 5 * 0.02);
+    roster = [];
+    assert.strictEqual(skill.calcBugeiCounterIntelligenceBonus(10, game), 0);
+    assert.strictEqual(skill.calcBugeiDefense(999, game), 0);
+    assert.strictEqual(skill.calcBugeiDefense(0, game), 0);
+    assert.strictEqual(skill.calcBugeiDefense(10, null), 0);
+    assert.strictEqual(skill.calcNinjutsuAssassinateDefense(0, game), 0);
+    assert.strictEqual(skill.calcNinjutsuAssassinateDefense(2, null), 0);
 });
 
 test('新規開始ではAI作戦4種と人事評価キャッシュをすべて破棄する', () => {
@@ -14819,6 +14893,48 @@ test('登用候補は全国武将走査ではなく自領拠点の在城者だ�
     assert.ok(!block.includes('this.game.bushos.filter'));
 });
 
+
+test('登用メニューの所属索引は旧全件判定と同値で所属・生死・城所有変更を即時反映する', () => {
+    const ctx = createContext({ addEventListener() {} });
+    for (const f of ['constants', 'personnel_rules', 'game', 'affiliation_system', 'command_catalog']) loadScript(ctx, `js/${f}.js`);
+    const Game = vm.runInContext('GameManager', ctx);
+    const Aff = vm.runInContext('AffiliationSystem', ctx);
+    const canExecute = vm.runInContext('COMMAND_SPECS.employ.canExecute', ctx);
+    const game = Object.assign(Object.create(Game.prototype), {
+        playerClanId: 1, castles: [{id: 1, ownerClan: 1}, {id: 2, ownerClan: 2}],
+        bushos: [
+            ...Array.from({length: 100}, (_, i) => ({id: i+10, clan: 2, status: 'active', castleId: 2})),
+            {id: 1, clan: '0', status: 'ronin', castleId: 2},
+            {id: 2, clan: 0, status: 'dead', castleId: 1},
+            {id: 3, clan: 0, status: 'ronin', castleId: 1, belongKunishuId: 5},
+            {id: 4, clan: 'bad', status: 'ronin', castleId: 1},
+            {id: 5, clan: 1, status: 'active', castleId: 1}
+        ]
+    });
+    const aff = new Aff(game);
+    const original = ctx.PersonnelRules.canEmployRonin;
+    let calls = 0;
+    ctx.PersonnelRules.canEmployRonin = (g,b) => { calls++; return original(g,b); };
+    function check(expected) {
+        const before = JSON.stringify(game.bushos);
+        const old = game.bushos.some(b => original(game,b));
+        assert.strictEqual(old, expected);
+        calls = 0;
+        assert.strictEqual(canExecute(game, game.castles[0]), old);
+        assert.ok(calls <= game.getClanBushos(0).length, '無所属候補だけを判定');
+        assert.strictEqual(JSON.stringify(game.bushos), before, '共有索引を変更しない');
+    }
+    check(false); assert.strictEqual(calls, 3);
+    const ronin = game.getBusho(1);
+    ronin.castleId = 1; check(true); assert.strictEqual(calls, 1);
+    ronin.status = 'dead'; check(false);
+    const migrant = game.getBusho(5);
+    aff.setClanIdRaw(migrant, 0); migrant.status = 'ronin'; check(true);
+    game.castles[0].ownerClan = 2; check(false);
+    game.playerClanId = 2; check(true);
+    aff.setClanIdRaw(migrant, 2); check(false);
+    game.bushos = game.bushos.concat({id: 6, clan: 0, status: 'ronin', castleId: 1}); check(true);
+});
 
 test('限定索引は旧全件走査と同じ候補集合・順序を返し未知IDを0へ混ぜない', () => {
     const ctx = createContext({ addEventListener() {} });
@@ -51828,9 +51944,9 @@ test('AI予備拠点と月次主敵は同点先着・軍団制限・推定戦力
 });
 
 test('派閥再編の支持者確認と名称配布は同姓・前回派閥主・所属変更を維持する', () => {
-    const ctx = createContext();
-    for (const f of ['js/config.js','js/constants.js','js/personnel_rules.js','js/faction_system.js']) loadScript(ctx,f);
-    const Fac = vm.runInContext('FactionSystem',ctx);
+    const ctx = createContext({addEventListener(){}});
+    for (const f of ['js/config.js','js/constants.js','js/personnel_rules.js','js/game.js','js/faction_system.js','js/affiliation_system.js']) loadScript(ctx,f);
+    const [Fac, Manager, Aff] = vm.runInContext('[FactionSystem, GameManager, AffiliationSystem]',ctx);
     const make = (id, affinity, more = {}) => ({id,clan:1,status:'active',isDaimyo:false,isRetired:false,
         factionId:0,isFactionLeader:false,achievementTotal:2000,innovation:30,affinity,personality:'balanced',
         leadership:70,strength:70,politics:70,diplomacy:70,intelligence:70,charm:70,
@@ -51840,7 +51956,11 @@ test('派閥再編の支持者確認と名称配布は同姓・前回派閥主�
     const a=make(2,0,{achievementTotal:10000}), b=make(3,50,{achievementTotal:10000});
     const aa=make(4,0,{achievementTotal:0}), bb=make(5,50,{achievementTotal:0});
     const excluded=make(6,0,{status:'unborn',factionId:999});
-    const refresh=[];const game={clans:[{id:1}],bushos:[daimyo,a,b,aa,bb,excluded],ui:{info:{refreshOpenFactionList:id=>refresh.push(id)}}};
+    // 所属索引は本番GameManagerを使用し、他家・未登場を含む元順序と現在の活動状態を検査する。
+    const others = Array.from({length: 100}, (_, i) => make(100+i, 0, {clan:2,factionId:999,achievementTotal:0}));
+    const refresh=[];
+    const game=Object.assign(Object.create(Manager.prototype), {clans:[{id:1},{id:2}],bushos:[daimyo,a,b,aa,bb,excluded,...others],ui:{info:{refreshOpenFactionList:id=>refresh.push(id)}}});
+    const affiliation=new Aff(game);
     const fac=new Fac(game);fac.updateFactions();
     assert.ok(a.isFactionLeader && b.isFactionLeader);
     assert.strictEqual(aa.factionId,a.factionId);assert.strictEqual(bb.factionId,b.factionId);
@@ -51851,10 +51971,28 @@ test('派閥再編の支持者確認と名称配布は同姓・前回派閥主�
         assert.strictEqual(member.factionSeikaku,leader.factionSeikaku);
         assert.strictEqual(member.factionHoshin,leader.factionHoshin);
     }
+    // 所属索引を温めてから1家だけ再編。全武将の現役判定は繰り返さない。
+    game.getClanBushos(1);
+    const originalRules=ctx.BushoStatusRules;
+    let checks=0;
+    ctx.BushoStatusRules={...originalRules,isActive(person){checks++;return originalRules.isActive(person);}};
+    const otherBefore=JSON.stringify(others);
     fac.updateFactions(1);assert.strictEqual(aa.previousLeaderId,a.id);assert.strictEqual(bb.previousLeaderId,b.id);
+    assert.strictEqual(checks,6,'現役判定は対象家だけ');
     bb.status='dead';fac.updateFactions(1);
     assert.ok([daimyo,a,b,aa].every(x=>x.factionId===0&&!x.isFactionLeader&&x.factionName===''));
-    assert.strictEqual(excluded.factionId,999);assert.deepStrictEqual(refresh,[null,1,1]);
+    assert.strictEqual(checks,12,'活動状態は索引更新なしで再評価する');
+    assert.strictEqual(excluded.factionId,999);
+    assert.strictEqual(JSON.stringify(others),otherBefore,'他家の派閥は変更しない');
+    // 所属変更の正規窓口を通した直後も索引が更新され、旧家へ移籍前の人物を残さない。
+    const newFollower=others[0];newFollower.affinity=50;
+    affiliation.setClanIdRaw(newFollower,1);
+    fac.updateFactions('1');
+    assert.strictEqual(checks,19);
+    assert.ok(a.isFactionLeader && b.isFactionLeader);
+    assert.strictEqual(newFollower.factionId,b.factionId);
+    assert.strictEqual(aa.factionId,a.factionId);
+    assert.deepStrictEqual(refresh,[null,1,1,1]);
 });
 
 // 数量の確定は一つの選択につき一回。共通closeのPromiseを待つ複数の業務処理を作らない。
