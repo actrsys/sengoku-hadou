@@ -1001,20 +1001,17 @@ class AffiliationSystem {
         }
     }
 
-    electCastellan(castle, bushos) {
-        const previousCastellanId = Number(castle && castle.castellanId) || 0;
-        // 国主が存在する城では、城主の再任命ロジックを走らせないようにガードします
-        if (bushos && bushos.some(b => this._isCommanderInCastle(b, castle))) return;
+    /** 転任前の人員見積り用。正常な単一城主状態では、残留城主は乱数なしで確定できる。 */
+    previewVacantCastellanAfterDeparture(castle, departing) {
+        const remaining = this.game.getCastleBushos(castle.id).filter(b =>
+            b !== departing && window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan));
+        // 既存の城主を維持する場合は随伴資格が変わらない。大名・国主優先も実選出と同じ。
+        if (remaining.length === 0 || remaining.some(b => b.isCastellan || b.isDaimyo || this._isCommanderInCastle(b, castle))) return null;
+        return this._selectCastellanByScore(castle, remaining);
+    }
 
-        if (castle.ownerClan === this.game.playerClanId) {
-            const currentLord = bushos.find(b => b.id === castle.castellanId);
-            if (currentLord) {
-                bushos.forEach(b => b.isCastellan = false);
-                this.setCastellanRaw(castle, currentLord);
-                return; 
-            }
-        }
-
+    // 城主の忠誠段階・採点は正式任命と事前見積りで共通。役職付与や履歴はここでは行わない。
+    _selectCastellanByScore(castle, bushos) {
         // 最も高い忠誠段階の候補を一度の走査で集める。現職城主は最高段階に含める。
         const candidates = [];
         let bestTier = -1;
@@ -1034,7 +1031,7 @@ class AffiliationSystem {
         const abilityFactor = innovation / 100;
         const meritFactor = (100 - innovation) / 100;
 
-        const best = GameMath.maxBy(candidates, b => {
+        return GameMath.maxBy(candidates, b => {
             const leadership = b.leadership;
             const leadScore = Math.min(leadership, 80) * 0.8 + Math.max(leadership - 80, 0) * 0.8 * 0.3;
             const strength = b.strength;
@@ -1057,6 +1054,23 @@ class AffiliationSystem {
             if (b.isGunshi) score -= 100000;
             return score;
         });
+    }
+
+    electCastellan(castle, bushos) {
+        const previousCastellanId = Number(castle && castle.castellanId) || 0;
+        // 国主が存在する城では、城主の再任命ロジックを走らせないようにガードします
+        if (bushos && bushos.some(b => this._isCommanderInCastle(b, castle))) return;
+
+        if (castle.ownerClan === this.game.playerClanId) {
+            const currentLord = bushos.find(b => b.id === castle.castellanId);
+            if (currentLord) {
+                bushos.forEach(b => b.isCastellan = false);
+                this.setCastellanRaw(castle, currentLord);
+                return; 
+            }
+        }
+
+        const best = this._selectCastellanByScore(castle, bushos);
 
         bushos.forEach(b => b.isCastellan = false);
         this.setCastellanRaw(castle, best);

@@ -339,7 +339,7 @@ test('r652 AI軍団新設の随伴家臣は一つの資格・人数式を任命�
     assert.strictEqual((body.match(/const getDirectFactionEscorts =/g) || []).length, 1, '随伴資格の定義は一箇所');
     assert.strictEqual((body.match(/b\.factionId !== newCommander\.factionId/g) || []).length, 1, '随伴資格の派閥判定は一箇所');
     assert.strictEqual((body.match(/Math\.floor\(directBushos\.length \/ 3\)/g) || []).length, 1, '随伴上限計算の重複なし');
-    assert.strictEqual((body.match(/getDirectFactionEscorts\(newCommander(?:, plannedEscortCount)?\)/g) || []).length, 2, '見積りと任命後にそれぞれ資格を取得する');
+    assert.strictEqual((body.match(/getDirectFactionEscorts\(newCommander(?:, plannedEscortCount|, plan\.plannedEscortCount, reservedCastellan)?\)/g) || []).length, 3, '事前人数・転任後予測・任命後の資格取得は同じ窓口');
     assert.ok(body.indexOf('getDirectFactionEscorts(newCommander, plannedEscortCount)', body.indexOf('this.game.affiliationSystem.moveCastle(newCommander')) > 0,
         '国主移動後に候補を再取得する');
 });
@@ -21688,6 +21688,15 @@ test('r456 攻城戦の援軍帰還で戦死者を二重計上しない', () => 
         'すでに減った兵数へ全軍の生存率を再適用しない');
     assert.strictEqual(result.siegeLoss, 150);
     assert.strictEqual(result.totalLoss, 150);
+    assert.strictEqual(result.recordedLoss, 150);
+    // 大雪の減耗は援軍自身の回復計算に残し、戦闘損害の総計からは二重に引かない。
+    assert.strictEqual(manager.applySiegeSnowCasualties(state.reinforcement), 14);
+    const snowy = manager.getReinforcementReturnCounts(state.reinforcement, 'reinforcement', state);
+    assert.strictEqual(snowy.totalLoss, 164);
+    assert.strictEqual(snowy.recordedLoss, 150);
+    assert.strictEqual(state.deadSoldiers.attacker, 300);
+    assert.strictEqual(manager.applySiegeSnowCasualties(state.attacker), 34);
+    assert.strictEqual(state.attacker.siegeSnowLoss, undefined, '本隊には不要な減耗記録を残さない');
     // 相手方と別援軍の損害を、無傷の援軍へ割り振らない。
     const unaffected = { soldiers: 500, fieldLoss: 0 };
     const secondState = { attacker: { soldiers: 1000 }, reinforcement: { soldiers: 500 }, selfReinforcement: unaffected };
@@ -32160,7 +32169,7 @@ test('r614 攻城途中撤退した援軍の帰還で兵数と士気をともに
     const castle = { ...original, rice: 99990, horses: 99990, guns: 99990, samuraiIds: [] };
     const kunishu = { id: 77, castleId: 101, soldiers: 1000, morale: 80, training: 75, horses: 99990, guns: 99990, isDestroyed: false };
     const second = { id: 34, clan: 10, isCastellan: true };
-    Object.assign(ret.data, { horses: 20, guns: 20, rice: 20 });
+    Object.assign(ret.data, { horses: 20, guns: 20, rice: 20, siegeSnowLoss: 20 });
     const kData = { ...ret.data, isKunishuForce: true, kunishuId: 77, bushos: [second], fieldLoss: 200 };
     manager.state.retreatedReinforcements.push({ data: kData, reinforcementKey: 'selfReinforcement', isAttackerData: true });
     manager.state.atkBushos = [officer, second, { id: 999 }];
@@ -32182,7 +32191,7 @@ test('r614 攻城途中撤退した援軍の帰還で兵数と士気をともに
         ${src.slice(start, end)}
         return [atkReinfTotalLoss, defReinfTotalLoss];
     }).call(__war)`, ctx);
-    assert.deepStrictEqual(Array.from(totals), [400, 0]);
+    assert.deepStrictEqual(Array.from(totals), [380, 0], '途中撤退援軍の大雪減耗20は本隊損害から引かない');
     assert.deepStrictEqual(rateCalls, [true, true]);
     assert.deepStrictEqual([castle.soldiers, castle.morale, castle.training, castle.rice, castle.horses, castle.guns], [1410,56,75,99999,99999,99999]);
     assert.deepStrictEqual([kunishu.soldiers,kunishu.morale,kunishu.training,kunishu.horses,kunishu.guns],[1410,56,75,99999,99999]);
@@ -52233,6 +52242,9 @@ test('攻城ラウンド末の大雪損耗は本隊・応援軍・友軍で共�
             const a=s[key];assert.deepStrictEqual([a.soldiers,a.horses,a.guns,a.rice,a.morale],[soldiers,stock,Math.floor(stock/2),200000-Math.floor(soldiers*.05),50]);
         }
         assert.deepStrictEqual(s.deadSoldiers,{attacker:11,defender:12});
+        assert.strictEqual(s.attacker.siegeSnowLoss,undefined);
+        for (const key of ['selfReinforcement','reinforcement']) assert.strictEqual(s[key].siegeSnowLoss,damage||undefined);
+        for (const key of ['defender','defSelfReinforcement','defReinforcement']) assert.strictEqual(s[key].siegeSnowLoss,undefined);
         assert.strictEqual(logs.length,damage>0?3:0);assert.strictEqual(rounds,1);assert.strictEqual(s.round,2);
         assert.deepStrictEqual(calls,damage>0?[s.attacker,s.selfReinforcement,s.reinforcement]:[]);
     }

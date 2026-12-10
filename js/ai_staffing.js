@@ -398,12 +398,12 @@ class AIStaffing {
         }
 
         // 任命前後で随伴資格・1/3上限の正本を共有する。
-        const getDirectFactionEscorts = (newCommander, plannedCount = null) => {
+        const getDirectFactionEscorts = (newCommander, plannedCount = null, reservedCastellan = null) => {
             const directBushos = [];
             // 任命前は全候補数が必要。任命後は予定人数が上限なので、名簿順の先頭から必要数だけ取得する。
             if (plannedCount === 0) return directBushos;
             for (const b of this.game.getClanBushos(clanId)) {
-                if (!window.BushoStatusRules.isActive(b) || b.factionId !== newCommander.factionId
+                if (b === reservedCastellan || !window.BushoStatusRules.isActive(b) || b.factionId !== newCommander.factionId
                     || b.isDaimyo || b.isCommander || b.isCastellan || b.isGunshi || b.id === newCommander.id) continue;
                 const bCastle = this.game.getCastle(b.castleId);
                 if (!bCastle || Number(bCastle.legionId) !== 0) continue;
@@ -429,17 +429,32 @@ class AIStaffing {
                 let plan = commanderPlans.get(newCommander);
                 if (!plan) {
                     const escorts = newCommander.factionId !== 0 ? getDirectFactionEscorts(newCommander) : [];
-                    const plannedMoverIds = new Set([newCommander.id, ...escorts.map(b => b.id)]);
                     const originCastle = this.game.getCastle(newCommander.castleId);
-                    const needsStayBehind = originCastle && Number(originCastle.ownerClan) === Number(clanId);
-                    const hasStayBehind = !needsStayBehind || this.game.getCastleBushos(originCastle.id).some(b =>
-                        window.BushoStatusRules.isActiveClanMember(b, clanId) && !plannedMoverIds.has(b.id));
-                    plan = { plannedMoverIds, plannedEscortCount: escorts.length, originCastle, hasStayBehind };
+                    plan = { escorts, plannedEscortCount: escorts.length, originCastle,
+                        sameCastleMoverIds: new Set([newCommander.id, ...escorts.map(b => b.id)]), relocationMoverIds: null };
                     commanderPlans.set(newCommander, plan);
                 }
-                if (!plan.hasStayBehind && Number(plan.originCastle.id) !== Number(baseCastle.id)) continue;
+                const staysAtOrigin = plan.originCastle && Number(plan.originCastle.id) === Number(baseCastle.id);
+                let plannedMoverIds;
+                if (staysAtOrigin) {
+                    plannedMoverIds = plan.sameCastleMoverIds;
+                } else {
+                    if (!plan.relocationMoverIds) {
+                        const needsStayBehind = plan.originCastle && Number(plan.originCastle.ownerClan) === Number(clanId);
+                        // 転任直後の城主選出で随伴資格を失う家臣を事前に除き、予定人数・名簿順は維持する。
+                        const reservedCastellan = needsStayBehind && plan.plannedEscortCount > 0
+                            ? this.game.affiliationSystem.previewVacantCastellanAfterDeparture(plan.originCastle, newCommander) : null;
+                        const escorts = reservedCastellan && plan.escorts.includes(reservedCastellan)
+                            ? getDirectFactionEscorts(newCommander, plan.plannedEscortCount, reservedCastellan) : plan.escorts;
+                        plan.relocationMoverIds = new Set([newCommander.id, ...escorts.map(b => b.id)]);
+                        plan.hasStayBehind = !needsStayBehind || this.game.getCastleBushos(plan.originCastle.id).some(b =>
+                            window.BushoStatusRules.isActiveClanMember(b, clanId) && !plan.relocationMoverIds.has(b.id));
+                    }
+                    if (!plan.hasStayBehind) continue;
+                    plannedMoverIds = plan.relocationMoverIds;
+                }
                 const futureLegionBushoIds = new Set(residentIds);
-                for (const id of plan.plannedMoverIds) futureLegionBushoIds.add(id);
+                for (const id of plannedMoverIds) futureLegionBushoIds.add(id);
                 if (futureLegionBushoIds.size < targetCastles.length) continue;
                 selected = { newCommander, baseCastle, targetCastles, plannedEscortCount: plan.plannedEscortCount };
                 break;

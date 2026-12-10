@@ -1,3 +1,5 @@
+- [r1257 攻城戦の大雪減耗と本隊負傷兵回復の帰属是正（WAR-1257-01）](./r1257_siege_snow_loss_attribution_2026-12-11.md)
+- [r1256 AI軍団新設の随伴後人員判定是正（STAFF-1256-01）](./r1256_legion_escort_staffing_projection_2026-12-11.md)
 - [r1255 AI軍団新設の候補探索是正（STAFF-1254-01）](./r1255_ai_legion_candidate_search_2026-12-11.md)
 - [r1254 月次浪人仕官の未使用名簿集計撤去（PERF-1254-01）](./r1254_ronin_employment_unused_roster_cleanup_2026-12-11.md)
 - [r1253 拠点割譲時の国主検索の所属索引再利用（PERF-1253-01）](./r1253_cession_commander_index_reuse_2026-12-10.md)

@@ -383,6 +383,17 @@ class WarManager {
         return damage;
     }
 
+    // 大雪の減耗は戦闘損害の総計には入れない。帰還時の援軍損害の帰属を分離する。
+    applySiegeSnowCasualties(army) {
+        const requested = Math.floor(army.soldiers * 0.04);
+        if (requested <= 0) return 0;
+        const damage = this.applyWarArmyCasualties(army, requested);
+        if (damage > 0 && army !== this.state.attacker) {
+            army.siegeSnowLoss = (army.siegeSnowLoss || 0) + damage;
+        }
+        return damage;
+    }
+
     // 籠城は当ラウンドに選択した守備部隊自身だけを保護する。
     getSiegeDamageDivisor(role) {
         return role.startsWith('defender') && this.state.plannedActions?.[role]?.type === 'def_attack' ? 2 : 1;
@@ -1988,9 +1999,8 @@ class WarManager {
 
                 // ★追加：大雪の兵力低下時にも、割合に合わせて馬と鉄砲を減らします！
                 if (s.isHeavySnow) {
-                    let snowDmg = Math.floor(s.attacker.soldiers * 0.04);
+                    const snowDmg = this.applySiegeSnowCasualties(s.attacker);
                     if (snowDmg > 0) {
-                        this.applyWarArmyCasualties(s.attacker, snowDmg);
                         if (s.isPlayerInvolved) this.game.ui.addWarDetailLog(`【大雪】猛吹雪の中での攻城戦により、攻撃本隊は${snowDmg}の兵を失った。`);
                     }
                 }
@@ -2003,9 +2013,8 @@ class WarManager {
                         s.selfReinforcement.morale = Math.max(0, (s.selfReinforcement.morale ?? 50) - moraleDrop);
                     }
                     if (s.isHeavySnow) {
-                        let snowDmg = Math.floor(s.selfReinforcement.soldiers * 0.04);
+                        const snowDmg = this.applySiegeSnowCasualties(s.selfReinforcement);
                         if (snowDmg > 0) {
-                            this.applyWarArmyCasualties(s.selfReinforcement, snowDmg);
                             if (s.isPlayerInvolved) this.game.ui.addWarDetailLog(`【大雪】猛吹雪により、攻撃側応援軍は${snowDmg}の兵を失った。`);
                         }
                     }
@@ -2018,9 +2027,8 @@ class WarManager {
                         s.reinforcement.morale = Math.max(0, (s.reinforcement.morale ?? 50) - moraleDrop);
                     }
                     if (s.isHeavySnow) {
-                        let snowDmg = Math.floor(s.reinforcement.soldiers * 0.04);
+                        const snowDmg = this.applySiegeSnowCasualties(s.reinforcement);
                         if (snowDmg > 0) {
-                            this.applyWarArmyCasualties(s.reinforcement, snowDmg);
                             if (s.isPlayerInvolved) this.game.ui.addWarDetailLog(`【大雪】猛吹雪により、攻撃側友軍は${snowDmg}の兵を失った。`);
                         }
                     }

@@ -189,7 +189,11 @@ Object.assign(WarManager.prototype, {
         const siegeLoss = Number.isFinite(initialSiegeSoldiers)
             ? Math.max(0, initialSiegeSoldiers - survivingSoldiers)
             : 0;
-        return { survivingSoldiers, fieldLoss, siegeLoss, totalLoss: fieldLoss + siegeLoss };
+        // 大雪減耗は援軍自身の従来の回復対象には含めるが、戦闘損害総計には
+        // 記録されていないため本隊の回復対象からは差し引かない。
+        const siegeSnowLoss = Math.min(siegeLoss, Math.max(0, Number(reinf && reinf.siegeSnowLoss) || 0));
+        const totalLoss = fieldLoss + siegeLoss;
+        return { survivingSoldiers, fieldLoss, siegeLoss, totalLoss, recordedLoss: totalLoss - siegeSnowLoss };
     },
 
     // 帰還元へ兵を戻す時は、本隊・援軍を問わず「実際に受け入れた人数」
@@ -1973,12 +1977,12 @@ Object.assign(WarManager.prototype, {
             const returnReinforcement = (reinf, isAttackerData, reinforcementKey, individuallyRetreated = false) => {
                 if (!reinf) return;
 
-                const { survivingSoldiers: surviveSoldiers, totalLoss } =
+                const { survivingSoldiers: surviveSoldiers, totalLoss, recordedLoss } =
                     this.getReinforcementReturnCounts(reinf, reinforcementKey, s);
                 
                 // メイン部隊が吸い込まないようにメモしておきます
-                if (isAttackerData) atkReinfTotalLoss += totalLoss;
-                else defReinfTotalLoss += totalLoss;
+                if (isAttackerData) atkReinfTotalLoss += recordedLoss;
+                else defReinfTotalLoss += recordedLoss;
                 
                 // ★追加: 自分が撤退する側のチームかどうかを判定します
                 const isThisGroupRetreating = individuallyRetreated || (isRetreat && ((isAttackerData && !attackerWon) || (!isAttackerData && attackerWon)));
