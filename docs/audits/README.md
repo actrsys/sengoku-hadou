@@ -1,3 +1,5 @@
+- [r1264 攻城戦の固定操作欄解放（WAR-1264-01）](./r1264_siege_control_release_2026-12-11.md)
+- [r1263 攻城戦の旧ダメージ演出解放（WAR-1263-01）](./r1263_siege_damage_presentation_cleanup_2026-12-11.md)
 - [r1262 野戦の操作待ち判定共通化・旧行動退避情報の解放（WAR-1262-01）](./r1262_field_input_phase_guard_2026-12-11.md)
 - [r1261 自家援軍取消時の行動済み状態保持（WAR-1261-01）](./r1261_reinforcement_cancel_action_state_2026-12-11.md)
 - [r1260 個別撤退の技能回復と非戦闘損耗の帰属是正（WAR-1259-03）](./r1260_retreat_recovery_loss_attribution_2026-12-11.md)

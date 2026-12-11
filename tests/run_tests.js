@@ -38760,13 +38760,14 @@ test('攻城戦の地図カメラ補正は全画面coverを外す前に確定す
     const end = source.indexOf('\n    clearWarLog()', start);
     assert.ok(start > 0 && end > start);
     const context = createContext({ document: {
+        getElementById() { return null; },
         querySelectorAll() { return [{ dataset: {}, querySelectorAll() { return []; } }]; }
     }});
-    vm.runInContext('class WarCoverView {\n' + source.slice(start, end) + '\n}; this.WarCoverView = WarCoverView;', context);
+    vm.runInContext('class WarCoverView {\n' + source.slice(source.indexOf('    _releaseWarDamagePresentation() {'), end) + '\n}; this.WarCoverView = WarCoverView;', context);
     const view = new context.WarCoverView();
     const order = [];
     let allowHide;
-    view.warModal = { classList: {
+    view.warModal = { querySelectorAll: () => [], classList: {
         contains: name => name === 'hidden' ? order.includes('hide') : false,
         add(name) { if (name === 'hidden') order.push('hide'); }
     }};
@@ -54914,6 +54915,93 @@ test('r1262 野戦の開幕・攻撃演出中は右クリック取消で旧座�
     field.turnBackup = {...backup};
     field._beginFieldWarLifecycle();
     assert.strictEqual(field.turnBackup, null, '次の戦闘に取消用座標を残さない');
+});
+
+// 攻城戦の固定DOMは次戦でも再利用する。旧世代の色解除が失効しても、
+// 終了・再公開の境界で演出実体とタイマーを解放する。
+test('攻城戦の終了・再公開は旧ダメージ表示と強調色を解放する', async () => {
+    const cancelled = [];
+    const card = fakeElement('card');
+    const wall = fakeElement('war-def-wall-info');
+    const hex = fakeElement('hex');
+    const soldier = fakeElement('war-atk-soldier');
+    const popup = fakeElement('popup');
+    let removed = false;
+    popup.remove = () => { removed = true; };
+    const modal = fakeElement('war-modal');
+    modal.querySelectorAll = selector => {
+        if (selector === '.war-centered-popup') return removed ? [] : [popup];
+        if (selector.includes('.army-box')) return [card, wall, hex];
+        if (selector.includes('-soldier')) return [wall, soldier];
+        return [];
+    };
+    const ctx = createContext({clearTimeout: timer => cancelled.push(timer), document: {
+        getElementById: () => null, querySelectorAll: () => []
+    }});
+    loadScript(ctx, 'js/ui.js');
+    const view = Object.create(vm.runInContext('UIManager', ctx).prototype);
+    view.warModal = modal;
+    view.game = { warManager: { state: { active: true } } };
+    view.closeCoveredViewAfterRecovery = undefined;
+    view.updateWarUI = () => {};
+    view._cancelEmptyCardAnimation = () => {};
+    view.cancelCoveredClose = () => {};
+    view.resumeMainMapAfterBattle = () => {};
+    view.suspendMainMapForBattle = () => {};
+    view.clearCommandMenu = () => {};
+    view.prepareCoveredViewForOpen = () => modal.classList.remove('hidden');
+    const dirty = () => {
+        removed = false;
+        card.damageAnimTimer = 11; wall.damageAnimTimer = 12; popup.damageAnimTimer = 13;
+        card.classList.add('anim-damage-shake-flash'); wall.classList.add('anim-damage-shake'); hex.classList.add('anim-damage-flash');
+        wall.style.color = '#388e3c'; soldier.style.color = '#fdea60';
+        soldier.style.transition = wall.style.transition = 'color 0.2s';
+    };
+    const checkClean = () => {
+        assert.ok(removed);
+        for (const el of [card, wall, hex, popup]) assert.strictEqual(el.damageAnimTimer, null);
+        assert.ok(!card.classList.contains('anim-damage-shake-flash') && !wall.classList.contains('anim-damage-shake') && !hex.classList.contains('anim-damage-flash'));
+        for (const el of [wall, soldier]) { assert.equal(el.style.color, ''); assert.equal(el.style.transition, ''); }
+    };
+    dirty(); await view.setWarModalVisible(false); checkClean();
+    dirty(); await view.setWarModalVisible(true); checkClean();
+    assert.deepStrictEqual(cancelled, [11,12,13,11,12,13]);
+});
+
+// 旧作戦欄はcoverを保つ間だけ表示し、実際の閉鎖完了・再公開時に解放する。
+test('攻城戦の固定作戦欄はcover閉鎖・再公開時に旧操作参照を解放する', async () => {
+    const modal = fakeElement('war-modal');
+    modal.querySelectorAll = () => [];
+    const guard = fakeElement('war-ai-guard');
+    const ctx = createContext({document: {
+        getElementById: id => id === 'war-ai-guard' ? guard : null,
+        querySelectorAll: () => []
+    }});
+    loadScript(ctx, 'js/ui.js');
+    const view = Object.create(vm.runInContext('UIManager', ctx).prototype);
+    view.warModal = modal;
+    const controls = fakeElement('war-controls');
+    controls.children = [];
+    controls.replaceChildren = () => { controls.children.length = 0; };
+    view.warControls = controls;
+    view.game = {warManager: {state: {active: true}}};
+    view.resumeMainMapAfterBattle = () => {};
+    view.suspendMainMapForBattle = () => {};
+    view.clearCommandMenu = () => {};
+    view.updateWarUI = () => {};
+    view.prepareCoveredViewForOpen = () => modal.classList.remove('hidden');
+    const dirty = () => { controls.children.push({onclick: () => {}}); controls.classList.remove('disabled-area'); guard.classList.remove('hidden'); };
+    const clean = () => { assert.equal(controls.children.length, 0); assert.ok(controls.classList.contains('disabled-area')); assert.ok(guard.classList.contains('hidden')); };
+    let finish;
+    view.closeCoveredViewAfterRecovery = (_cover, options) => new Promise(resolve => {
+        finish = () => { modal.classList.add('hidden'); options.afterHide(); resolve(true); };
+    });
+    dirty(); const closing = view.setWarModalVisible(false);
+    assert.equal(controls.children.length, 1, 'cover復帰中は旧表示を保持');
+    finish(); await closing; clean();
+    dirty(); await view.setWarModalVisible(true); clean();
+    dirty(); view.closeCoveredViewAfterRecovery = undefined;
+    await view.setWarModalVisible(false); clean();
 });
 
 Promise.all(pendingTests).then(() => {

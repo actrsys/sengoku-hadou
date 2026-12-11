@@ -2446,6 +2446,7 @@ class UIManager {
         this._cutinGeneration = Number(this._cutinGeneration || 0) + 1;
         this._warActionMessageGeneration = Number(this._warActionMessageGeneration || 0) + 1;
         this._warModalOpenGeneration = Number(this._warModalOpenGeneration || 0) + 1;
+        if (this.warModal) this._releaseWarDamagePresentation();
         document.querySelectorAll('.responsive-army-box, .army-box').forEach(card => {
             this._cancelEmptyCardAnimation(card);
         });
@@ -2524,6 +2525,7 @@ class UIManager {
         // 迎撃確認は通常の一覧モーダルと異なり固定ボタンに戦争状態を保持する。
         // 全モーダルを隠した後に解放し、旧戦争のクリック処理を残さない。
         this.releaseInterceptConfirmActions();
+        if (this.warControls) this._releaseWarControls();
         // 大名確認の固定ボタンと旧顔画像も、タイトル復帰で情報Viewの正規終了へ委譲する。
         // bodyの名前非表示classを解除し、次シナリオの大名名札を隠したままにしない。
         if (this.info && typeof this.info.releaseDaimyoConfirmState === 'function') {
@@ -3782,13 +3784,9 @@ class UIManager {
         if (typeof this.cancelCoveredClose === 'function') this.cancelCoveredClose(this.warModal);
         this.warModal.classList.add('hidden');
         this._warActionMessageGeneration = Number(this._warActionMessageGeneration || 0) + 1;
+        this._releaseWarDamagePresentation();
         // 前戦の作戦ボタン・カード消滅演出を次の開戦へ持ち越さない。
-        if (this.warControls) {
-            this.warControls.replaceChildren();
-            this.warControls.classList.add('disabled-area');
-        }
-        const aiGuard = document.getElementById('war-ai-guard');
-        if (aiGuard) aiGuard.classList.add('hidden');
+        this._releaseWarControls();
         for (const card of this.warModal.querySelectorAll('.responsive-army-box, .army-box')) {
             this._cancelEmptyCardAnimation(card);
             card.dataset.hasUnit = 'false';
@@ -3845,6 +3843,37 @@ class UIManager {
         }
     }
 
+    // 攻城戦の固定DOMに付いた一時演出を、画面の寿命境界で解放する。
+    // 世代失効後は旧色解除も実行されないため、色自体もここで戻す。
+    _releaseWarDamagePresentation() {
+        if (!this.warModal) return;
+        this.warModal.querySelectorAll('.army-box, .responsive-army-box, #war-def-wall-info, .war-wall-hexagon-wrap').forEach(el => {
+            if (el.damageAnimTimer) clearTimeout(el.damageAnimTimer);
+            el.damageAnimTimer = null;
+            el.classList.remove('anim-damage-shake', 'anim-damage-flash', 'anim-damage-shake-flash');
+        });
+        this.warModal.querySelectorAll('.war-centered-popup').forEach(pop => {
+            if (pop.damageAnimTimer) clearTimeout(pop.damageAnimTimer);
+            pop.damageAnimTimer = null;
+            pop.remove();
+        });
+        this.warModal.querySelectorAll('#war-def-wall-info, [id^="war-"][id$="-soldier"]').forEach(el => {
+            el.style.transition = '';
+            el.style.color = '';
+        });
+    }
+
+    // 固定の作戦欄は、閉鎖後も旧戦争のボタンや進行callbackを保持しない。
+    // 背景復旧中のcoverの見た目を保つため、通常閉鎖では非表示になった後に解放する。
+    _releaseWarControls() {
+        if (this.warControls) {
+            this.warControls.replaceChildren();
+            this.warControls.classList.add('disabled-area');
+        }
+        const aiGuard = document.getElementById('war-ai-guard');
+        if (aiGuard) aiGuard.classList.add('hidden');
+    }
+
     setWarModalVisible(visible) {
         if (!this.warModal) return false;
         if (visible) return this._prepareSiegeWarModal();
@@ -3870,6 +3899,8 @@ class UIManager {
         };
 
         const finishWarCoverClose = () => {
+            this._releaseWarControls();
+            this._releaseWarDamagePresentation();
             // 戦闘画面のカードの「部隊がいたよシール」は表示終了後に解放する。
             const allCards = document.querySelectorAll('.responsive-army-box, .army-box');
             allCards.forEach(card => {
@@ -4151,11 +4182,13 @@ class UIManager {
 
                 // アニメーションクラスを外す処理（タイマーで管理）
                 targetCard.damageAnimTimer = setTimeout(() => {
+                    targetCard.damageAnimTimer = null;
                     targetCard.classList.remove('anim-damage-shake', 'anim-damage-flash', 'anim-damage-shake-flash');
                 }, 1000);
 
                 // 数字のポップアップを消す処理（独立させておくことで確実に消えるようにします）
-                setTimeout(() => {
+                pop.damageAnimTimer = setTimeout(() => {
+                    pop.damageAnimTimer = null;
                     if (pop.parentNode) pop.parentNode.removeChild(pop);
                 }, 1000);
             }
@@ -4213,12 +4246,14 @@ class UIManager {
 
                 // アニメーションクラスを外す処理（タイマー管理）
                 wallEl.damageAnimTimer = setTimeout(() => {
+                    wallEl.damageAnimTimer = null;
                     wallEl.classList.remove('anim-damage-shake');
                     hexWrap.classList.remove('anim-damage-flash');
                 }, 1000);
 
                 // 数字のポップアップを消す処理
-                setTimeout(() => {
+                pop.damageAnimTimer = setTimeout(() => {
+                    pop.damageAnimTimer = null;
                     if (pop.parentNode) pop.parentNode.removeChild(pop);
                 }, 1000);
             }
