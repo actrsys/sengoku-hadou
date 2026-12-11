@@ -2047,7 +2047,7 @@ class UIManager {
     _collectLoadingCssImages(root, assets) {
         if (!root || typeof root.querySelectorAll !== 'function'
             || typeof getComputedStyle !== 'function' || typeof Image !== 'function') return [];
-        const pending = [];
+        const pending = new Set();
         const elements = root.nodeType === 1 ? [root, ...root.querySelectorAll('*')] : root.querySelectorAll('*');
         for (const element of elements) {
             if (!element || (typeof element.getClientRects === 'function' && !element.getClientRects().length)) continue;
@@ -2076,11 +2076,11 @@ class UIManager {
                         assets.set(url, entry);
                     }
                     const entry = assets.get(url);
-                    if (!entry.ready) pending.push(entry.promise);
+                    if (!entry.ready) pending.add(entry.promise);
                 }
             }
         }
-        return pending;
+        return Array.from(pending);
     }
 
     // img.completeはネットワーク読込の状態であり、画像のdecode完了を保証しない。

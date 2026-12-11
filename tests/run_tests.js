@@ -8683,7 +8683,8 @@ test('雪CanvasはAI思考中も保持しつつ古いスマホでは低メモリ
     assert.ok(map.includes("canvasId === 'snow-overlay'"), '雪Canvasだけ専用内部解像度を使う');
     assert.ok(map.includes('const snowPatternStep = isPC ? 8 : 4'), '低解像度化後も水玉の見た目サイズを維持する');
     assert.ok(recoverBlock.includes("const snowOverlay = document.getElementById('snow-overlay')"));
-    assert.ok(recoverBlock.includes('const snowMissing = !snowOverlay || snowOverlay.width <= 1 || snowOverlay.height <= 1;'));
+    assert.ok(recoverBlock.includes('const snowMissing = !snowOverlay || snowOverlay.width !== snowRaster.width || snowOverlay.height !== snowRaster.height'));
+    assert.ok(recoverBlock.includes('this._lastSnowOverlay !== snowOverlay || this.lastSnowHash == null'), '失敗記録を寸法一致で見落とさない');
     assert.ok(recoverBlock.includes('if (forced || snowMissing)'), '通常復帰では欠損時だけ、display:none/OS復帰では全描画する');
     assert.ok(snowBlock.includes('const painted = this._paintCanvasByStrips(overlay'));
     assert.ok(snowBlock.includes('if (!painted)'));
@@ -18432,7 +18433,7 @@ test('地図ズームの一時診断はGameManagerの保存窓口で旧値を退
         const game = vm.runInContext('Object.create(GameManager.prototype)', ctx);
         Object.assign(game, {phase:'game', year:1560, month:5, currentIndex:0, turnQueue:[]});
         const ui = new ctx.UIManager(); ui.game = game;
-        for (const previous of [null, '旧診断の原文']) {
+        for (const [previous, rotate] of [null, '旧診断の原文'].flatMap(value => [[value, false], [value, true]])) {
             records.clear(); badgeRemoved = 0;
             if (previous) records.set(key, previous);
             ui._beginMapZoomDiagnostic(1);
@@ -18445,6 +18446,8 @@ test('地図ズームの一時診断はGameManagerの保存窓口で旧値を退
                 assert.strictEqual(ui._mapZoomPreviousDiagnostic, mode === 'absent' ? undefined : null);
                 assert.strictEqual(badgeRemoved, 0);
             }
+            // スマホで開始した診断はPC表示に切り替えても復元される。
+            pc = rotate;
             ui._endMapZoomDiagnostic();
             assert.strictEqual(ui._mapZoomPreviousDiagnostic, undefined);
             assert.strictEqual(records.get(key) ?? null, previous);
@@ -23703,7 +23706,7 @@ test('r492 CSS擬似要素の城アイコンは読込とdecodeが完了するま
     const requests = [];
     const cover = { classList: new FakeClassList(['hidden']), contains: target => target === cover };
     const makeCard = tier => ({ tier, getClientRects: () => [1] });
-    const cards = [makeCard(1), makeCard(2)];
+    const cards = [makeCard(1), makeCard(2), makeCard(1), makeCard(2)];
     const root = { querySelectorAll(selector) {
         if (selector === 'img[src]') return [];
         if (selector === '*') return cards;
@@ -23734,10 +23737,18 @@ test('r492 CSS擬似要素の城アイコンは読込とdecodeが完了するま
         if (frames.length) frames.shift()(0);
         await new Promise(resolve => setImmediate(resolve));
     };
+    const collect = ui._collectLoadingCssImages.bind(ui);
+    const pendingSizes = [];
+    ui._collectLoadingCssImages = (...args) => {
+        const pending = collect(...args);
+        pendingSizes.push(pending.length);
+        return pending;
+    };
     ui.showLoadingScreen();
     const closed = ui.hideLoadingScreen();
     for (let i = 0; i < 4; i++) await tick();
-    assert.strictEqual(requests.length, 2, 'CSS ::beforeの4段階画像を重複なく取得');
+    assert.strictEqual(requests.length, 2, 'CSS ::beforeの画像を重複なく取得');
+    assert.strictEqual(pendingSizes[0], 2, '同じ背景URLの待機も1回に集約');
     assert.strictEqual(cover.classList.contains('hidden'), false, '城アイコン画像の読込前は表示しない');
     requests[0].finishLoad(); requests[1].finishLoad();
     for (const image of requests) {
@@ -23749,7 +23760,7 @@ test('r492 CSS擬似要素の城アイコンは読込とdecodeが完了するま
     requests[0].finishDecode(); requests[1].finishDecode();
     // 待機中に子要素が増える場合、次の安定判定で新しい背景画像も捕捉する。
     cards.push(makeCard(3));
-    observers[0].callback([{ target: cards[2] }]);
+    observers[0].callback([{ target: cards[cards.length - 1] }]);
     for (let i = 0; i < 5; i++) await tick();
     assert.strictEqual(requests.length, 3, '追加カードの新しいCSS背景画像も自動検出');
     assert.strictEqual(cover.classList.contains('hidden'), false);
@@ -26394,8 +26405,11 @@ function makeResponsiveMapImageFixture() {
             if (!this.listeners[event]) this.listeners[event] = [];
             this.listeners[event].push(callback);
         }
+        removeEventListener(event, callback) {
+            this.listeners[event] = (this.listeners[event] || []).filter(fn => fn !== callback);
+        }
         decode() { return Promise.resolve(); }
-        fire(event) { (this.listeners[event] || []).forEach(callback => callback()); }
+        fire(event) { [...(this.listeners[event] || [])].forEach(callback => callback()); }
         replaceWith(other) {
             const parent = this.parentNode;
             if (parent) { parent.child = other; other.parentNode = parent; }
@@ -26412,7 +26426,7 @@ function makeResponsiveMapImageFixture() {
     });
     loadScript(ctx, 'js/ui_map.js');
     const ui = new TestUIManager();
-    const mapEl = { child: null };
+    const mapEl = { child: null, classList: new FakeClassList() };
     ui.mapEl = mapEl;
     const original = ui._ensureMapBaseImage(3140, 2440);
     original.complete = true;
@@ -26454,6 +26468,84 @@ test('r526 連続回転で旧方向への画像読込が後から届いても差
     await new Promise(resolve => setImmediate(resolve));
     assert.strictEqual(mapEl.child, original);
     assert.strictEqual(ui._mapBaseImage, original);
+});
+
+test('r1279 初回地図読込失敗後の同一素材再試行は失敗済み要素を交換する', async () => {
+    const { ui, imageInstances, mapEl, original } = makeResponsiveMapImageFixture();
+    original.naturalWidth = original.naturalHeight = 0;
+    const preparing = ui.prepareMapBaseImage(3140, 2440);
+    const next = imageInstances[1];
+    assert.ok(next && next.src === original.src, '同じ素材を新しいImageで再取得する');
+    next.complete = true;
+    next.naturalWidth = 3140;
+    next.naturalHeight = 2440;
+    next.fire('load');
+    assert.strictEqual(await preparing, next);
+    assert.strictEqual(mapEl.child, next);
+    assert.strictEqual(original.parentNode, null);
+    assert.strictEqual(ui._ensureMapBaseImage(3140, 2440), next);
+    assert.strictEqual(imageInstances.length, 2, '正常な画像は再取得しない');
+});
+
+test('r1279 休止中に端末モードが往復しても完了済み差替予約が次回を阻害しない', async () => {
+    const { ui, classes, imageInstances, mapEl, original } = makeResponsiveMapImageFixture();
+    ui.game = { phase: 'game' };
+    ui.hasInitializedMap = true;
+    ui.renderMap = () => ui._ensureMapBaseImage(3140, 2440);
+    classes.remove('is-pc');
+    ui.syncMapLayoutResources();
+    const alternate = imageInstances[1];
+    let release;
+    alternate.decode = () => new Promise(resolve => { release = resolve; });
+    alternate.complete = true;
+    alternate.naturalWidth = 2355;
+    alternate.naturalHeight = 1830;
+    alternate.fire('load');
+    ui.isBackgroundPaused = true;
+    classes.add('is-pc');
+    ui.syncMapLayoutResources();
+    release();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(ui._mapBaseImageSwapRequest, null);
+    assert.strictEqual(mapEl.child, original);
+    assert.strictEqual(alternate.listeners.load.length, 0);
+    assert.strictEqual(alternate.listeners.error.length, 0);
+    classes.remove('is-pc');
+    ui.syncMapLayoutResources();
+    ui.isBackgroundPaused = false;
+    ui.syncMapLayoutResources();
+    const retry = imageInstances[2];
+    assert.ok(retry, '復帰時に現在モードの差替を再開');
+    retry.complete = true;
+    retry.naturalWidth = 2355;
+    retry.naturalHeight = 1830;
+    retry.fire('load');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(mapEl.child, retry);
+    assert.strictEqual(ui._mapBaseImageSwapRequest, null);
+    assert.strictEqual(retry.listeners.load.length, 0);
+    assert.strictEqual(retry.listeners.error.length, 0);
+});
+
+test('r1279 decode非対応でキャッシュ済み画像を同期差替しても返却要素は現行DOMと一致する', () => {
+    const { ui, ctx, classes, mapEl, original } = makeResponsiveMapImageFixture();
+    ctx.Image = class extends original.constructor {
+        constructor() {
+            super();
+            this.complete = true;
+            this.naturalWidth = 2355;
+            this.naturalHeight = 1830;
+            this.decode = undefined;
+        }
+    };
+    classes.remove('is-pc');
+    const current = ui._ensureMapBaseImage(3140, 2440);
+    assert.notStrictEqual(current, original);
+    assert.strictEqual(current, ui._mapBaseImage);
+    assert.strictEqual(current, mapEl.child);
+    assert.strictEqual(ui._mapBaseImageSwapRequest, null);
+    assert.strictEqual(current.listeners.load.length, 0);
+    assert.strictEqual(current.listeners.error.length, 0);
 });
 
 test('r526 背景停止中の回転はCanvas再描画を復帰時まで延期する', () => {
@@ -50283,7 +50375,7 @@ test('初雪追加だけでは健全な勢力色Canvasを付け直さず、欠�
         let refreshed=0,snow=0;
         const ui=Object.assign(ctx.obj,{game:{phase:'game',provinces:[{statusEffects:['heavySnow']}]},mapEl:{},
             _snowOverlayDirty:true,lastSnowHash:null,_lastSnowOverlay:null,
-            _isClanColorOverlayHealthy:()=>mode!=='unhealthy',_invalidateMapOverlayPixels(){},
+            _isClanColorOverlayHealthy:()=>mode!=='unhealthy',_getSnowOverlayRasterSize:()=>({width:1200,height:800}),_invalidateMapOverlayPixels(){},
             updateSnowOverlay(){snow++;},_refreshPersistentMapCompositeLayers(){refreshed++;return true;}});
         ui.recoverPersistentMapPresentation(mode==='forced');
         assert.strictEqual(snow,1);assert.strictEqual(refreshed,mode==='new'?0:1,mode);
@@ -55158,6 +55250,401 @@ test('r1268 非表示地図のresizeは停止前中心を復帰時に一度だ�
         assert.strictEqual(ui._mapResizePending??null,null);assert.strictEqual(ui._mapPausedResizeCenter,null);
         center().forEach((v,i)=>assert.ok(Math.abs(v-[1700,1200][i])<1e-8,`${kind}: center ${v}`));
         assert.strictEqual(ui.zoomLevel,1);
+    }
+});
+
+test('r1269 フォーカスより前のリサイズ予約は先に確定し後発中心を上書きしない', async () => {
+    for (const pc of [true,false]) for (const transition of ['instant','smooth']) for (const pending of [false,true]) {
+        const sc={style:{},clientWidth:600,clientHeight:400,scrollLeft:0,scrollTop:0,scrollWidth:10000,scrollHeight:10000};
+        let now=0,seq=0; const frames=new Map(),timers=new Map();
+        const ctx=createContext({UIManager:class {},document:{body:{classList:{contains:n=>pc&&n==='is-pc'}},getElementById:n=>['map-wrapper','map-scroll-container'].includes(n)?sc:null},window:{getComputedStyle:()=>({display:'block'})},requestAnimationFrame:f=>{frames.set(++seq,f);return seq;},cancelAnimationFrame:id=>frames.delete(id),setTimeout:f=>{timers.set(++seq,f);return seq;},clearTimeout:id=>timers.delete(id),performance:{now:()=>now}});
+        loadScript(ctx,'js/ui_map.js'); const ui=new ctx.UIManager();
+        Object.assign(ui,{game:{phase:'game',mapWidth:3140,mapHeight:2440},mapEl:{style:{}},_setMapSpacerSize(){}});
+        ui.fitMapToScreen();ui.hasInitializedMap=true;
+        sc.scrollLeft=1400*ui.mapScale-sc.clientWidth/2;sc.scrollTop=1000*ui.mapScale-sc.clientHeight/2;
+        if(pending){sc.clientWidth=700;sc.clientHeight=450;ui._scheduleMapResize();}
+        const task=ui.focusMapOnCastle({pixelX:1800,pixelY:1300},{transition,duration:120});
+        for(let i=0;i<10;i++){now+=20;const work=[...frames.values()];frames.clear();work.forEach(f=>f(now));}
+        assert.strictEqual(await task,true);
+        const work=[...timers.values()];timers.clear();work.forEach(f=>f());
+        const c=ui._getMapResizeCenter(sc);
+        assert.ok(Math.abs(c.x-1800)<1e-6 && Math.abs(c.y-1300)<1e-6,`${pc}/${transition}/${pending}: ${c.x},${c.y}`);
+        assert.strictEqual(ui._mapResizePending??null,null);assert.strictEqual(work.length,0);assert.strictEqual(sc.style.pointerEvents,'');
+    }
+});
+
+test('r1270 カメラ演出中のresizeは途中座標と旧倍率を確定せず終了時に補正する', async () => {
+    for (const kind of ['focus-short','focus-long','focus-replace','zoom-before','zoom-during','zoom-hidden-early','zoom-hidden-late','reset']) {
+        const sc={style:{},clientWidth:600,clientHeight:400,scrollLeft:0,scrollTop:0,scrollWidth:10000,scrollHeight:10000,
+            get offsetWidth(){return this.clientWidth;},get offsetHeight(){return this.clientHeight;},
+            getBoundingClientRect(){return {left:0,top:0,width:this.clientWidth,height:this.clientHeight};}};
+        let now=0,seq=0;const frames=new Map(),timers=new Map();
+        const ctx=createContext({UIManager:class {},document:{body:{classList:{contains:n=>n==='is-pc'}},getElementById:n=>['map-wrapper','map-scroll-container'].includes(n)?sc:null},window:{getComputedStyle:()=>({display:'block'})},requestAnimationFrame:f=>{frames.set(++seq,f);return seq;},cancelAnimationFrame:id=>frames.delete(id),setTimeout:(f,ms)=>{timers.set(++seq,{f,due:now+ms});return seq;},clearTimeout:id=>timers.delete(id),performance:{now:()=>now}});
+        loadScript(ctx,'js/ui_map.js');const ui=new ctx.UIManager();Object.assign(ui,{game:{phase:'game',mapWidth:3140,mapHeight:2440},mapEl:{style:{}},_setMapSpacerSize(){}});
+        ui.fitMapToScreen();ui.hasInitializedMap=true;sc.scrollLeft=1400*ui.mapScale-sc.clientWidth/2;sc.scrollTop=1000*ui.mapScale-sc.clientHeight/2;
+        const tick=n=>{for(let i=0;i<n;i++){now+=20;for(const [id,t] of [...timers])if(t.due<=now&&timers.delete(id))t.f();const work=[...frames.values()];frames.clear();work.forEach(f=>f(now));}};
+        const resize=()=>{sc.clientWidth=700;sc.clientHeight=450;ui._scheduleMapResize();};
+        let task=null,expected={x:1400,y:1000},zoom=2;
+        if(kind.startsWith('focus')||kind==='reset'){
+            zoom=1;expected={x:1800,y:1300};task=ui.focusMapOnCastle({pixelX:1800,pixelY:1300},{transition:'smooth',duration:kind==='focus-short'?120:500});tick(3);resize();
+            if(kind==='focus-replace'){tick(12);const old=task;expected={x:1600,y:1150};task=ui.focusMapOnCastle({pixelX:1600,pixelY:1150},{transition:'instant'});assert.strictEqual(await old,false);}
+            if(kind==='reset'){ui.resetMapViewState();tick(30);assert.strictEqual(await task,false);assert.strictEqual(ui._mapResizePending,null);assert.strictEqual(timers.size,0);assert.strictEqual(sc.scrollLeft,0);continue;}
+        }else if(kind==='zoom-before'){
+            resize();expected=ui._getMapResizeCenter(sc);ui.changeMapZoom(1);
+        }else{
+            ui.changeMapZoom(1);tick(3);
+            if(kind.startsWith('zoom-hidden')){
+                ui._rememberMapResizeCenterBeforePause(true);sc.clientWidth=0;sc.clientHeight=0;ui._scheduleMapResize();tick(kind==='zoom-hidden-early'?3:16);sc.clientWidth=700;sc.clientHeight=450;ui._resumeDeferredMapResize();
+            }else resize();
+        }
+        tick(45);if(task)assert.strictEqual(await task,true);
+        const c=ui._getMapResizeCenter(sc);assert.ok(Math.abs(c.x-expected.x)<1e-6&&Math.abs(c.y-expected.y)<1e-6,`${kind}: ${c.x},${c.y}`);
+        assert.strictEqual(ui.zoomLevel,zoom);assert.ok(Math.abs(ui.mapScale-Math.min(700/3140,450/2440)*(zoom===2?8:4))<1e-8,kind);
+        assert.strictEqual(ui._mapResizePending??null,null);assert.strictEqual(timers.size,0);assert.strictEqual(sc.style.pointerEvents??'','');assert.ok(!ui.isAnimatingZoom);
+    }
+});
+
+test('r1271 先行ズームをフォーカス前に確定し旧rAFを無作用にする', async () => {
+    for (const pc of [true, false]) for (const transition of ['instant','smooth']) for (const reset of [false,true]) {
+        const sc={style:{},clientWidth:600,clientHeight:400,offsetWidth:600,offsetHeight:400,scrollLeft:0,scrollTop:0,scrollWidth:10000,scrollHeight:10000,
+            getBoundingClientRect(){return {left:0,top:0,width:600,height:400};}};
+        let now=0,seq=0;const frames=new Map();
+        const ctx=createContext({UIManager:class {},document:{body:{classList:{contains:n=>pc&&n==='is-pc'}},getElementById:n=>['map-wrapper','map-scroll-container'].includes(n)?sc:null},window:{getComputedStyle:()=>({display:'block'})},requestAnimationFrame:f=>{frames.set(++seq,f);return seq;},cancelAnimationFrame:id=>frames.delete(id),performance:{now:()=>now}});
+        loadScript(ctx,'js/ui_map.js');const ui=new ctx.UIManager();Object.assign(ui,{game:{phase:'game',mapWidth:3140,mapHeight:2440,readSystemDiagnosticRaw:()=>null,restoreSystemDiagnosticRaw(){}},mapEl:{style:{}},_setMapSpacerSize(){}});
+        ui.fitMapToScreen();ui.hasInitializedMap=true;sc.scrollLeft=1400*ui.mapScale-300;sc.scrollTop=1000*ui.mapScale-200;
+        const tick=n=>{for(let i=0;i<n;i++){now+=20;const work=[...frames.values()];frames.clear();work.forEach(f=>f(now));}};
+        const targetScale=ui.zoomStages[2];ui.changeMapZoom(1,180,130);if(pc)tick(2);
+        const oldFrame=[...frames.values()][0];
+        if(reset){ui.resetMapViewState();ui.fitMapToScreen();ui.hasInitializedMap=true;ui.changeMapZoom(1,180,130);}
+        const task=ui.focusMapOnCastle({pixelX:1800,pixelY:1300},{transition,duration:120});
+        if(oldFrame)oldFrame(now+1000);tick(30);assert.strictEqual(await task,true);
+        assert.strictEqual(ui.mapScale,targetScale);assert.ok(Math.abs(sc.scrollLeft-(1800*targetScale-300))<1e-6);assert.ok(Math.abs(sc.scrollTop-(1300*targetScale-200))<1e-6);
+        assert.strictEqual(ui._finishActiveMapZoom,null);assert.strictEqual(ui._cancelActiveMapFocus,null);assert.ok(!ui.isAnimatingZoom);assert.strictEqual(sc.style.pointerEvents,'');assert.strictEqual(frames.size,0);
+    }
+});
+
+
+// PC zoom owns scroll during its animation. A held pointer resumes from the settled camera,
+// never from the pre-zoom drag origin. Ordinary drag and release rules remain unchanged.
+test('r1272 PCズームと押下中ドラッグの座標所有権を分離し完了後の移動を継続する', () => {
+    for (const kind of ['held-after','held-during','start-during','release-during','pending','reset','normal-drag']) {
+        const frames = new Map(), timers = new Map(), listeners = new Map();
+        let now = 0, seq = 0;
+        const sc = { style:{}, clientWidth:600, clientHeight:400, offsetWidth:600, offsetHeight:400, offsetLeft:0, offsetTop:0,
+            scrollLeft:0, scrollTop:0, scrollWidth:10000, scrollHeight:10000,
+            classList:{add(){},remove(){}}, addEventListener(n,f){listeners.set(n,f);},
+            getBoundingClientRect(){return {left:0,top:0,width:600,height:400};} };
+        const ctx = createContext({UIManager:class {},document:{body:{classList:{contains:n=>n==='is-pc'}},
+            getElementById:n=>['map-wrapper','map-scroll-container'].includes(n)?sc:null,addEventListener(){}},addEventListener(){},
+            requestAnimationFrame:f=>{frames.set(++seq,f);return seq;},cancelAnimationFrame:id=>frames.delete(id),
+            setTimeout:(f,ms)=>{timers.set(++seq,{f,due:now+ms});return seq;},clearTimeout:id=>timers.delete(id),performance:{now:()=>now}});
+        loadScript(ctx,'js/ui_map.js');const ui=new ctx.UIManager();
+        Object.assign(ui,{game:{phase:'game',mapWidth:3140,mapHeight:2440,readSystemDiagnosticRaw:()=>null,restoreSystemDiagnosticRaw(){}},mapEl:{style:{}},_setMapSpacerSize(){}});
+        ui.fitMapToScreen();ui.hasInitializedMap=true;ui.initMapDrag();
+        sc.scrollLeft=1400*ui.mapScale-300;sc.scrollTop=1000*ui.mapScale-200;
+        const tick=n=>{for(let i=0;i<n;i++){now+=20;for(const [id,t] of [...timers])if(t.due<=now&&timers.delete(id))t.f();const work=[...frames];for(const [id,f] of work)if(frames.delete(id))f(now);}};
+        let x=200,y=150;
+        const down=()=>listeners.get('mousedown')({button:0,pageX:x,pageY:y});
+        const move=(dx,dy)=>{x+=dx;y+=dy;listeners.get('mousemove')({buttons:1,pageX:x,pageY:y,preventDefault(){}});};
+        const up=()=>listeners.get('mouseup')();
+        if(kind!=='start-during'){down();move(-80,-50);if(kind!=='pending')tick(1);}
+        if(kind!=='normal-drag'){
+            listeners.get('wheel')({deltaY:-100,clientX:x,clientY:y,preventDefault(){}});
+            assert.strictEqual(ui.isAnimatingZoom,true,kind);
+            assert.strictEqual(ui._mapDragMoveFrame,null,kind);
+            tick(2);
+            if(kind==='start-during')down();
+            if(['held-during','start-during','release-during'].includes(kind)){
+                move(-30,-20);assert.strictEqual(ui._mapDragMoveFrame,null,kind);
+                assert.strictEqual(ui.isDraggingMap,true,kind);
+            }
+            if(kind==='release-during'){up();assert.strictEqual(ui.inertiaFrame,null,kind);}
+            if(kind==='reset'){
+                ui.resetMapViewState();tick(30);
+                assert.strictEqual(ui.isMouseDown,false);assert.strictEqual(ui.isDraggingMap,false);
+                assert.strictEqual(sc.scrollLeft,0);assert.strictEqual(sc.scrollTop,0);assert.strictEqual(frames.size,0);continue;
+            }
+            tick(20);assert.strictEqual(ui.isAnimatingZoom,false,kind);
+            assert.strictEqual(ui.mapScale,ui.zoomStages[2],kind);
+        }
+        const left=sc.scrollLeft,top=sc.scrollTop;
+        if(kind==='release-during'){
+            tick(20);assert.strictEqual(sc.scrollLeft,left);assert.strictEqual(sc.scrollTop,top);
+            assert.strictEqual(ui.isMouseDown,false);assert.strictEqual(ui.isDraggingMap,false);
+            assert.strictEqual(ui.inertiaFrame,null);continue;
+        }
+        move(-20,-15);tick(1);
+        assert.ok(Math.abs(sc.scrollLeft-left-20)<1e-6&&Math.abs(sc.scrollTop-top-15)<1e-6,kind);
+        assert.strictEqual(ui.isDraggingMap,true,kind);
+        up();assert.strictEqual(ui.isDraggingMap,true,`${kind}: click抑止を維持`);
+        assert.strictEqual(ui.isMouseDown,false);assert.strictEqual(ui._mapDragMoveFrame,null);
+        tick(3);assert.strictEqual(ui.isDraggingMap,false,kind);
+    }
+});
+
+test('地図リサイズ後も押下中ドラッグは補正後の座標を基準に続行する', () => {
+    for (const kind of ['resize','move-during','pending-frame','release','normal']) {
+        const frames = new Map(), timers = new Map(), listeners = new Map();
+        let now = 0, seq = 0;
+        const sc = { style:{}, clientWidth:600, clientHeight:400, offsetWidth:600, offsetHeight:400, offsetLeft:0, offsetTop:0,
+            scrollLeft:0, scrollTop:0, scrollWidth:10000, scrollHeight:10000,
+            classList:{add(){},remove(){}}, addEventListener(n,f){listeners.set(n,f);},
+            getBoundingClientRect(){return {left:0,top:0,width:this.clientWidth,height:this.clientHeight};} };
+        const ctx = createContext({UIManager:class {},document:{body:{classList:{contains:n=>n==='is-pc'}},
+            getElementById:n=>['map-wrapper','map-scroll-container'].includes(n)?sc:null,addEventListener(){}},addEventListener(){},
+            requestAnimationFrame:f=>{frames.set(++seq,f);return seq;},cancelAnimationFrame:id=>frames.delete(id),
+            setTimeout:(f,ms)=>{timers.set(++seq,{f,due:now+ms});return seq;},clearTimeout:id=>timers.delete(id),performance:{now:()=>now}});
+        loadScript(ctx,'js/ui_map.js');const ui=new ctx.UIManager();
+        Object.assign(ui,{game:{phase:'game',mapWidth:3140,mapHeight:2440,readSystemDiagnosticRaw:()=>null,restoreSystemDiagnosticRaw(){}},mapEl:{style:{}},_setMapSpacerSize(){}});
+        ui.fitMapToScreen();ui.hasInitializedMap=true;ui.initMapDrag();
+        sc.scrollLeft=1400*ui.mapScale-300;sc.scrollTop=1000*ui.mapScale-200;
+        const tick=n=>{for(let i=0;i<n;i++){now+=20;for(const [id,t] of [...timers])if(t.due<=now&&timers.delete(id))t.f();const work=[...frames];for(const [id,f] of work)if(frames.delete(id))f(now);}};
+        let x=200,y=150;
+        const down=()=>listeners.get('mousedown')({button:0,pageX:x,pageY:y});
+        const move=(dx,dy)=>{x+=dx;y+=dy;listeners.get('mousemove')({buttons:1,pageX:x,pageY:y,preventDefault(){}});};
+        down();move(-80,-50);tick(1);
+        if(kind!=='normal'){
+            sc.clientWidth=sc.offsetWidth=800;sc.clientHeight=sc.offsetHeight=500;
+            ui._scheduleMapResize();
+            if(kind==='move-during'){
+                const center=ui._mapResizePending;
+                move(-10,-5);tick(1);
+                assert.strictEqual(ui._mapResizePending,null,'後発ドラッグに先行補正を引き継ぐ');
+                assert.ok(Math.abs(sc.scrollLeft-(center.x*ui.mapScale-400)-10)<1e-6,kind);
+                assert.ok(Math.abs(sc.scrollTop-(center.y*ui.mapScale-250)-5)<1e-6,kind);
+                const left=sc.scrollLeft,top=sc.scrollTop;tick(12);
+                assert.strictEqual(sc.scrollLeft,left,'待機期限に旧中心を戻さない');
+                assert.strictEqual(sc.scrollTop,top,kind);
+            }
+            if(kind==='release'){listeners.get('mouseup')();ui._stopMapInertia();}
+            if(kind==='pending-frame'){
+                tick(9);move(-10,-15);
+                const pending=ui._mapResizePending;
+                const expectedX=pending.x,expectedY=pending.y;
+                tick(1);
+                assert.ok(Math.abs(sc.scrollLeft-(expectedX*ui.mapScale-400)-10)<1e-6,kind);
+                assert.ok(Math.abs(sc.scrollTop-(expectedY*ui.mapScale-250)-15)<1e-6,kind);
+            }else tick(12);
+            assert.strictEqual(ui._mapResizePending,null,kind);
+            if(kind==='release')down();
+        }
+        const left=sc.scrollLeft,top=sc.scrollTop;
+        move(-20,-15);tick(1);
+        assert.ok(Math.abs(sc.scrollLeft-left-20)<1e-6&&Math.abs(sc.scrollTop-top-15)<1e-6,kind);
+        assert.strictEqual(ui.isDraggingMap,true,kind);
+        listeners.get('mouseup')();assert.strictEqual(ui._mapDragMoveFrame,null,kind);
+        tick(3);assert.strictEqual(ui.isDraggingMap,false,kind);
+    }
+});
+
+test('ピンチ終了と地図リセットで旧距離・入力間隔予約を解放する', () => {
+    for (const kind of ['end','cancel','reset','repeat','swap','same-pair','three-first','partial-cancel','three-reset','cooldown']) {
+        const frames = new Map(), timers = new Map(), listeners = new Map();
+        let now = 0, seq = 0;
+        const sc = { style:{}, clientWidth:600, clientHeight:400, offsetWidth:600, offsetHeight:400, offsetLeft:0, offsetTop:0,
+            scrollLeft:0, scrollTop:0, scrollWidth:10000, scrollHeight:10000,
+            classList:{add(){},remove(){}}, addEventListener(n,f){listeners.set(n,f);},
+            getBoundingClientRect(){return {left:0,top:0,width:this.clientWidth,height:this.clientHeight};} };
+        const ctx = createContext({UIManager:class {},document:{body:{classList:{contains:()=>false}},
+            getElementById:n=>['map-wrapper','map-scroll-container'].includes(n)?sc:null,addEventListener(){}},addEventListener(){},
+            requestAnimationFrame:f=>{frames.set(++seq,f);return seq;},cancelAnimationFrame:id=>frames.delete(id),
+            setTimeout:(f,ms)=>{timers.set(++seq,{f,due:now+ms});return seq;},clearTimeout:id=>timers.delete(id),performance:{now:()=>now}});
+        loadScript(ctx,'js/ui_map.js');const ui=new ctx.UIManager();
+        Object.assign(ui,{game:{phase:'game',mapWidth:3140,mapHeight:2440,readSystemDiagnosticRaw:()=>null,restoreSystemDiagnosticRaw(){}},mapEl:{style:{}},_setMapSpacerSize(){}});
+        ui.fitMapToScreen();ui.hasInitializedMap=true;ui.initMapDrag();
+        sc.scrollLeft=1400*ui.mapScale-300;sc.scrollTop=1000*ui.mapScale-200;
+        const tick=n=>{for(let i=0;i<n;i++){now+=20;for(const [id,t] of [...timers])if(t.due<=now&&timers.delete(id))t.f();const work=[...frames];for(const [id,f] of work)if(frames.delete(id))f(now);}};
+        const touch=(name,distance)=>listeners.get(name)({touches:distance===null?[]:[{clientX:200-distance/2,clientY:150},{clientX:200+distance/2,clientY:150}],preventDefault(){}});
+        if (['swap','same-pair','three-first','partial-cancel','three-reset','cooldown'].includes(kind)) {
+            const send=(name,xs)=>listeners.get(name)({touches:xs.map(clientX=>({clientX,clientY:150})),preventDefault(){}});
+            if(kind!=='three-first') send('touchstart',[100,180]);
+            if(kind==='cooldown'){
+                send('touchmove',[60,220]);tick(1);
+                assert.strictEqual(ui.zoomLevel,2);
+                send('touchstart',[60,220,310]);
+                send('touchend',[220,310]);
+                assert.strictEqual(ui._mapPinchDistance,90);
+                assert.strictEqual(ui.isZooming,true,'2本残る場合は既存の入力間隔を維持');
+                tick(20);
+                send('touchmove',[250,275]);tick(1);
+                assert.strictEqual(ui.zoomLevel,1);
+                continue;
+            }
+            send('touchstart',[100,180,290]);
+            if(kind==='three-reset'){
+                ui.resetMapViewState();ui.fitMapToScreen();ui.hasInitializedMap=true;
+            }
+            const pair=kind==='same-pair'?[100,180]:[180,290];
+            send(kind==='partial-cancel'?'touchcancel':'touchend',pair);
+            assert.strictEqual(ui._mapPinchDistance,kind==='three-reset'?null:pair[1]-pair[0],kind);
+            send('touchmove',[pair[0]-20,pair[1]+20]);tick(1);
+            assert.strictEqual(ui.zoomLevel,1,kind+' subthreshold');
+            send('touchmove',[pair[0]-45,pair[1]+45]);tick(1);
+            assert.strictEqual(ui.zoomLevel,kind==='three-reset'?1:2,kind+' zoom');
+            send('touchend',[]);
+            assert.strictEqual(ui._mapPinchDistance,null,kind);
+            assert.strictEqual(ui._mapZoomCooldownTimer,null,kind);
+            continue;
+        }
+        touch('touchstart',80);touch('touchmove',160);tick(1);
+        assert.strictEqual(ui.zoomLevel,2,kind);assert.strictEqual(ui.isZooming,true,kind);
+        const timer=ui._mapZoomCooldownTimer;
+        if(kind==='reset'){
+            ui.resetMapViewState();ui.fitMapToScreen();ui.hasInitializedMap=true;
+            touch('touchmove',240);tick(1);
+            assert.strictEqual(ui.zoomLevel,1,kind);
+        }else{
+            touch(kind==='cancel'?'touchcancel':'touchend',null);
+            assert.strictEqual(ui.zoomLevel,2,kind);
+        }
+        assert.strictEqual(ui._mapPinchDistance,null,kind);
+        assert.strictEqual(ui._mapZoomCooldownTimer,null,kind);
+        assert.strictEqual(ui.isZooming,false,kind);assert.ok(!timers.has(timer),kind);
+        if(kind==='repeat'||kind==='reset'){
+            touch('touchstart',180);touch('touchmove',100);tick(1);
+            assert.strictEqual(ui.zoomLevel,kind==='reset'?0:1,kind);
+            const next=ui._mapZoomCooldownTimer;assert.ok(timers.has(next));
+            tick(20);assert.strictEqual(ui.isZooming,false);assert.strictEqual(ui._mapZoomCooldownTimer,null);
+        }
+    }
+});
+
+test('地図慣性移動は先行リサイズ補正後の座標から継続する', () => {
+    for (const kind of ['before','during','normal','deferred','reset']) {
+        const frames = new Map(), timers = new Map(); let seq=0, now=0;
+        const sc={style:{},clientWidth:600,clientHeight:400,scrollLeft:400,scrollTop:300,classList:{remove(){}}};
+        const ctx=createContext({UIManager:class {},document:{body:{classList:{contains:()=>true}},getElementById:n=>['map-wrapper','map-scroll-container'].includes(n)?sc:null},
+            requestAnimationFrame:f=>{frames.set(++seq,f);return seq;},cancelAnimationFrame:id=>frames.delete(id),
+            setTimeout:(f,ms)=>{timers.set(++seq,{f,due:now+ms});return seq;},clearTimeout:id=>timers.delete(id)});
+        loadScript(ctx,'js/ui_map.js');const ui=new ctx.UIManager();
+        Object.assign(ui,{game:{phase:'game'},mapEl:{style:{}},mapScale:1,hasInitializedMap:true,
+            fitMapToScreen(){this.mapScale=2;},velocityX:-16,velocityY:-10,_mapResizePending:null});
+        const tick=n=>{for(let i=0;i<n;i++){now+=20;for(const [id,t] of [...timers])if(t.due<=now&&timers.delete(id))t.f();for(const [id,f] of [...frames])if(frames.delete(id))f(now);}};
+        const resize=()=>{sc.clientWidth=800;sc.clientHeight=500;ui._scheduleMapResize();};
+        if(kind==='before'||kind==='deferred'||kind==='reset')resize();
+        if(kind==='deferred'){ctx.clearTimeout(ui._mapResizePending.timer);ui._mapResizePending.timer=null;ui._mapResizePending.deferred=true;}
+        ui.applyInertia(sc);
+        if(kind==='during'){tick(3);resize();}
+        if(kind==='reset'){ui.resetMapViewState();tick(25);assert.strictEqual(sc.scrollLeft,0);assert.strictEqual(sc.scrollTop,0);assert.strictEqual(frames.size,0);assert.strictEqual(timers.size,0);continue;}
+        const pending=ui._mapResizePending;
+        let x=pending&&!pending.deferred?pending.x*2-400:sc.scrollLeft;
+        let y=pending&&!pending.deferred?pending.y*2-250:sc.scrollTop;
+        let vx=ui.velocityX,vy=ui.velocityY;
+        for(let i=0;i<25;i++){vx*=0.92;vy*=0.92;x-=vx;y-=vy;}
+        tick(25);
+        assert.ok(Math.abs(sc.scrollLeft-x)<1e-6&&Math.abs(sc.scrollTop-y)<1e-6,`${kind}: actual ${sc.scrollLeft},${sc.scrollTop} expected ${x},${y}, deferred=${pending?.deferred}`);
+        assert.strictEqual(ui.velocityX,vx,kind);assert.strictEqual(ui.velocityY,vy,kind);
+        assert.strictEqual(ui._mapResizePending,kind==='deferred'?pending:null,kind==='normal'?'no new pending':kind);
+        ui._stopMapInertia();assert.strictEqual(frames.size,0);
+    }
+});
+
+test('r1276 解像度変更と強制地図復旧が重なっても継続Canvasの全描画は一回だけ', () => {
+    class TestUIManager {}
+    for (const start of ['pc','mobile','low']) for (const target of ['pc','mobile','low'])
+    for (const force of [false,true]) for (const snow of [false,true]) {
+        let mode = start;
+        const children = [];
+        const mapEl = {
+            querySelectorAll: sel => sel === 'canvas' ? children.filter(el => el.tagName === 'canvas') : [],
+            appendChild(el) { el.remove(); children.push(el); el.parentNode = this; },
+            removeChild(el) { const i = children.indexOf(el); if (i >= 0) children.splice(i, 1); el.parentNode = null; },
+            insertBefore(el, next) { const i = next ? children.indexOf(next) : children.length; children.splice(i, 0, el); el.parentNode = this; }
+        };
+        const makeNode = tagName => ({tagName, id:'', style:{}, dataset:{}, classList:{remove(){}}, width:0,height:0,
+            addEventListener(){}, remove(){ if(this.parentNode) this.parentNode.removeChild(this); },
+            get nextSibling(){return children[children.indexOf(this)+1] || null;},
+            getContext:()=>({clearRect(){},getImageData:()=>({data:[0,0,0,100]})})});
+        const document = {body:{classList:{contains:c=>c==='is-pc'&&mode==='pc',add(){},remove(){}}},
+            getElementById:id=>children.find(n=>n.id===id)||null,querySelector:()=>null,createElement:makeNode};
+        const castlePixelMap = new Uint8Array(64*64).fill(1);
+        const ctx = createContext({UIManager:TestUIManager,document,DataManager:{castlePixelMap,provincePixelMap:castlePixelMap,hexToRgb:()=>({r:100,g:110,b:120})}});
+        ctx.__mobileLowMemoryMode = mode==='low';
+        loadScript(ctx,'js/ui_map.js');
+        const ui = new TestUIManager(), castles = [{id:1,ownerClan:1,pixelX:20,pixelY:20}];
+        const img=makeNode('img'), route=makeNode('svg');img.id='map-base-image';route.id='route';mapEl.appendChild(img);
+        const counts={}; let refreshes=0;
+        Object.assign(ui,{game:{phase:'game',mapWidth:64,mapHeight:64,selectionMode:null,castles,
+            clans:[{id:1,color:'#646e78'}],provinces:[{id:1,statusEffects:snow?['heavySnow']:[]}],getCurrentTurnCastle:()=>null},
+            mapEl,hasInitializedMap:true,_mapBaseImage:img,_castleCardCache:new Map([[1,{}]]),
+            _castleCardCastlesSource:castles,_castleCardCastlesSize:1,_castleCardMapW:64,_castleCardMapH:64,
+            _ensureMapBaseImage:()=>img,_getOrBuildMapRouteSvg:()=>route,_syncCastleCardLayer(){},updateInfoPanel(){},updateCastleGlows(){},updateKeepHighlight(){},
+            _paintCanvasByStrips(c){counts[c.id]=(counts[c.id]||0)+1;return true;}});
+        const refresh=ui._refreshPersistentMapCompositeLayers;
+        ui._refreshPersistentMapCompositeLayers=function(){refreshes++;return refresh.call(this);};
+        ui.renderMap(); const clan=document.getElementById('clan-color-overlay'), snowLayer=document.getElementById('snow-overlay');
+        for(const key of Object.keys(counts))delete counts[key];refreshes=0;
+        ui.isBackgroundPaused=true;mode=target;ctx.__mobileLowMemoryMode=mode==='low';ui._mapPresentationNeedsFullRecovery=force;
+        ui.syncMapLayoutResources();assert.strictEqual(Object.keys(counts).length,0);
+        ui.isBackgroundPaused=false;ui.syncMapLayoutResources();ui.recoverPersistentMapPresentation(false);ui.updateClanColors();ui.updateSnowOverlay();
+        const label=JSON.stringify({start,target,force,snow});
+        assert.strictEqual(counts['clan-color-overlay']||0,force||start!==target?1:0,label);
+        assert.strictEqual(counts['snow-overlay']||0,snow&&(force||(start==='pc')!==(target==='pc'))?1:0,label);
+        assert.strictEqual(refreshes,force?1:0,label);
+        assert.strictEqual(document.getElementById('clan-color-overlay'),clan,label);
+        assert.strictEqual(document.getElementById('snow-overlay'),snowLayer,label);
+        assert.strictEqual(ui._mapPresentationNeedsFullRecovery,false,label);
+        assert.strictEqual(clan.width,ui._getClanColorRasterSize(64,64).width,label);
+        if(snow)assert.strictEqual(snowLayer.width,ui._getSnowOverlayRasterSize(64,64).width,label);
+    }
+});
+
+test('r1277 Canvas資源喪失時は成功hashを残さず、雪の失敗と解像度変更を復旧する', () => {
+    class TestUIManager {}
+    for (const mode of ['pc','mobile','low']) for (const kind of ['clan','snow'])
+    for (const fault of ['before','during','null','normal','legacy']) {
+        let pc = mode === 'pc';
+        const nodes = new Map(), ids = new Uint8Array(64*64).fill(1);
+        let failedLayer = null, active = false, lost = false, writes = 0;
+        const make = () => {
+            const canvas = {id:'',style:{},dataset:{},width:0,height:0,events:{},addEventListener(type,fn){this.events[type]=fn;},remove(){nodes.delete(this.id);}};
+            canvas.alpha=0;
+            const context = {clearRect(){canvas.alpha=0;},createImageData(w,h){return {data:new Uint8ClampedArray(w*h*4)};},
+                putImageData(){if (active && canvas.id===failedLayer) {writes++;if(fault==='during')lost=true;if(lost)return;}canvas.alpha=100;},
+                getImageData(){return {data:[0,0,0,canvas.alpha]};}};
+            if(fault!=='legacy')context.isContextLost=()=>active&&canvas.id===failedLayer&&lost;
+            canvas.getContext=()=>active&&canvas.id===failedLayer&&fault==='null'?null:context;
+            return canvas;
+        };
+        const document={body:{classList:{contains:c=>c==='is-pc'&&pc}},getElementById:id=>nodes.get(id)||null,createElement:make};
+        const ctx=createContext({UIManager:TestUIManager,document,DataManager:{castlePixelMap:ids,hexToRgb:()=>({r:100,g:110,b:120})}});
+        ctx.window.__mobileLowMemoryMode=mode==='low';loadScript(ctx,'js/ui_map.js');
+        const ui=new TestUIManager();Object.assign(ui,{mapEl:{appendChild(c){nodes.set(c.id,c);}},pixelCastleMap:ids,pixelProvinceMap:ids,
+            game:{phase:'game',mapWidth:64,mapHeight:64,castles:[{id:1,ownerClan:1,pixelX:20,pixelY:20}],clans:[{id:1,color:'#646e78'}],provinces:[{id:1,statusEffects:['heavySnow']}]}});
+        const clan=ui._ensureMapOverlayCanvas('clan-color-overlay'),snow=ui._ensureMapOverlayCanvas('snow-overlay',4);
+        ui.updateClanColors();ui.updateSnowOverlay();
+        failedLayer=kind==='clan'?clan.id:snow.id;const hash=kind==='clan'?'lastClanColorsHash':'lastSnowHash';
+        (kind==='clan'?clan:snow).alpha=0;ui._invalidateMapOverlayPixels(failedLayer);active=true;lost=fault==='before';
+        if(kind==='clan')ui.updateClanColors();else ui.updateSnowOverlay();
+        const fail=['before','during','null'].includes(fault), label=[mode,kind,fault].join('/');
+        assert.strictEqual(ui[hash]===null,fail,label);
+        if(fault==='before'||fault==='null')assert.strictEqual(writes,0,label);
+        active=false;ui.recoverPersistentMapPresentation(false);assert.ok(ui[hash],label);
+        // 連続障害が書込み前に失敗し旧画素が不透明なままでも、無効hashを健全と見なさない。
+        if (kind==='clan' && fault==='null') {
+            ui.game.castleOwnershipVersion=1;active=true;
+            ui.updateClanColors();assert.strictEqual(ui.lastClanColorsHash,null,label);
+            assert.ok(clan.alpha>0,label);
+            ui.recoverPersistentMapPresentation(false);assert.strictEqual(ui.lastClanColorsHash,null,label);
+            active=false;ui.recoverPersistentMapPresentation(false);
+            assert.strictEqual(ui.lastClanColorsHash,`${clan.width}x${clan.height}:1:1`,label);
+        }
+        // 同じDOMの寸法だけ変える直接雪更新でも、旧hashによる描画省略は不可。
+        pc=!pc;ui.updateSnowOverlay();assert.strictEqual(snow.width,ui._getSnowOverlayRasterSize(64,64).width,label);
+        assert.ok(ui.lastSnowHash,label);
+        // 局所描画も同じ成功判定を通す。喪失時には旧成功記録を破棄する。
+        failedLayer=clan.id;active=true;lost=fault==='before';
+        const regionOK=ui._paintCanvasRegions(clan,[{x0:0,y0:0,x1:2,y1:2}],()=>{});
+        assert.strictEqual(regionOK,!fail,label);
+        if(fail)assert.strictEqual(ui.lastClanColorsHash,null,label);
+        // Canvas 2Dの自動復元を禁止しない。通常のcontextrestored通知で再描画できる。
+        active=false;ui.updateClanColors();ui.updateSnowOverlay();
+        for (const c of [clan,snow]) {
+            let prevented=false;c.events.contextlost({preventDefault(){prevented=true;}});
+            const key=c===clan?'lastClanColorsHash':'lastSnowHash';
+            assert.strictEqual(prevented,false,label);assert.strictEqual(ui[key],null,label);
+            c.events.contextrestored();assert.ok(ui[key],label);
+        }
     }
 });
 

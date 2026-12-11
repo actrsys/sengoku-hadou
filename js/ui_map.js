@@ -43,15 +43,28 @@ Object.assign(UIManager.prototype, {
         this._mapDragMovePosition = null;
     },
 
+    // カメラ補正後も押下を維持し、次の描画は最後に適用した指位置から再開する。
+    _rebaseMapDrag(sc) {
+        if (!this.isMouseDown) return;
+        this.dragStartX = this.lastDragX;
+        this.dragStartY = this.lastDragY;
+        this.scrollLeft = sc.scrollLeft;
+        this.scrollTop = sc.scrollTop;
+        this.lastDragTime = performance.now();
+    },
+
     // PCホイール・スマホピンチ共通の入力間隔。解除予約を単一所有して、
     // 画面の切替／前操作の遅延タイマーが後発操作のロックを外さないようにする。
     _beginMapZoomCooldown() {
         if (this._mapZoomCooldownTimer) clearTimeout(this._mapZoomCooldownTimer);
         this.isZooming = true;
-        this._mapZoomCooldownTimer = setTimeout(() => {
-            this._mapZoomCooldownTimer = null;
-            this.isZooming = false;
-        }, 350);
+        this._mapZoomCooldownTimer = setTimeout(() => this._endMapZoomCooldown(), 350);
+    },
+
+    _endMapZoomCooldown() {
+        if (this._mapZoomCooldownTimer != null) clearTimeout(this._mapZoomCooldownTimer);
+        this._mapZoomCooldownTimer = null;
+        this.isZooming = false;
     },
 
     // 非表示中はscroll寸法・座標が0になるため、背景停止前の論理中心を保持する。
@@ -99,15 +112,29 @@ Object.assign(UIManager.prototype, {
         const pending = this._mapResizePending;
         if (!pending) return;
         const sc = document.getElementById('map-scroll-container');
+        clearTimeout(pending.timer);
+        pending.timer = null;
         if (!sc || !sc.clientWidth || !sc.clientHeight) {
-            pending.timer = null;
             pending.deferred = true;
             return;
         }
+        // カメラ演出中の旧倍率・途中座標で補正しない。演出終了時に同じ予約を消費する。
+        if (this._cancelActiveMapFocus || this.isAnimatingZoom) return;
         this._mapResizePending = null;
         this.fitMapToScreen();
         sc.scrollLeft = pending.x * this.mapScale + parseFloat(this.mapEl.style.left || 0) - sc.clientWidth / 2;
         sc.scrollTop = pending.y * this.mapScale + parseFloat(this.mapEl.style.top || 0) - sc.clientHeight / 2;
+        this._rebaseMapDrag(sc);
+    },
+
+    _finishMapCameraResize(x, y) {
+        const pending = this._mapResizePending;
+        if (!pending) return;
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+            pending.x = x;
+            pending.y = y;
+        }
+        if (!pending.deferred || !this._mapPausedResizeCenter?.hidden) this._applyPendingMapResize();
     },
 
     _resumeDeferredMapResize() {
@@ -153,14 +180,12 @@ Object.assign(UIManager.prototype, {
         this._mapPresentationNeedsFullRecovery = false;
         this._mapFocusLockCount = 0;
         this._mapFocusPrevPointerEvents = '';
-        if (this._mapZoomCooldownTimer) {
-            clearTimeout(this._mapZoomCooldownTimer);
-            this._mapZoomCooldownTimer = null;
-        }
-        this.isZooming = false;
+        this._endMapZoomCooldown();
+        this._mapPinchDistance = null;
         // PCズームのrAFは画面非表示中に停止したままになることがある.
         // 旧rAFの終了待ちにせず、地図世代を切るこの窓口で入力ロックも解除する。
         this.isAnimatingZoom = false;
+        this._finishActiveMapZoom = null;
         this.currentCastle = null;
         this.hasInitializedMap = false;
         this.zoomLevel = undefined;
@@ -234,7 +259,10 @@ Object.assign(UIManager.prototype, {
     // renderMapのたびに地図画像の描画資源を捨てないようにします。
     _ensureMapBaseImage(mapW, mapH) {
         let img = this._mapBaseImage;
-        if (!img) {
+        // 読込失敗した要素は次の準備で再利用しない。正常な旧画像は従来どおり保持する。
+        if (!img || (img.complete && (!img.naturalWidth || !img.naturalHeight))) {
+            const failedImage = img;
+            this._mapBaseImageSwapRequest = null;
             img = new Image();
             img.id = 'map-base-image';
             img.alt = '';
@@ -244,13 +272,16 @@ Object.assign(UIManager.prototype, {
             try { img.fetchPriority = 'high'; } catch (e) {}
 
             const markReady = () => {
-                if (this.mapEl) this.mapEl.classList.add('base-map-image-ready');
+                if (this._mapBaseImage === img && this.mapEl && img.naturalWidth && img.naturalHeight) {
+                    this.mapEl.classList.add('base-map-image-ready');
+                }
             };
             img.addEventListener('load', markReady, { once: true });
             // 論理座標・城/国IDマップは端末によらず同一。表示解像度だけを切り替える。
             this._mapBaseImageAssetSource = this._getMapBaseImageSource();
-            img.src = this._mapBaseImageAssetSource;
             this._mapBaseImage = img;
+            img.src = this._mapBaseImageAssetSource;
+            if (failedImage && failedImage.parentNode === this.mapEl) failedImage.replaceWith(img);
 
             // preload済みでもdecode済みとは限らないので、要素を保持したままdecodeを促します。
             if (typeof img.decode === 'function') {
@@ -284,33 +315,41 @@ Object.assign(UIManager.prototype, {
             const finish = async () => {
                 if (settled) return;
                 settled = true;
+                cleanup();
                 if (typeof next.decode === 'function') {
                     try { await next.decode(); } catch (e) {}
                 }
-                if (this._mapBaseImageSwapRequest !== request
-                    || request.resetToken !== Number(this._mapViewResetToken || 0)
+                if (this._mapBaseImageSwapRequest !== request) return;
+                // 完了した予約は公開可否にかかわらず消費する。休止中に端末が往復しても
+                // 終了済み予約によって次回の読込が抑止されないようにする。
+                this._mapBaseImageSwapRequest = null;
+                if (request.resetToken !== Number(this._mapViewResetToken || 0)
                     || this._mapBaseImage !== img
-                    || this._getMapBaseImageSource() !== request.source) return;
-                if (!next.naturalWidth || !next.naturalHeight) {
-                    this._mapBaseImageSwapRequest = null;
-                    return;
-                }
+                    || this._getMapBaseImageSource() !== request.source
+                    || !next.naturalWidth || !next.naturalHeight) return;
                 next.id = 'map-base-image';
                 next.style.width = img.style.width;
                 next.style.height = img.style.height;
                 if (img.parentNode === this.mapEl) img.replaceWith(next);
                 this._mapBaseImage = next;
                 this._mapBaseImageAssetSource = request.source;
-                this._mapBaseImageSwapRequest = null;
+            };
+            const onError = () => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                if (this._mapBaseImageSwapRequest === request) this._mapBaseImageSwapRequest = null;
+            };
+            const cleanup = () => {
+                next.removeEventListener('load', finish);
+                next.removeEventListener('error', onError);
             };
             next.addEventListener('load', finish, { once: true });
-            next.addEventListener('error', () => {
-                if (this._mapBaseImageSwapRequest === request) this._mapBaseImageSwapRequest = null;
-            }, { once: true });
+            next.addEventListener('error', onError, { once: true });
             next.src = wantedSource;
             if (next.complete && next.naturalWidth > 0) void finish();
         }
-        return img;
+        return this._mapBaseImage;
     },
 
     // 新規開始・ロード時に、実際に画面へ貼る地図画像そのものの読込/decode完了を待つ正規窓口。
@@ -353,7 +392,7 @@ Object.assign(UIManager.prototype, {
             }
         }
 
-        if (this.mapEl) this.mapEl.classList.add('base-map-image-ready');
+        if (this._mapBaseImage === img && this.mapEl) this.mapEl.classList.add('base-map-image-ready');
         return img;
     },
 
@@ -466,13 +505,21 @@ Object.assign(UIManager.prototype, {
         return ownerToken && support >= 2 ? ownerToken - 1 : -1;
     },
 
+    // contextlost中の2D描画命令は例外を投げずに無作用で終わる場合がある。
+    // 全面・局所描画とも成功記録を立てる前に同じ判定を通す。
+    _canPaintMapCanvas(canvas, ctx) {
+        if (ctx && !ctx.isContextLost?.()) return true;
+        this._invalidateMapOverlayPixels(canvas.id);
+        return false;
+    },
+
     // 巨大な全画面ImageDataを1枚作らず、短い帯だけを生成して順番にCanvasへ転送します。
     // スマホでは1回の一時RGBAを数百KB以下へ抑えます。
     _paintCanvasByStrips(canvas, paintPixel, stripRows = null) {
         if (!canvas || typeof paintPixel !== 'function') return false;
         try {
             const ctx = canvas.getContext('2d', canvas.id === 'clan-color-overlay' ? { willReadFrequently: true } : undefined);
-            if (!ctx) return false;
+            if (!this._canPaintMapCanvas(canvas, ctx)) return false;
             const width = canvas.width;
             const height = canvas.height;
             const isPC = document.body.classList.contains('is-pc');
@@ -490,7 +537,7 @@ Object.assign(UIManager.prototype, {
                 }
                 ctx.putImageData(imageData, 0, yStart);
             }
-            return true;
+            return this._canPaintMapCanvas(canvas, ctx);
         } catch (error) {
             // 低メモリでCanvas backing storeが失われた場合も、UI全体を例外で止めない。
             this._invalidateMapOverlayPixels(canvas.id);
@@ -503,7 +550,7 @@ Object.assign(UIManager.prototype, {
         if (!canvas || !Array.isArray(regions) || regions.length === 0 || typeof paintPixel !== 'function') return false;
         try {
             const ctx = canvas.getContext('2d', canvas.id === 'clan-color-overlay' ? { willReadFrequently: true } : undefined);
-            if (!ctx) return false;
+            if (!this._canPaintMapCanvas(canvas, ctx)) return false;
             const width = canvas.width;
             const height = canvas.height;
             for (const region of regions) {
@@ -525,7 +572,7 @@ Object.assign(UIManager.prototype, {
                 }
                 ctx.putImageData(imageData, x0, y0);
             }
-            return true;
+            return this._canPaintMapCanvas(canvas, ctx);
         } catch (error) {
             this._invalidateMapOverlayPixels(canvas.id);
             console.warn(`地図Canvas(${canvas.id || 'unknown'})の局所描画をスキップしました:`, error);
@@ -536,8 +583,8 @@ Object.assign(UIManager.prototype, {
     _bindMapCanvasRecovery(canvas, canvasId) {
         if (!canvas || canvas.dataset.mapRecoveryBound === '1') return;
         canvas.dataset.mapRecoveryBound = '1';
-        canvas.addEventListener('contextlost', event => {
-            try { if (event && typeof event.preventDefault === 'function') event.preventDefault(); } catch (e) {}
+        // Canvas 2Dはcontextlostを取消するとブラウザの自動復元が止まる。
+        canvas.addEventListener('contextlost', () => {
             if (document.getElementById(canvasId) !== canvas) return;
             this._invalidateMapOverlayPixels(canvasId);
         });
@@ -572,6 +619,7 @@ Object.assign(UIManager.prototype, {
         if (canvas.width !== raster.width || canvas.height !== raster.height) {
             canvas.width = raster.width;
             canvas.height = raster.height;
+            this._invalidateMapOverlayPixels(canvasId);
         }
         canvas.style.width = `${mapW}px`;
         canvas.style.height = `${mapH}px`;
@@ -662,6 +710,8 @@ Object.assign(UIManager.prototype, {
     _isClanColorOverlayHealthy() {
         const overlay = document.getElementById('clan-color-overlay');
         if (!overlay || overlay.width <= 1 || overlay.height <= 1) return false;
+        // 旧色の不透明な画素が残っていても、失敗・資源喪失で成功記録を失った場合は再描画する。
+        if (this._lastClanColorOverlay !== overlay || this.lastClanColorsHash == null) return false;
         const mapW = Number(this.game && this.game.mapWidth || 1200);
         const mapH = Number(this.game && this.game.mapHeight || 800);
         const expected = this._getClanColorRasterSize(mapW, mapH);
@@ -746,7 +796,9 @@ Object.assign(UIManager.prototype, {
 
         if (hasHeavySnow) {
             const snowOverlay = document.getElementById('snow-overlay');
-            const snowMissing = !snowOverlay || snowOverlay.width <= 1 || snowOverlay.height <= 1;
+            const snowRaster = this._getSnowOverlayRasterSize(this.game.mapWidth || 1200, this.game.mapHeight || 800);
+            const snowMissing = !snowOverlay || snowOverlay.width !== snowRaster.width || snowOverlay.height !== snowRaster.height
+                || this._lastSnowOverlay !== snowOverlay || this.lastSnowHash == null;
             if (forced || snowMissing) {
                 // 初雪は新規レイヤーの追加であって、健全な既存地図の合成面欠損ではない。
                 // 通常のPC地図で全レイヤーを付け直すと、災害終了時のflashを誘発する。
@@ -798,7 +850,7 @@ Object.assign(UIManager.prototype, {
     },
 
     _endMapZoomDiagnostic() {
-        if (document.body.classList.contains('is-pc')) return;
+        // 開始時の退避があれば、終了時の端末表示に関係なく解放する。
         if (this._mapZoomPreviousDiagnostic === undefined) return;
         this.game.restoreSystemDiagnosticRaw(this._mapZoomPreviousDiagnostic);
         this._mapZoomPreviousDiagnostic = undefined;
@@ -843,10 +895,10 @@ Object.assign(UIManager.prototype, {
             this.scrollLeft = sc.scrollLeft;
             this.scrollTop = sc.scrollTop;
             
+            this.lastDragX = this.dragStartX;
+            this.lastDragY = this.dragStartY;
             if (isPC) {
                 this.lastDragTime = performance.now();
-                this.lastDragX = this.dragStartX;
-                this.lastDragY = this.dragStartY;
                 this.velocityX = 0;
                 this.velocityY = 0;
             }
@@ -913,6 +965,15 @@ Object.assign(UIManager.prototype, {
                 this.isDraggingMap = true;
             }
 
+            // PCズーム中は座標の所有権をズームへ渡し、押下中の最新位置だけを保持する。
+            // 完了後は新しいscrollを基準に、同じドラッグを続けられる。
+            if (this.isAnimatingZoom) {
+                this.dragStartX = this.lastDragX = x;
+                this.dragStartY = this.lastDragY = y;
+                this.lastDragTime = performance.now();
+                return;
+            }
+
             // 描画は従来どおり1フレームに集約。ただし最初のイベントを閉じ込めず
             // 最新座標へ更新し、連続mousemoveで地図が指より遅れないようにする。
             this._mapDragMovePosition = { x, y };
@@ -926,6 +987,9 @@ Object.assign(UIManager.prototype, {
                         this.isMapTicking = false;
                         return;
                     }
+                    // フォーカス／ズームと同様、先行resizeの補正を先に消費する。
+                    // 待機中に適用したドラッグを旧論理中心で巻き戻さない。
+                    if (this._mapResizePending && !this._mapResizePending.deferred) this._applyPendingMapResize();
                     const { x, y } = position;
                     const walkX = x - this.dragStartX;
                     const walkY = y - this.dragStartY;
@@ -940,9 +1004,9 @@ Object.assign(UIManager.prototype, {
                             this.velocityY = (y - this.lastDragY) / dt * 15;
                         }
                         this.lastDragTime = now;
-                        this.lastDragX = x;
-                        this.lastDragY = y;
                     }
+                    this.lastDragX = x;
+                    this.lastDragY = y;
                     
                     this.isMapTicking = false; // ★画面を描き終わったらスイッチを戻して、次の動きを受け付けます
                 });
@@ -964,12 +1028,20 @@ Object.assign(UIManager.prototype, {
             }
         }, { passive: false });
 
-        let initialPinchDist = null;
+        this._mapPinchDistance = null;
 
+        const pinchDistance = touches => Math.hypot(
+            touches[0].clientX - touches[1].clientX,
+            touches[0].clientY - touches[1].clientY
+        );
         const resetPinch = (e) => {
             if (!e || !e.touches || e.touches.length < 2) {
-                initialPinchDist = null;
-                this.isZooming = false;
+                this._mapPinchDistance = null;
+                this._endMapZoomCooldown();
+            } else if (e.touches.length === 2 && this._mapPinchDistance !== null) {
+                // 3本以上から2本に戻ったら残った組で基準を更新する。
+                // 地図リセットで破棄した入力はtouchendから復活させない。
+                this._mapPinchDistance = pinchDistance(e.touches);
             }
         };
 
@@ -977,26 +1049,18 @@ Object.assign(UIManager.prototype, {
             if (e.touches.length >= 2) {
                 e.preventDefault();
                 this._stopMapInertia();
-            }
-            if (e.touches.length === 2) {
-                initialPinchDist = Math.hypot(
-                    e.touches[0].clientX - e.touches[1].clientX,
-                    e.touches[0].clientY - e.touches[1].clientY
-                );
+                this._mapPinchDistance = pinchDistance(e.touches);
             }
         }, { passive: false });
 
         sc.addEventListener('touchmove', (e) => {
             if (e.touches.length >= 2) e.preventDefault();
-            if (e.touches.length !== 2 || initialPinchDist === null || this.isZooming) return;
+            if (e.touches.length !== 2 || this._mapPinchDistance === null || this.isZooming) return;
 
             const t0 = e.touches[0];
             const t1 = e.touches[1];
-            const currentDist = Math.hypot(
-                t0.clientX - t1.clientX,
-                t0.clientY - t1.clientY
-            );
-            const diff = currentDist - initialPinchDist;
+            const currentDist = pinchDistance(e.touches);
+            const diff = currentDist - this._mapPinchDistance;
 
             // ★Round 13：画面中央ではなく、実際に2本指でつまんでいる中点をズーム中心にします。
             const pinchCenterX = (t0.clientX + t1.clientX) / 2;
@@ -1005,11 +1069,11 @@ Object.assign(UIManager.prototype, {
             if (diff > 50) {
                 this._beginMapZoomCooldown();
                 this.changeMapZoom(1, pinchCenterX, pinchCenterY);
-                initialPinchDist = currentDist;
+                this._mapPinchDistance = currentDist;
             } else if (diff < -50) {
                 this._beginMapZoomCooldown();
                 this.changeMapZoom(-1, pinchCenterX, pinchCenterY);
-                initialPinchDist = currentDist;
+                this._mapPinchDistance = currentDist;
             }
         }, { passive: false });
 
@@ -1046,6 +1110,8 @@ Object.assign(UIManager.prototype, {
                 return;
             }
             
+            // ドラッグと同じく、先行resizeを消費してから慣性の移動量を適用する。
+            if (this._mapResizePending && !this._mapResizePending.deferred) this._applyPendingMapResize();
             sc.scrollLeft -= this.velocityX;
             sc.scrollTop -= this.velocityY;
             
@@ -1148,9 +1214,12 @@ Object.assign(UIManager.prototype, {
 
         if (!sc || !this.mapEl || !Array.isArray(this.zoomStages) || this.zoomStages.length === 0) return;
         if (this.isAnimatingZoom) return;
+        // 前回のスマホズームの補正が次の命令の座標を上書きしないよう先に完了する。
+        if (this._finishActiveMapZoom) this._finishActiveMapZoom();
 
         // 慣性移動とズームが同時にscrollLeft/Topを書き換えないようにします。
         this._stopMapInertia();
+        if (this._mapResizePending && !this._mapResizePending.deferred) this._applyPendingMapResize();
 
         let oldScale = this.mapScale;
         const scales = this.zoomStages;
@@ -1171,6 +1240,12 @@ Object.assign(UIManager.prototype, {
 
         if (Math.abs(targetScale - oldScale) < 0.01) return;
 
+        if (isPC && this.isMouseDown) {
+            const position = this._mapDragMovePosition;
+            this.dragStartX = this.lastDragX = position?.x ?? this.lastDragX;
+            this.dragStartY = this.lastDragY = position?.y ?? this.lastDragY;
+            this._cancelPendingMapDragMove();
+        }
         this._beginMapZoomDiagnostic(this.zoomLevel);
 
         const rect = sc.getBoundingClientRect();
@@ -1212,6 +1287,32 @@ Object.assign(UIManager.prototype, {
         if (mapW * targetScale <= scW) targetScrollLeft = 0;
         if (mapH * targetScale <= scH) targetScrollTop = 0;
 
+        // 次のカメラ命令はこの補正を先に完了させる。旧rAFは同じ世代でも無作用にする。
+        const finishZoom = () => {
+            if (!isCurrentMapView()) return;
+            if (this._finishActiveMapZoom !== finishZoom) return;
+            this._finishActiveMapZoom = null;
+            if (isPC) {
+                this.mapScale = targetScale;
+                this.applyMapScale();
+                sc.scrollLeft = targetScrollLeft;
+                sc.scrollTop = targetScrollTop;
+                this.updateZoomButtons();
+                this.isAnimatingZoom = false;
+                this._endMapZoomDiagnostic();
+                this._finishMapCameraResize(
+                    (targetScrollLeft + scW / 2 - targetMarginX) / targetScale,
+                    (targetScrollTop + scH / 2 - targetMarginY) / targetScale
+                );
+                this._rebaseMapDrag(sc);
+            } else {
+                if (Math.abs(sc.scrollLeft - targetScrollLeft) > 0.5) sc.scrollLeft = targetScrollLeft;
+                if (Math.abs(sc.scrollTop - targetScrollTop) > 0.5) sc.scrollTop = targetScrollTop;
+                this._endMapZoomDiagnostic();
+            }
+        };
+        this._finishActiveMapZoom = finishZoom;
+
         if (isPC) {
             this.isAnimatingZoom = true;
             
@@ -1225,6 +1326,7 @@ Object.assign(UIManager.prototype, {
                 // 旧rAFは新地図のズーム入力ロックを所有しない。
                 // 中断時の解放はresetMapViewStateに任せ、世代失効後は一切変更しない。
                 if (!isCurrentMapView()) return;
+                if (this._finishActiveMapZoom !== finishZoom) return;
                 let progress = (currentTime - startTime) / duration;
                 if (progress < 0) progress = 0; 
                 if (progress > 1) progress = 1;
@@ -1256,13 +1358,7 @@ Object.assign(UIManager.prototype, {
                 if (progress < 1) {
                     requestAnimationFrame(animate); 
                 } else {
-                    this.mapScale = targetScale;
-                    this.applyMapScale(); 
-                    sc.scrollLeft = targetScrollLeft;
-                    sc.scrollTop = targetScrollTop;
-                    this.updateZoomButtons();
-                    this.isAnimatingZoom = false;
-                    this._endMapZoomDiagnostic();
+                    finishZoom();
                 }
             };
             requestAnimationFrame(animate); 
@@ -1278,12 +1374,7 @@ Object.assign(UIManager.prototype, {
 
             // 一部の古いWebViewはレイアウト確定前のscroll値を丸めるため、
             // 次フレームに「ずれていた時だけ」1回補正します。
-            requestAnimationFrame(() => {
-                if (!isCurrentMapView()) return;
-                if (Math.abs(sc.scrollLeft - targetScrollLeft) > 0.5) sc.scrollLeft = targetScrollLeft;
-                if (Math.abs(sc.scrollTop - targetScrollTop) > 0.5) sc.scrollTop = targetScrollTop;
-                this._endMapZoomDiagnostic();
-            });
+            requestAnimationFrame(finishZoom);
 
             this.updateZoomButtons();
         }
@@ -1316,6 +1407,22 @@ Object.assign(UIManager.prototype, {
 
         this._stopMapInertia();
 
+        // 新しいカメラ命令が有効なら、目標位置が現位置と一致していても
+        // 旧smooth移動を必ず終了させる。旧rAFが後から地図を動かすのを防ぐ。
+        // 旧移動の入力ロックと完了待機も、既存のcleanupで同時に解放する。
+        if (typeof this._cancelActiveMapFocus === 'function') {
+            this._cancelActiveMapFocus();
+        }
+
+        // 先行ズームを確定してから新しいフォーカスの倍率と座標を求める。
+        if (this._finishActiveMapZoom) this._finishActiveMapZoom();
+
+        // 新しいカメラ命令より前の可視地図のresizeを先に確定する。
+        // 旧中心の遅延補正が、後発のフォーカスを上書きしないようにする。
+        if (this._mapResizePending && !this._mapResizePending.deferred && !this.isAnimatingZoom) {
+            this._applyPendingMapResize();
+        }
+
         // 通常操作は城アイコン（種点）を中心にします。戦闘・制圧など領域そのものを
         // 光らせる演出だけは、起動時に計算した領域重心へ寄せて「カメラ位置」と
         // 「点滅して見える位置」がスマホでも一致するようにします。
@@ -1345,13 +1452,6 @@ Object.assign(UIManager.prototype, {
         const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
         const targetLeft = Math.max(0, Math.min(maxLeft, scaledX - sc.clientWidth / 2));
         const targetTop = Math.max(0, Math.min(maxTop, scaledY - sc.clientHeight / 2));
-
-        // 新しいカメラ命令が有効なら、目標位置が現位置と一致していても
-        // 旧smooth移動を必ず終了させる。旧rAFが後から地図を動かすのを防ぐ。
-        // 旧移動の入力ロックと完了待機も、既存のcleanupで同時に解放する。
-        if (typeof this._cancelActiveMapFocus === 'function') {
-            this._cancelActiveMapFocus();
-        }
 
         // ほぼ目的地なら再スクロールしません。これが二重カメラ指定の見た目上の揺れも防ぎます。
         if (Math.abs(sc.scrollLeft - targetLeft) < 1 && Math.abs(sc.scrollTop - targetTop) < 1) {
@@ -1406,6 +1506,10 @@ Object.assign(UIManager.prototype, {
 
                 if (this._cancelActiveMapFocus === cancelSelf) {
                     this._cancelActiveMapFocus = null;
+                }
+                // 移動中のresizeは到達目標を優先する。取消時も期限切れの予約を残さない。
+                if (this._mapResizePending && (result || !this._mapResizePending.timer)) {
+                    this._finishMapCameraResize(result ? avgX : undefined, result ? avgY : undefined);
                 }
 
                 if (this.game && typeof this.game.writeSystemDiagnostic === 'function' && options.reason && options.diagnostic !== false) {
@@ -2166,15 +2270,14 @@ Object.assign(UIManager.prototype, {
         }
         
         this.updateCastleGlows();
-        this.updateSnowOverlay(); // ★大雪の表示を更新します！
-        this.updateClanColors(); // ★勢力の色で地図を塗る魔法を実行します！
-
         // 同一シナリオの通常renderMapでは、健全な静的3層を毎回remove/insertしない。
-        // display:none・OS復帰などで全復旧予約が立っている時だけ正規の復旧窓口を通し、
-        // routineな地図更新がcompositor再生成による全画面フラッシュを起こさないようにする。
+        // 解像度変更と全復旧予約が重なった場合は、復旧を通常更新より先に確定する。
+        // 既存の成功hashを通常更新でも共用し、直前に描いた全pixelを再描画しない。
         if (canReuseCastleLayer && this._mapPresentationNeedsFullRecovery) {
             this.recoverPersistentMapPresentation(false);
         }
+        this.updateSnowOverlay(); // ★大雪の表示を更新します！
+        this.updateClanColors(); // ★勢力の色で地図を塗る魔法を実行します！
 
         // ★追加：駆虎呑狼などで、キープして光らせる魔法を実行します！
         this.updateKeepHighlight();
