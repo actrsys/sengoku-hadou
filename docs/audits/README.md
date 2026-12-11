@@ -1,3 +1,4 @@
+- [r1259 野戦大雪行軍の損耗帰属是正（WAR-1259-01）](./r1259_field_march_snow_loss_attribution_2026-12-11.md)
 - [r1258 野戦の逃亡損耗と本隊負傷兵回復の帰属是正（WAR-1258-01）](./r1258_field_desertion_loss_attribution_2026-12-11.md)
 - [r1257 攻城戦の大雪減耗と本隊負傷兵回復の帰属是正（WAR-1257-01）](./r1257_siege_snow_loss_attribution_2026-12-11.md)
 - [r1256 AI軍団新設の随伴後人員判定是正（STAFF-1256-01）](./r1256_legion_escort_staffing_projection_2026-12-11.md)

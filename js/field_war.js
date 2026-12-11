@@ -2700,6 +2700,27 @@ class FieldWarManager {
         }
     }
 
+    // 野戦の非戦闘損耗は、援軍の戦闘損害を本隊から分離するためだけに記録する。
+    recordFieldNonCombatLoss(unit, loss) {
+        if (!unit.isReinforcement || loss <= 0) return;
+        const key = unit.isAttacker
+            ? (unit.isSelfReinforcement ? 'selfReinforcement' : 'reinforcement')
+            : (unit.isSelfReinforcement ? 'defSelfReinforcement' : 'defReinforcement');
+        const reinf = this.warState?.[key];
+        if (reinf) reinf.fieldNonCombatLoss = (reinf.fieldNonCombatLoss || 0) + loss;
+    }
+
+    // 手動・AI共通の大雪行軍減耗。表示の有無は従来の呼出側に従う。
+    applyMarchSnowCasualties(unit, showLog) {
+        if (!this.isHeavySnowBattle) return;
+        const lost = Math.floor(unit.soldiers * (unit.isAttacker ? 0.03 : 0.01));
+        if (lost <= 0) return;
+        const remaining = Math.max(1, unit.soldiers - lost);
+        this.recordFieldNonCombatLoss(unit, unit.soldiers - remaining);
+        unit.soldiers = remaining;
+        if (showLog) this.log(`【大雪】猛吹雪の中を行軍したため、${unit.name}隊は${lost}の兵を失った。`);
+    }
+
     // ★追加: 全軍の士気をチェックして、0なら即座に壊滅させる共通の魔法です
     checkMoraleCollapse() {
         let hasCollapsed = false;
@@ -2714,13 +2735,7 @@ class FieldWarManager {
                 this.game?.warManager?.recordOtherWarProgressEvent?.('field', this.warState, `${u.name}隊の士気が崩壊`);
                 this.log(`士気が完全に崩壊し、${u.name}隊の兵士たちは戦場から逃亡した！`);
                 // 逃亡は戦闘損害総計に入らない。援軍分だけ帰還時の損害帰属に残す。
-                if (u.isReinforcement) {
-                    const key = u.isAttacker
-                        ? (u.isSelfReinforcement ? 'selfReinforcement' : 'reinforcement')
-                        : (u.isSelfReinforcement ? 'defSelfReinforcement' : 'defReinforcement');
-                    const reinf = this.warState?.[key];
-                    if (reinf) reinf.fieldDesertionLoss = (reinf.fieldDesertionLoss || 0) + u.soldiers;
-                }
+                this.recordFieldNonCombatLoss(u, u.soldiers);
                 u.soldiers = 0;
                 
                 // マップ上にアイコンが残っていたら隠します
@@ -3265,15 +3280,7 @@ class FieldWarManager {
                 // ★追加：移動した部隊にカメラを追従させます
                 this.scrollToUnit(unit);
                 
-                // ★追加：大雪の時、動かした直後に兵力を減らします（攻撃側3%、守備側1%）
-                if (this.isHeavySnowBattle) {
-                    let snowPenaltyRate = unit.isAttacker ? 0.03 : 0.01;
-                    let lost = Math.floor(unit.soldiers * snowPenaltyRate);
-                    if (lost > 0) {
-                        unit.soldiers = Math.max(1, unit.soldiers - lost);
-                        this.log(`【大雪】猛吹雪の中を行軍したため、${unit.name}隊は${lost}の兵を失った。`);
-                    }
-                }
+                this.applyMarchSnowCasualties(unit, true);
                 
                 this.nextPhase();
             } else {
@@ -4680,17 +4687,7 @@ class FieldWarManager {
                     this.scrollToUnit(unit);
                 }
                 
-                // ★追加：大雪の時、AIも動かした直後に兵力を減らします（攻撃側3%、守備側1%）
-                if (this.isHeavySnowBattle) {
-                    let snowPenaltyRate = unit.isAttacker ? 0.03 : 0.01;
-                    let lost = Math.floor(unit.soldiers * snowPenaltyRate);
-                    if (lost > 0) {
-                        unit.soldiers = Math.max(1, unit.soldiers - lost);
-                        if (isPlayerInvolved) {
-                            this.log(`【大雪】猛吹雪の中を行軍したため、${unit.name}隊は${lost}の兵を失った。`);
-                        }
-                    }
-                }
+                this.applyMarchSnowCasualties(unit, isPlayerInvolved);
 
                 if (isPlayerInvolved) {
                     this.updateMap();

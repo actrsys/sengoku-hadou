@@ -189,12 +189,12 @@ Object.assign(WarManager.prototype, {
         const siegeLoss = Number.isFinite(initialSiegeSoldiers)
             ? Math.max(0, initialSiegeSoldiers - survivingSoldiers)
             : 0;
-        // 野戦の逃亡・攻城の大雪減耗は援軍自身の従来の回復対象に含めるが、
+        // 野戦の逃亡・大雪行軍減耗および攻城の大雪減耗は援軍自身の従来の回復対象に含めるが、
         // 戦闘損害総計には記録されていないため本隊の回復対象からは差し引かない。
-        const fieldDesertionLoss = Math.min(fieldLoss, Math.max(0, Number(reinf && reinf.fieldDesertionLoss) || 0));
+        const fieldNonCombatLoss = Math.min(fieldLoss, Math.max(0, Number(reinf && reinf.fieldNonCombatLoss) || 0));
         const siegeSnowLoss = Math.min(siegeLoss, Math.max(0, Number(reinf && reinf.siegeSnowLoss) || 0));
         const totalLoss = fieldLoss + siegeLoss;
-        return { survivingSoldiers, fieldLoss, siegeLoss, totalLoss, recordedLoss: totalLoss - fieldDesertionLoss - siegeSnowLoss };
+        return { survivingSoldiers, fieldLoss, siegeLoss, totalLoss, recordedLoss: totalLoss - fieldNonCombatLoss - siegeSnowLoss };
     },
 
     // 帰還元へ兵を戻す時は、本隊・援軍を問わず「実際に受け入れた人数」
