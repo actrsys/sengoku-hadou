@@ -54882,6 +54882,40 @@ test('r1261 自家援軍取消・委任援軍拒否は資源だけを戻し既�
     }
 });
 
+// WAR-1262-01: 右クリック取消は、メニューと同じ操作待ち状態に限る。
+test('r1262 野戦の開幕・攻撃演出中は右クリック取消で旧座標・行動力を復元しない', () => {
+    const ctx = createContext({addEventListener() {}});
+    const map = fakeElement('fw-map');
+    ctx.document = { getElementById: id => id === 'fw-map' ? map : null };
+    loadScript(ctx, 'js/field_war.js');
+    const field = new ctx.FieldWarManager({ui: {}});
+    const unit = {isPlayer: true, x: 4, y: 6, direction: 3, ap: 2, hasMoved: true, hasActionDone: false};
+    field.active = true;
+    field.turnQueue = [unit];
+    field.initUI();
+    let redraws = 0, logs = 0;
+    field.log = () => logs++;
+    field.findPaths = () => ({});
+    field.updateMap = () => redraws++;
+    field.updateStatus = () => {};
+    const backup = {x: 2, y: 4, direction: 2, ap: 4};
+    for (const state of ['IDLE', 'ANIMATING', 'PHASE_MOVE', 'MOVE_PREVIEW', 'PHASE_DIR', 'PHASE_ATTACK']) {
+        Object.assign(unit, {x: 4, y: 6, direction: 3, ap: 2, hasMoved: true});
+        field.state = state;
+        field.turnBackup = {...backup};
+        redraws = logs = 0;
+        map.oncontextmenu({preventDefault() {}});
+        const waiting = state !== 'IDLE' && state !== 'ANIMATING';
+        assert.deepStrictEqual([unit.x, unit.y, unit.direction, unit.ap, unit.hasMoved], waiting ? [2,4,2,4,false] : [4,6,3,2,true], state);
+        assert.equal(field.state, waiting ? 'PHASE_MOVE' : state);
+        assert.equal(logs, waiting ? 1 : 0);
+        assert.equal(redraws, waiting ? 1 : 0);
+    }
+    field.turnBackup = {...backup};
+    field._beginFieldWarLifecycle();
+    assert.strictEqual(field.turnBackup, null, '次の戦闘に取消用座標を残さない');
+});
+
 Promise.all(pendingTests).then(() => {
     console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);
     if (failed > 0) process.exit(1);

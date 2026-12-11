@@ -64,6 +64,7 @@ class FieldWarManager {
 
     _beginFieldWarLifecycle() {
         this._fieldWarGeneration = Number(this._fieldWarGeneration || 0) + 1;
+        this.turnBackup = null; // 前戦闘の行動取消用座標を持ち越さない。
         return this._fieldWarGeneration;
     }
 
@@ -83,7 +84,7 @@ class FieldWarManager {
     // タイトル復帰・新規開始・ロードは戦闘より強い寿命境界。
     // 終了演出やAI待機の旧callbackを完走させず、固定野戦DOMの表示資源だけ解放する。
     abortForScenarioTransition() {
-        this._fieldWarGeneration = Number(this._fieldWarGeneration || 0) + 1;
+        this._beginFieldWarLifecycle();
         this.active = false;
         this.state = 'IDLE';
         const modal = this.modal || document.getElementById('field-war-modal');
@@ -839,7 +840,7 @@ class FieldWarManager {
                 }
                 
                 // ★追加: 操作できる部隊のターン（入力待ち）または情報モード以外はドラッグできないようにガードします！
-                const isWaitingInput = this.isPlayerTurn() && ['PHASE_MOVE', 'MOVE_PREVIEW', 'PHASE_DIR', 'PHASE_ATTACK'].includes(this.state);
+                const isWaitingInput = this.isWaitingPlayerInput();
                 if (!isWaitingInput && !this.isInfoMode) return;
                 
                 // ★マス目の上でもドラッグできるように、邪魔なストッパーを消しました！
@@ -1043,7 +1044,7 @@ class FieldWarManager {
     }
 
     cancelAction() {
-        if (!this.active || !this.isPlayerTurn()) return;
+        if (!this.isWaitingPlayerInput()) return;
         
         this.hideUnitInfo(); // ★追加: キャンセル時も部隊情報を閉じて軍団情報を戻す
         
@@ -1461,7 +1462,7 @@ class FieldWarManager {
         if (infoGroup) infoGroup.classList.add('hidden');
 
         // ★追加: 自分のターンであり、かつアニメーション中などではない「入力待ち状態」かチェックします
-        const isWaitingInput = this.isPlayerTurn() && ['PHASE_MOVE', 'MOVE_PREVIEW', 'PHASE_DIR', 'PHASE_ATTACK'].includes(this.state);
+        const isWaitingInput = this.isWaitingPlayerInput();
 
         // ★追加: 操作できる部隊のターン以外は、スマホ等のスワイプスクロールも無効化します
         const scrollEl = document.getElementById('fw-map-scroll');
@@ -2348,6 +2349,12 @@ class FieldWarManager {
     isPlayerTurn() {
         if (this.turnQueue.length === 0) return false;
         return this.turnQueue[0].isPlayer;
+    }
+
+    // メニュー・ドラッグ・行動取消で同じ操作待ち判定を使う。開幕・攻撃演出中は不可。
+    isWaitingPlayerInput() {
+        return this.active && this.isPlayerTurn()
+            && ['PHASE_MOVE', 'MOVE_PREVIEW', 'PHASE_DIR', 'PHASE_ATTACK'].includes(this.state);
     }
 
     // ★追加：今のターンが「夕方」かどうかを判定する共通の仕組みです
