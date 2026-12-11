@@ -611,7 +611,7 @@ test('r540 トップ観戦はロード後にだけ平時BGMへ切替し、通常
     const start = game.indexOf('async loadScenario(folder, options = {})');
     const end = game.indexOf('    handleDaimyoSelect(castle) {', start);
     const load = game.slice(start, end);
-    const onSuccess = load.indexOf('await this.ui.hideLoadingScreen()');
+    const onSuccess = load.indexOf('await this.ui.hideLoadingScreen(isScenarioLoadLatest)');
     const bgm = load.indexOf("window.AudioManager.playBGM('SC_ex_Town2_Fortress.ogg')");
     const watch = load.indexOf('this.turnManager.scheduleTurnFlowContinuation(() => this.init(), 0);');
     assert.ok(onSuccess >= 0 && bgm > onSuccess && watch > bgm, 'ロード完了後・観戦ターン開始前の切替');
@@ -8560,7 +8560,7 @@ test('新規開始とロードは実表示用地図Imageの読込・decode完了
     const scenarioBlock = game.slice(scenarioStart, scenarioEnd);
     assert.ok(scenarioBlock.includes('await this.ui.prepareMapBaseImage(this.mapWidth, this.mapHeight);'));
     assert.ok(scenarioBlock.indexOf('await this.ui.prepareMapBaseImage') < scenarioBlock.indexOf('this.ui.renderMap();'));
-    assert.ok(scenarioBlock.indexOf('this.ui.renderMap();') < scenarioBlock.indexOf('this.ui.hideLoadingScreen();'));
+    assert.ok(scenarioBlock.indexOf('this.ui.renderMap();') < scenarioBlock.indexOf('this.ui.hideLoadingScreen(isScenarioLoadLatest);'));
 
     const restoreStart = save.indexOf("this.game.ui.updateLoadingProgress(95, '地図を読み込んでいます')");
     const restoreEnd = save.indexOf("window.AudioManager.playBGM", restoreStart);
@@ -8619,7 +8619,7 @@ test('PCの地図はCSS下地へ一元化し、スマホの縮小imgと画面座
 
 test('最終coverは背景復旧後の2フレームまで維持し、先行する古いcloseを通さない', async () => {
     const source = read('js/ui.js');
-    const helper = source.slice(source.indexOf('waitForCoveredMapPaint() {'), source.indexOf('    hideLoadingScreen()'));
+    const helper = source.slice(source.indexOf('waitForCoveredMapPaint() {'), source.indexOf('    hideLoadingScreen('));
     assert.ok(helper.includes('requestAnimationFrame(() => requestAnimationFrame(resolve))'));
     assert.ok(helper.includes('if (waitForPaint) await this.waitForCoveredMapPaint()'));
     assert.ok(helper.includes('Number(tokens.get(coverEl) || 0) !== token'));
@@ -8630,7 +8630,7 @@ test('最終coverは背景復旧後の2フレームまで維持し、先行す�
         setTimeout, clearTimeout, document: { hidden: false, querySelectorAll: () => [] } });
     // 画面全体のconstructorは起動させず、対象メソッドだけソースから抽出して実行する。
     const functionStart = source.indexOf('    waitForCoveredMapPaint() {');
-    const functionEnd = source.indexOf('    hideLoadingScreen()', functionStart);
+    const functionEnd = source.indexOf('    hideLoadingScreen(', functionStart);
     const methods = source.slice(functionStart, functionEnd);
     vm.runInContext('class TestUI {' + methods + '} this.TestUI = TestUI;', ctx);
     const ui = new ctx.TestUI();
@@ -11504,7 +11504,7 @@ test('r904 断交後の人質・姫の非同期後処理はPromiseで引継ぎ�
 test('背景復帰を伴う全画面UIはcoverをpaintまで保持し再表示で旧closeを無効化する', () => {
     const ui = read('js/ui.js');
     const helperStart = ui.indexOf('closeCoveredViewAfterRecovery(coverEl, options = {})');
-    const helperEnd = ui.indexOf('\n    hideLoadingScreen()', helperStart);
+    const helperEnd = ui.indexOf('\n    hideLoadingScreen(', helperStart);
     const helper = ui.slice(helperStart, helperEnd);
     assert.ok(helperStart >= 0);
     assert.ok(helper.includes('options.waitForPaint === true'), '背景復帰を別窓口で開始済みの子modalも明示的にpaint待ちできる');
@@ -23839,8 +23839,8 @@ test('r490 タイトル・シナリオ・セーブ復元はレイアウト確定
     const game = read('js/game.js');
     const save = read('js/save_manager.js');
     assert.ok(ui.includes('await this.hideLoadingScreen();'), 'タイトル解放も共通待機');
-    assert.ok(game.includes('await this.ui.hideLoadingScreen();'), 'シナリオ解放も共通待機');
-    assert.ok(save.includes('await this.game.ui.hideLoadingScreen();'), 'セーブ復元も共通待機');
+    assert.ok(game.includes('await this.ui.hideLoadingScreen(isScenarioLoadLatest);'), 'シナリオ解放も共通待機');
+    assert.ok(save.includes('await this.game.ui.hideLoadingScreen(isRestoreFlowLatest);'), 'セーブ復元も共通待機');
     assert.ok(ui.includes('new MutationObserver(records =>'), '今後増える子要素の変化も監視');
     assert.ok(ui.includes('document.fonts.ready'), '文字幅が確定してから画面を出す');
     assert.ok(ui.includes("root.querySelectorAll('img[src]')"), '追加された可視画像も共通監視する');
@@ -38710,7 +38710,7 @@ test('謀反結果など終端メッセージは背景の2フレーム描画後�
     const startHandoff = source.indexOf('    beginVisualHandoff(closeFn) {');
     const endHandoff = source.indexOf('    _renderPlainMessage(', startHandoff);
     const startCover = source.indexOf('    waitForCoveredMapPaint() {');
-    const endCover = source.indexOf('    hideLoadingScreen()', startCover);
+    const endCover = source.indexOf('    hideLoadingScreen(', startCover);
     const startDialog = source.indexOf('    async processDialogQueue() {');
     const endDialog = source.indexOf('    getStatusBarHTML(', startDialog);
     assert.ok(startHandoff >= 0 && startCover >= 0 && startDialog >= 0);
@@ -38787,7 +38787,7 @@ test('A-041 顔画像decode中に古い閉鎖処理が会話を消さない', as
     const startHandoff = source.indexOf('    beginVisualHandoff(closeFn) {');
     const endHandoff = source.indexOf('    _renderPlainMessage(', startHandoff);
     const startCover = source.indexOf('    waitForCoveredMapPaint() {');
-    const endCover = source.indexOf('    hideLoadingScreen()', startCover);
+    const endCover = source.indexOf('    hideLoadingScreen(', startCover);
     const startDialog = source.indexOf('    showDialog(msg, isConfirm, onOk, onCancel = null, customOpts = null) {');
     const endDialog = source.indexOf('    getStatusBarHTML(', startDialog);
     assert.ok(startHandoff >= 0 && startCover >= 0 && startDialog >= 0);
@@ -47662,7 +47662,7 @@ test('r925 強制タイトル復帰で面談と国主評定の一時状態・旧
 test('r920 背景復旧中に次画面が公開されたら旧coverを一回だけ終え、重複フレームを残さない', async () => {
     const source = read('js/ui.js');
     const start = source.indexOf('    waitForCoveredMapPaint() {');
-    const end = source.indexOf('    hideLoadingScreen()', start);
+    const end = source.indexOf('    hideLoadingScreen(', start);
     const frames = [];
     const ctx = createContext({ requestAnimationFrame(fn) { frames.push(fn); return frames.length; } });
     vm.runInContext('class TestUI {' + source.slice(start, end) + '} this.TestUI=TestUI;', ctx);
@@ -47690,7 +47690,7 @@ test('r920 背景復旧中に次画面が公開されたら旧coverを一回だ�
 test('r920 同じDOMの再公開と強制世代失効では旧終了後処理を走らせない', async () => {
     const source=read('js/ui.js');
     const start=source.indexOf('    waitForCoveredMapPaint() {');
-    const end=source.indexOf('    hideLoadingScreen()', start);
+    const end=source.indexOf('    hideLoadingScreen(', start);
     const frames=[];
     const ctx=createContext({ requestAnimationFrame(fn) { frames.push(fn); return frames.length; } });
     vm.runInContext('class TestUI {' + source.slice(start,end) + '} this.TestUI=TestUI;',ctx);
@@ -55646,6 +55646,38 @@ test('r1277 Canvas資源喪失時は成功hashを残さず、雪の失敗と解�
             c.events.contextrestored();assert.ok(ui[key],label);
         }
     }
+});
+
+// 実際の別タブ開始ではstorage通知より先に共有キーが変わり得る。
+test('ロード幕の公開直前に操作権を再照合し、旧タブの画面を公開しない', async () => {
+    const source = read('js/ui.js');
+    const start = source.indexOf('    showLoadingScreen(');
+    const end = source.indexOf('    // タイトル画面の「続きから／ロード」', start);
+    const frames = [];
+    const cover = {classList: new FakeClassList(['hidden']), contains: target => target === cover};
+    const root = {querySelectorAll: () => []};
+    const ctx = createContext({document: {getElementById: () => root, body: root},
+        requestAnimationFrame: fn => {frames.push(fn);}, setTimeout});
+    loadScript(ctx, 'js/tab_session.js');
+    const storage = new Map();
+    const host = id => ({crypto:{randomUUID:()=>id},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},addEventListener(){}});
+    const a = new ctx.TabSessionCoordinator(host('a')), b = new ctx.TabSessionCoordinator(host('b'));
+    vm.runInContext(`class TestLoadingUI {${source.slice(start,end)}} this.TestLoadingUI=TestLoadingUI;`,ctx);
+    const ui=new ctx.TestLoadingUI(); ui.globalLoadingScreen=cover; ui.updateLoadingProgress=()=>{};
+    const tick = async () => {await new Promise(resolve=>setImmediate(resolve)); if(frames.length) frames.shift()(0); await new Promise(resolve=>setImmediate(resolve));};
+    assert.ok(a.claim()); ui.showLoadingScreen();
+    let done=ui.hideLoadingScreen(()=>a.isOwner());
+    for(let i=0;i<8;i++) await tick();
+    assert.strictEqual(await done,true); assert.ok(cover.classList.contains('hidden'));
+    ui.showLoadingScreen(); let release; ui.trackLoadingTask(new Promise(resolve=>{release=resolve;}));
+    done=ui.hideLoadingScreen(()=>a.isOwner()); await tick();
+    assert.ok(b.claim()); assert.strictEqual(a.isOwner(),false); // 通知はまだ配送されていない
+    release(); for(let i=0;i<8;i++) await tick();
+    assert.strictEqual(await done,false); assert.ok(!cover.classList.contains('hidden'));
+    // 失効したタブのタイトル復帰は所有権なしでも公開する。
+    ui.showLoadingScreen(); done=ui.hideLoadingScreen();
+    for(let i=0;i<8;i++) await tick();
+    assert.strictEqual(await done,true); assert.ok(cover.classList.contains('hidden'));
 });
 
 Promise.all(pendingTests).then(() => {

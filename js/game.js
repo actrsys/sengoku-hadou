@@ -589,7 +589,7 @@ class GameManager {
             if (this.ui) this.ui.updateLoadingProgress(100, '準備完了');
             if (this.ui && typeof this.ui.waitForNextPaint === 'function') await this.ui.waitForNextPaint();
             if (!isScenarioLoadLatest()) return;
-            if (this.ui) await this.ui.hideLoadingScreen();
+            if (this.ui) await this.ui.hideLoadingScreen(isScenarioLoadLatest);
             if (!isScenarioLoadLatest()) return;
 
             // タイトル観戦も通常プレイと同じ平時BGMへ。ロード完了・世代確認後だけ
@@ -614,7 +614,7 @@ class GameManager {
             // 読込失敗時も通常のシナリオ開始・セーブ復元と同じく、
             // 共通ロード幕の解除が完了してから結果を案内する。
             // 待機中にタイトル復帰や別の開始が起きた場合、旧エラーは表示しない。
-            if (this.ui) await this.ui.hideLoadingScreen();
+            if (this.ui) await this.ui.hideLoadingScreen(isScenarioLoadLatest);
             if (!isScenarioLoadLatest()) return;
             console.error(e);
             if (this.ui) {

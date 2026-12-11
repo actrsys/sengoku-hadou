@@ -2334,7 +2334,10 @@ class UIManager {
         return task;
     }
 
-    hideLoadingScreen() {
+    hideLoadingScreen(isCurrent = () => true) {
+        // 本編公開の呼出元はターン世代とタブ操作権の現行判定を渡す。
+        // タイトル復帰・初回起動は操作権を必要としない。
+        if (!isCurrent()) return Promise.resolve(false);
         const cover = this.globalLoadingScreen;
         if (!cover || cover.classList.contains('hidden')) return Promise.resolve(false);
         if (this._loadingDismissPromise) return this._loadingDismissPromise;
@@ -2342,7 +2345,7 @@ class UIManager {
         const task = (async () => {
             // 呼び出し元の単発rAFや固定時間待機に頼らず、各画面の共通幕を保持する。
             const ready = await this._waitForLoadingPresentation(generation);
-            if (!ready || generation !== Number(this._loadingGeneration || 0)) return false;
+            if (!ready || generation !== Number(this._loadingGeneration || 0) || !isCurrent()) return false;
             cover.classList.add('hidden');
             return true;
         })();

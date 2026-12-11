@@ -546,7 +546,7 @@ class SaveManager {
     async _showLoadAbortDialog(requestFlow, message) {
         const ui = this.game.ui;
         if (!ui || !requestFlow || !requestFlow.isLatest()) return;
-        await ui.hideLoadingScreen();
+        await ui.hideLoadingScreen(requestFlow.isLatest);
         if (!requestFlow.isLatest()) return;
         ui.showDialog(message, false);
     }
@@ -556,10 +556,12 @@ class SaveManager {
         const recoveryGeneration = turnManager && typeof turnManager.captureTurnFlowGeneration === 'function'
             ? turnManager.captureTurnFlowGeneration()
             : null;
-        const isRecoveryLatest = () => recoveryGeneration === null
+        const isRecoveryLatest = () => (recoveryGeneration === null
             || (turnManager
                 && typeof turnManager.isTurnFlowGenerationLatest === 'function'
-                && turnManager.isTurnFlowGenerationLatest(recoveryGeneration));
+                && turnManager.isTurnFlowGenerationLatest(recoveryGeneration)))
+            && (!this.game.tabSession || this.game.tabSession.isOwner());
+        if (!isRecoveryLatest()) return;
         this.game.isRestoringSave = false;
         this.game.isProcessingAI = false;
         this.game.isWatchMode = false;
@@ -574,7 +576,7 @@ class SaveManager {
         if (this.game.warManager && this.game.warManager.state) this.game.warManager.state.active = false;
         if (this.game.ui) {
             if (typeof this.game.ui.resetMapViewState === 'function') this.game.ui.resetMapViewState();
-            await this.game.ui.hideLoadingScreen();
+            await this.game.ui.hideLoadingScreen(isRecoveryLatest);
             if (!isRecoveryLatest()) return;
             if (typeof this.game.ui.forceResetModals === 'function') this.game.ui.forceResetModals();
 
@@ -935,7 +937,7 @@ class SaveManager {
         }
 
         // ★追加：画面の準備が整ったので、ここでロード画面を隠します
-        if (this.game.ui) await this.game.ui.hideLoadingScreen();
+        if (this.game.ui) await this.game.ui.hideLoadingScreen(isRestoreFlowLatest);
         if (!isRestoreFlowLatest()) return false;
 
         await this.game.ui.showCutin(`ロード完了: ${this.game.year}年 ${this.game.month}月`);

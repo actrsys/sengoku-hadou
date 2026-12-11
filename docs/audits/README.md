@@ -1,3 +1,4 @@
+- [r1281 ロード幕公開時の操作権照合（UI-1281-01）](./r1281_loading_tab_ownership_2026-12-11.md)
 - [r1280 CSS背景画像の重複待機削減（PERF-1280-01）](./r1280_loading_css_wait_dedup_2026-12-11.md)
 - [r1279 地図下地画像の再試行・差替寿命（UI-1279-01/02）](./r1279_map_base_image_retry_lifetime_2026-12-11.md)
 
