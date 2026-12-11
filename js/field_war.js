@@ -83,7 +83,7 @@ class FieldWarManager {
 
     // タイトル復帰・新規開始・ロードは戦闘より強い寿命境界。
     // 終了演出やAI待機の旧callbackを完走させず、固定野戦DOMの表示資源だけ解放する。
-    abortForScenarioTransition() {
+    abortForScenarioTransition(options = {}) {
         this._beginFieldWarLifecycle();
         this.active = false;
         this.state = 'IDLE';
@@ -92,7 +92,9 @@ class FieldWarManager {
         if (typeof this.releaseFieldWarVisualResources === 'function') {
             this.releaseFieldWarVisualResources();
         }
-        if (this.game && this.game.ui && typeof this.game.ui.resumeMainMapAfterBattle === 'function') {
+        // タイトル復帰では直後のforceResetModalsが地図の休止状態を破棄する。
+        // 破棄予定のCanvasをここで復旧させない。
+        if (options.skipBackgroundRecovery !== true && this.game && this.game.ui && typeof this.game.ui.resumeMainMapAfterBattle === 'function') {
             this.game.ui.resumeMainMapAfterBattle('field-war');
         }
         this.onComplete = null;

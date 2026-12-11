@@ -54,6 +54,67 @@ Object.assign(UIManager.prototype, {
         }, 350);
     },
 
+    // 非表示中はscroll寸法・座標が0になるため、背景停止前の論理中心を保持する。
+    _rememberMapResizeCenterBeforePause(willHide = false) {
+        if (!this.hasInitializedMap || !this.mapEl) return;
+        const sc = document.getElementById('map-scroll-container');
+        if (!sc || !sc.clientWidth || !sc.clientHeight) return;
+        const center = this._mapResizePending || this._getMapResizeCenter(sc);
+        this._mapPausedResizeCenter = { x: center.x, y: center.y, hidden: willHide };
+    },
+
+    _getMapResizeCenter(sc) {
+        return {
+            x: (sc.scrollLeft + sc.clientWidth / 2 - parseFloat(this.mapEl.style.left || 0)) / this.mapScale,
+            y: (sc.scrollTop + sc.clientHeight / 2 - parseFloat(this.mapEl.style.top || 0)) / this.mapScale
+        };
+    },
+
+    // 一連のサイズ変更では最初の論理中心を保存し、最後の通知から200ms後に補正する。
+    // 非表示中の補正は復帰まで保留し、0寸法へのscroll書き戻しは行わない。
+    _scheduleMapResize() {
+        if (!this.hasInitializedMap || !this.game || (this.game.phase !== 'game' && this.game.phase !== 'daimyo_select')) return;
+        const sc = document.getElementById('map-scroll-container');
+        if (!sc) return;
+        const hidden = !sc.clientWidth || !sc.clientHeight;
+        let pending = this._mapResizePending;
+        if (pending) {
+            clearTimeout(pending.timer);
+        } else {
+            const paused = this._mapPausedResizeCenter;
+            const center = (hidden || paused?.hidden) ? paused : this._getMapResizeCenter(sc);
+            if (!center) return;
+            pending = { x: center.x, y: center.y };
+            this._mapResizePending = pending;
+        }
+        if (hidden || pending.deferred || this._mapPausedResizeCenter?.hidden) {
+            pending.timer = null;
+            pending.deferred = true;
+            return;
+        }
+        pending.timer = setTimeout(() => this._applyPendingMapResize(), 200);
+    },
+
+    _applyPendingMapResize() {
+        const pending = this._mapResizePending;
+        if (!pending) return;
+        const sc = document.getElementById('map-scroll-container');
+        if (!sc || !sc.clientWidth || !sc.clientHeight) {
+            pending.timer = null;
+            pending.deferred = true;
+            return;
+        }
+        this._mapResizePending = null;
+        this.fitMapToScreen();
+        sc.scrollLeft = pending.x * this.mapScale + parseFloat(this.mapEl.style.left || 0) - sc.clientWidth / 2;
+        sc.scrollTop = pending.y * this.mapScale + parseFloat(this.mapEl.style.top || 0) - sc.clientHeight / 2;
+    },
+
+    _resumeDeferredMapResize() {
+        this._mapPausedResizeCenter = null;
+        if (this._mapResizePending?.deferred) this._applyPendingMapResize();
+    },
+
     // タイトル復帰・新規開始・ロードで前のカメラ状態を持ち越さないための正本。
     // initialZoomLevel は 0=最小、1=標準、2=最大。通常は標準、タイトルからの観戦だけ0を指定する。
     resetMapViewState(options = {}) {
@@ -63,6 +124,11 @@ Object.assign(UIManager.prototype, {
         if (typeof this._endMapZoomDiagnostic === 'function') this._endMapZoomDiagnostic();
         this._stopMapInertia();
         this._cancelPendingMapDragMove();
+        if (this._mapResizePending) {
+            clearTimeout(this._mapResizePending.timer);
+            this._mapResizePending = null;
+        }
+        this._mapPausedResizeCenter = null;
         this.isMouseDown = false;
         this.isDraggingMap = false;
         if (this._mapDragReleaseTimer) {
@@ -713,7 +779,7 @@ Object.assign(UIManager.prototype, {
     },
 
     recoverMobileMapResources() {
-        if (document.body.classList.contains('is-pc')) return;
+        // 休止開始時の端末モードと復帰時のモードは異なり得る。旧ガードは常に解除する。
         document.body.classList.remove('mobile-memory-guard');
         // 継続Canvasの復旧自体は端末共通のrecoverPersistentMapPresentationへ集約する。
         // ここではスマホ固有の一時資源ガードだけを解除する。

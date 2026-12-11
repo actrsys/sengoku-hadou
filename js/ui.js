@@ -393,46 +393,9 @@ class UIManager {
             }
         }, true);
         
-        let resizeTimer = null;
-        let savedLogicalX = null;
-        let savedLogicalY = null;
-
         window.addEventListener('game-layout-mode-change', () => this.handleLayoutModeChange());
+        window.addEventListener('resize', () => this._scheduleMapResize());
 
-        window.addEventListener('resize', () => {
-            if (this.hasInitializedMap && this.game && (this.game.phase === 'game' || this.game.phase === 'daimyo_select')) {
-                const sc = document.getElementById('map-scroll-container');
-                if (!sc) return;
-
-                // サイズ変更が始まった瞬間に、今の中心の場所を箱にしまいます
-                if (savedLogicalX === null && savedLogicalY === null) {
-                    const currentLeft = parseFloat(this.mapEl.style.left || 0);
-                    const currentTop = parseFloat(this.mapEl.style.top || 0);
-                    savedLogicalX = (sc.scrollLeft + sc.clientWidth / 2 - currentLeft) / this.mapScale;
-                    savedLogicalY = (sc.scrollTop + sc.clientHeight / 2 - currentTop) / this.mapScale;
-                }
-
-                if (resizeTimer) clearTimeout(resizeTimer);
-                
-                resizeTimer = setTimeout(() => {
-                    this.fitMapToScreen();
-                    
-                    const newLeft = parseFloat(this.mapEl.style.left || 0);
-                    const newTop = parseFloat(this.mapEl.style.top || 0);
-                    
-                    // 最初に覚えておいた場所を中心にするようにスクロールします
-                    if (savedLogicalX !== null && savedLogicalY !== null) {
-                        sc.scrollLeft = (savedLogicalX * this.mapScale + newLeft) - sc.clientWidth / 2;
-                        sc.scrollTop = (savedLogicalY * this.mapScale + newTop) - sc.clientHeight / 2;
-                    }
-                    
-                    // 次のサイズ変更のために、覚えた場所を綺麗に空っぽにしておきます
-                    savedLogicalX = null;
-                    savedLogicalY = null;
-                }, 200); 
-            }
-        });
-        
         // ★ここから追加：ウィンドウ付属のボタンを外に出す改修
         const modals = document.querySelectorAll('.modal');
         modals.forEach(modal => {
@@ -519,6 +482,7 @@ class UIManager {
             // PCでは通常地図を保持しても余裕がある。スマホだけ巨大レイヤーを
             // compositor の対象から外し、戦闘画面へGPU/メモリを譲る。
             if (!isPC && scroll) {
+                if (typeof this._rememberMapResizeCenterBeforePause === 'function') this._rememberMapResizeCenterBeforePause(true);
                 // display:noneをまたぐとWebViewが巨大Canvasの一部だけを復元しない場合がある。
                 // 復帰時はhash一致を信用せず、静的な勢力色レイヤーを一度正規描画し直す。
                 this._mapPresentationNeedsFullRecovery = true;
@@ -554,6 +518,9 @@ class UIManager {
         // 古いスマホではDOM/Canvas探索とスタイル再評価だけが余計な負荷になります。
         if (this.isBackgroundPaused) return;
 
+        if (typeof this._rememberMapResizeCenterBeforePause === 'function') {
+            this._rememberMapResizeCenterBeforePause(!document.body.classList.contains('is-pc') && !!window.__mobileLowMemoryMode);
+        }
         this.isBackgroundPaused = true;
         // 低メモリ端末ではbackground-paused中にCSSで地図全体をdisplay:noneにする。
         // その復帰は通常の「同じhashなら描かない」経路では不十分なので、全復旧を予約する。
@@ -590,6 +557,7 @@ class UIManager {
         const refreshControlLayout = this._controlPanelLayoutRefreshPending === true;
         this._controlPanelLayoutRefreshPending = false;
         document.body.classList.remove('background-paused');
+        if (typeof this._resumeDeferredMapResize === 'function') this._resumeDeferredMapResize();
         // モーダル中に縦横回転した場合、背面Canvasは復帰時に1回だけ同期する。
         if (this._mapLayoutRefreshPending && typeof this.syncMapLayoutResources === 'function') {
             this.syncMapLayoutResources();
@@ -2508,13 +2476,12 @@ class UIManager {
         }
 
         // タイトル復帰時は直後に地図資源を破棄するため、重い背景Canvasを復元し直さない。
-        if (this.isBackgroundPaused) {
-            if (options.skipBackgroundRecovery === true) {
-                this.isBackgroundPaused = false;
-                document.body.classList.remove('background-paused');
-            } else {
-                this.resumeBackgroundUpdates();
-            }
+        if (options.skipBackgroundRecovery === true) {
+            this.isBackgroundPaused = false;
+            this._controlPanelLayoutRefreshPending = false;
+            document.body.classList.remove('background-paused', 'mobile-memory-guard');
+        } else if (this.isBackgroundPaused) {
+            this.resumeBackgroundUpdates();
         }
 
         const modals = document.querySelectorAll('.modal');
@@ -2922,10 +2889,10 @@ class UIManager {
         if (!isTitleFlowLatest()) return false;
 
         if (this.game && this.game.warManager && typeof this.game.warManager.abortForScenarioTransition === 'function') {
-            this.game.warManager.abortForScenarioTransition();
+            this.game.warManager.abortForScenarioTransition({ skipBackgroundRecovery: true });
         }
         if (this.game && this.game.fieldWarManager && typeof this.game.fieldWarManager.abortForScenarioTransition === 'function') {
-            this.game.fieldWarManager.abortForScenarioTransition();
+            this.game.fieldWarManager.abortForScenarioTransition({ skipBackgroundRecovery: true });
         }
         this.forceResetModals({ skipBackgroundRecovery: true });
         if (typeof this.resetMapViewState === 'function') this.resetMapViewState();

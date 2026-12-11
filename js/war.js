@@ -239,7 +239,7 @@ class WarManager {
         }, Math.max(0, Number(delay) || 0));
     }
 
-    abortForScenarioTransition() {
+    abortForScenarioTransition(options = {}) {
         if (typeof this._invalidatePrisonerPhase === 'function') this._invalidatePrisonerPhase();
         this._resolveWarCloseWaiters(null, false);
         this._warGeneration = Number(this._warGeneration || 0) + 1;
@@ -251,7 +251,9 @@ class WarManager {
         this.pendingKills = [];
         const warModal = this.game && this.game.ui ? this.game.ui.warModal : document.getElementById('war-modal');
         if (warModal) warModal.classList.add('hidden');
-        if (this.game && this.game.ui && typeof this.game.ui.resumeMainMapAfterBattle === 'function') {
+        // タイトル復帰では直後のforceResetModalsが地図の休止状態を破棄する。
+        // 破棄予定のCanvasをここで復旧させない。
+        if (options.skipBackgroundRecovery !== true && this.game && this.game.ui && typeof this.game.ui.resumeMainMapAfterBattle === 'function') {
             this.game.ui.resumeMainMapAfterBattle('siege-war');
         }
     }

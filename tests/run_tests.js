@@ -17153,7 +17153,7 @@ test('野戦の遅延callbackとawait継続は戦闘世代をまたいで次の�
     assert.ok(field.includes('const fieldWarGeneration = this._beginFieldWarLifecycle();'));
     assert.ok(field.includes("if (!this._isFieldWarLifecycleCurrent(fieldWarGeneration, false)) return;"));
     assert.ok(field.includes("if (!this._isFieldWarLifecycleCurrent(fieldWarGeneration)) return;"));
-    assert.ok(field.includes('abortForScenarioTransition()'));
+    assert.ok(field.includes('abortForScenarioTransition(options = {})'));
     assert.ok(field.includes('nextPhaseTurn() {\n        if (!this.active) return;'));
     assert.ok(field.includes('this._scheduleFieldWarCallback(() => this.processAITurn(), 600);'));
     assert.ok(field.includes('this._scheduleFieldWarCallback(() => this.nextPhaseTurn(), 300);'));
@@ -17163,7 +17163,7 @@ test('野戦の遅延callbackとawait継続は戦闘世代をまたいで次の�
     const ui = read('js/ui.js');
     const save = read('js/save_manager.js');
     assert.ok(game.includes('this.fieldWarManager.abortForScenarioTransition();'), '新規開始で旧野戦寿命を終了する');
-    assert.ok(ui.includes('this.game.fieldWarManager.abortForScenarioTransition();'), 'タイトル復帰で旧野戦寿命を終了する');
+    assert.ok(ui.includes('this.game.fieldWarManager.abortForScenarioTransition({ skipBackgroundRecovery: true });'), 'タイトル復帰で旧野戦寿命を終了し、破棄予定の地図を復旧しない');
     assert.ok(save.includes('this.game.fieldWarManager.abortForScenarioTransition();'), 'ロードで旧野戦寿命を終了する');
 });
 
@@ -17464,7 +17464,7 @@ test('攻城戦の進行timerは戦争世代をまたいで次の戦争や次タ
     const effort = read('js/war_effort.js');
     assert.ok(war.includes('this._warGeneration = 0;'));
     assert.ok(war.includes('_scheduleWarCallback(callback, delay = 0, requireActive = true, onInvalid = null)'));
-    assert.ok(war.includes('abortForScenarioTransition()'));
+    assert.ok(war.includes('abortForScenarioTransition(options = {})'));
     assert.ok(war.includes('this._scheduleWarCallback(() => this.execWarAI(), 800);'));
     assert.ok(war.includes('this._scheduleWarCallback(() => this.resolveWarAction(action.type, action.extraVal), 0);'));
     assert.ok(war.includes('this._scheduleWarCallback(() => { this.resolveAutoWar(); }, 100);'));
@@ -55002,6 +55002,163 @@ test('攻城戦の固定作戦欄はcover閉鎖・再公開時に旧操作参照
     dirty(); await view.setWarModalVisible(true); clean();
     dirty(); view.closeCoveredViewAfterRecovery = undefined;
     await view.setWarModalVisible(false); clean();
+});
+
+test('r1265 戦闘中のタイトル復帰は旧地図を再描画せず休止状態を解放する', async () => {
+    for (const pc of [true, false]) {
+        for (const owners of [['field-war'], ['siege-war'], ['field-war','siege-war']]) {
+            const body = new FakeClassList(pc ? ['is-pc'] : []);
+            const scroll = fakeElement('map-scroll-container'); scroll.style.display = 'flex';
+            const fieldModal = fakeElement('field-war-modal'), siegeModal = fakeElement('war-modal');
+            const elements = {'map-scroll-container': scroll, 'field-war-modal': fieldModal, 'war-modal': siegeModal};
+            const ctx = createContext({document: {body: {classList:body}, getElementById: id => elements[id] || null, querySelectorAll: s => s === '.modal' ? [fieldModal,siegeModal] : []}, clearInterval(){}});
+            for (const file of ['js/ui.js','js/war.js','js/field_war.js']) loadScript(ctx,file);
+            const ui = Object.create(vm.runInContext('UIManager',ctx).prototype);
+            const game = {phase:'game',ui,turnManager:{abortForScenarioTransition(){},captureTurnFlowGeneration(){return 1;},isTurnFlowGenerationLatest(){return true;}},getCurrentTurnCastle:()=>null};
+            const field = Object.create(vm.runInContext('FieldWarManager',ctx).prototype);
+            Object.assign(field,{game,modal:fieldModal,active:true,releaseFieldWarVisualResources(){},onComplete(){throw Error('old callback');}});
+            const war = new (vm.runInContext('WarManager',ctx))(game); war.state.active=true;
+            Object.assign(game,{warManager:war,fieldWarManager:field});
+            let recovery=0, scheduled=0, discarded=0;
+            Object.assign(ui,{game,warModal:siegeModal,_battleSuspendOwners:new Set(),
+                releaseMobileTransientMapResources(){if(!pc)body.add('mobile-memory-guard');},
+                recoverMobileMapResources(){body.remove('mobile-memory-guard');},
+                recoverPersistentMapPresentation(){recovery++;},_schedulePersistentMapPresentationRecovery(){scheduled++;},
+                _clearModalHandoffBackdrop(){},_cancelDialogHandoffClose(){},releaseInterceptConfirmActions(){},
+                clearCommandMenu(){},hideAIWarThinking(){},showLoadingScreen(){},updateLoadingProgress(){},
+                waitForNextPaint:async()=>{},hideLoadingScreen:async()=>true,checkSaveDataForTitle:async()=>{},showTitleSurface(){},
+                resetMapViewState(){discarded++;},_releaseWarDamagePresentation(){}});
+            for(const owner of owners) ui.suspendMainMapForBattle(owner);
+            assert.strictEqual(ui.isBackgroundPaused,true);
+            assert.strictEqual(scroll.style.display,pc?'flex':'none');
+            // 回転中に予約された背面操作パネル更新も次ゲームへ持ち越さない。
+            ui._controlPanelLayoutRefreshPending=true;
+            ui._syncControlPanelForLayoutMode=()=>{};
+            assert.strictEqual(await ui.returnToTitle(),true);
+            assert.strictEqual(recovery,0,`${pc}/${owners}: 破棄する地図を復旧しない`);
+            assert.strictEqual(scheduled,0);
+            assert.strictEqual(discarded,1);
+            assert.strictEqual(ui.isBackgroundPaused,false);
+            assert.strictEqual(ui._controlPanelLayoutRefreshPending,false);
+            assert.strictEqual(ui._battleSuspendState,null);
+            assert.strictEqual(ui._battleSuspendOwners.size,0);
+            assert.strictEqual(scroll.style.display,'flex');
+            for(const name of ['background-paused','battle-lightweight-mode','mobile-memory-guard']) assert.ok(!body.contains(name),name);
+            assert.ok(fieldModal.classList.contains('hidden')&&siegeModal.classList.contains('hidden'));
+            assert.strictEqual(field.onComplete,null);
+            // 同じ共通窓口の通常終了は最後の所有者だけが復旧する。
+            game.phase='game';
+            for(const owner of owners) ui.suspendMainMapForBattle(owner);
+            for (let i=0;i<owners.length;i++) {
+                ui.resumeMainMapAfterBattle(owners[i]);
+                assert.strictEqual(recovery,i===owners.length-1?1:0);
+            }
+            assert.strictEqual(scheduled,1);
+            assert.strictEqual(scroll.style.display,'flex');
+            assert.strictEqual(ui.isBackgroundPaused,false);
+        }
+    }
+});
+
+test('r1266 戦闘中の端末切替後も背景復帰時に旧スマホメモリガードを解除する', () => {
+    for (const [startPc, endPc] of [[false,true],[false,false],[true,false],[true,true]]) {
+        for (const owners of [['field-war'],['siege-war'],['field-war','siege-war']]) {
+            const body = new FakeClassList(startPc ? ['is-pc'] : []);
+            const scroll = fakeElement('map-scroll-container'); scroll.style.display = 'flex';
+            const ctx = createContext({document:{body:{classList:body},getElementById:id=>id==='map-scroll-container'?scroll:null},window:{}});
+            loadScript(ctx,'js/ui.js'); loadScript(ctx,'js/ui_map.js');
+            const ui = Object.create(vm.runInContext('UIManager',ctx).prototype);
+            let renders=0, panels=0, recovery=0;
+            const castle={ownerClan:1};
+            Object.assign(ui,{game:{phase:'game',playerClanId:1,getCurrentTurnCastle:()=>castle},currentCastle:castle,
+                hasInitializedMap:true,mapEl:{},_battleSuspendOwners:new Set(),renderMap(){renders++;},
+                updateCustomScrollbars(){},updatePanelHeader(){},renderCommandMenu(){panels++;},updateInfoPanel(){},
+                updateCastleGlows(){},updateClanColors(){},updateSnowOverlay(){},updateKeepHighlight(){},refreshCastlePresentations(){},
+                recoverPersistentMapPresentation(){recovery++;},_schedulePersistentMapPresentationRecovery(){}});
+            for(const owner of owners) ui.suspendMainMapForBattle(owner);
+            assert.strictEqual(body.contains('mobile-memory-guard'),!startPc);
+            if(endPc) body.add('is-pc'); else body.remove('is-pc');
+            ui.handleLayoutModeChange();
+            assert.strictEqual(renders,0); assert.strictEqual(panels,0);
+            for(let i=0;i<owners.length;i++) {
+                ui.resumeMainMapAfterBattle(owners[i]);
+                assert.strictEqual(recovery,i===owners.length-1?1:0);
+            }
+            assert.strictEqual(body.contains('mobile-memory-guard'),false);
+            assert.strictEqual(ui.isBackgroundPaused,false);
+            assert.strictEqual(scroll.style.display,'flex');
+            assert.strictEqual(renders,1); assert.strictEqual(panels,1);
+            assert.strictEqual(ui._mapLayoutRefreshPending,false);
+            assert.strictEqual(ui._controlPanelLayoutRefreshPending,false);
+        }
+    }
+});
+
+test('r1267 地図リサイズは旧シナリオの中心座標とタイマーを破棄し通常の連続リサイズを維持する', () => {
+    for (const pc of [true, false]) {
+        for (const phase of ['game', 'daimyo_select']) {
+            const sc = {style:{},clientWidth:600,clientHeight:400,scrollLeft:0,scrollTop:0};
+            const timers = new Map(); let id = 0;
+            const ctx = createContext({UIManager:class {}, document:{
+                body:{classList:{contains: name => pc && name === 'is-pc'}},
+                getElementById: name => ['map-wrapper','map-scroll-container'].includes(name) ? sc : null
+            }, setTimeout(fn,ms){assert.strictEqual(ms,200);timers.set(++id,fn);return id;},
+            clearTimeout(t){timers.delete(t);},cancelAnimationFrame(){}});
+            loadScript(ctx,'js/ui_map.js');
+            const ui = new ctx.UIManager(); Object.assign(ui,{game:{phase,mapWidth:3140,mapHeight:2440},mapEl:{style:{}},_setMapSpacerSize(){},abortMapEffectsForScenarioTransition(){}});
+            const fit = ui.fitMapToScreen.bind(ui);let fits=0;ui.fitMapToScreen=()=>{fits++;fit();};
+            const center = () => [(sc.scrollLeft+sc.clientWidth/2-parseFloat(ui.mapEl.style.left))/ui.mapScale,(sc.scrollTop+sc.clientHeight/2-parseFloat(ui.mapEl.style.top))/ui.mapScale];
+            const setCenter = (x,y) => {sc.scrollLeft=x*ui.mapScale+parseFloat(ui.mapEl.style.left)-sc.clientWidth/2;sc.scrollTop=y*ui.mapScale+parseFloat(ui.mapEl.style.top)-sc.clientHeight/2;};
+            const flush = () => {const work=[...timers.values()];timers.clear();work.forEach(fn=>fn());};
+            const same = (a,b) => a.forEach((v,i)=>assert.ok(Math.abs(v-b[i])<1e-8));
+            ui.resetMapViewState();ui.fitMapToScreen();ui.hasInitializedMap=true;setCenter(1700,1200);
+            ui._scheduleMapResize();sc.clientWidth=700;ui._scheduleMapResize();sc.clientHeight=500;ui._scheduleMapResize();
+            assert.strictEqual(timers.size,1);flush();same(center(),[1700,1200]);assert.strictEqual(fits,2);assert.strictEqual(ui._mapResizePending,null);
+            ui._scheduleMapResize();ui.resetMapViewState({initialZoomLevel:0});
+            assert.strictEqual(timers.size,0);assert.strictEqual(ui._mapResizePending,null);assert.strictEqual(sc.scrollLeft,0);assert.strictEqual(sc.scrollTop,0);
+            flush();assert.strictEqual(fits,2);assert.strictEqual(ui.zoomLevel,undefined);
+            ui.fitMapToScreen();ui.hasInitializedMap=true;assert.strictEqual(ui.zoomLevel,0);setCenter(1000,800);
+            ui._scheduleMapResize();sc.clientWidth=800;sc.clientHeight=550;flush();same(center(),[1000,800]);assert.strictEqual(fits,4);assert.strictEqual(ui.zoomLevel,0);
+            ui.game.phase='title';ui._scheduleMapResize();assert.strictEqual(timers.size,0);
+        }
+    }
+});
+
+test('r1268 非表示地図のresizeは停止前中心を復帰時に一度だけ補正し旧予約を破棄する', () => {
+    for (const kind of ['battle', 'modal', 'overlap', 'pending', 'no-resize', 'title', 'rotation']) {
+        const body = new FakeClassList(); const scroll = {style:{display:'flex'},scrollLeft:0,scrollTop:0};
+        let width=600,height=400, lowMem=kind==='modal';
+        Object.defineProperties(scroll,{clientWidth:{get:()=>scroll.style.display==='none'||(lowMem&&body.contains('background-paused')&&!body.contains('is-pc'))?0:width},clientHeight:{get:()=>scroll.clientWidth?height:0}});
+        const wrapper={get clientWidth(){return width;},get clientHeight(){return height;}};
+        const timers=new Map(); let id=0;
+        const ctx=createContext({document:{body:{classList:body},getElementById:n=>n==='map-scroll-container'?scroll:n==='map-wrapper'?wrapper:null},window:{__mobileLowMemoryMode:lowMem},setTimeout(fn){timers.set(++id,fn);return id;},clearTimeout(t){timers.delete(t);},cancelAnimationFrame(){}});
+        loadScript(ctx,'js/ui.js');loadScript(ctx,'js/ui_map.js');
+        const ui=Object.create(vm.runInContext('UIManager',ctx).prototype);
+        Object.assign(ui,{game:{phase:'game',mapWidth:3140,mapHeight:2440,getCurrentTurnCastle:()=>null},mapEl:{style:{}},_battleSuspendOwners:new Set(),_setMapSpacerSize(){},updateZoomButtons(){},abortMapEffectsForScenarioTransition(){}});
+        for(const n of ['releaseMobileTransientMapResources','recoverMobileMapResources','recoverPersistentMapPresentation','_schedulePersistentMapPresentationRecovery','refreshCastlePresentations','updateCastleGlows','updateClanColors','updateSnowOverlay','updateKeepHighlight','updateCustomScrollbars','renderMap'])ui[n]=()=>{};
+        ui.fitMapToScreen();ui.hasInitializedMap=true;
+        const center=()=>[(scroll.scrollLeft+scroll.clientWidth/2-parseFloat(ui.mapEl.style.left))/ui.mapScale,(scroll.scrollTop+scroll.clientHeight/2-parseFloat(ui.mapEl.style.top))/ui.mapScale];
+        scroll.scrollLeft=1700*ui.mapScale+parseFloat(ui.mapEl.style.left)-width/2;scroll.scrollTop=1200*ui.mapScale+parseFloat(ui.mapEl.style.top)-height/2;
+        const oldScale=ui.mapScale;const fit=ui.fitMapToScreen.bind(ui);let fits=0;ui.fitMapToScreen=()=>{fits++;fit();};
+        if(kind==='pending')ui._scheduleMapResize();
+        if(kind==='modal')ui.pauseBackgroundUpdates();else ui.suspendMainMapForBattle('field-war');
+        if(kind==='overlap')ui.suspendMainMapForBattle('siege-war');
+        assert.strictEqual(scroll.clientWidth,0);
+        if(kind!=='no-resize'){
+            width=750;height=500;ui._scheduleMapResize();ui._scheduleMapResize();
+            assert.strictEqual(timers.size,0);assert.strictEqual(fits,0);assert.strictEqual(ui.mapScale,oldScale);
+        }
+        if(kind==='rotation')body.add('is-pc');
+        if(kind==='title'){
+            ui.resetMapViewState();assert.strictEqual(ui._mapPausedResizeCenter,null);assert.strictEqual(ui._mapResizePending,null);assert.strictEqual(timers.size,0);continue;
+        }
+        if(kind==='modal')ui.resumeBackgroundUpdates();else ui.resumeMainMapAfterBattle('field-war');
+        if(kind==='overlap'){assert.strictEqual(fits,0);ui.resumeMainMapAfterBattle('siege-war');}
+        assert.strictEqual(fits,kind==='no-resize'?0:1,kind);
+        assert.strictEqual(ui._mapResizePending??null,null);assert.strictEqual(ui._mapPausedResizeCenter,null);
+        center().forEach((v,i)=>assert.ok(Math.abs(v-[1700,1200][i])<1e-8,`${kind}: center ${v}`));
+        assert.strictEqual(ui.zoomLevel,1);
+    }
 });
 
 Promise.all(pendingTests).then(() => {

@@ -1,3 +1,7 @@
+- [r1268 非表示地図のリサイズ復帰（UI-1268-01）](./r1268_hidden_map_resize_recovery_2026-12-11.md)
+- [r1267 地図リサイズ予約のシナリオ境界解放（UI-1267-01）](./r1267_map_resize_lifetime_2026-12-11.md)
+- [r1266 戦闘中の端末切替後のメモリガード解除（UI-1266-01）](./r1266_mobile_memory_guard_rotation_2026-12-11.md)
+- [r1265 戦闘中のタイトル復帰における不要な地図復旧撤去（PERF-1265-01）](./r1265_battle_title_map_recovery_2026-12-11.md)
 - [r1264 攻城戦の固定操作欄解放（WAR-1264-01）](./r1264_siege_control_release_2026-12-11.md)
 - [r1263 攻城戦の旧ダメージ演出解放（WAR-1263-01）](./r1263_siege_damage_presentation_cleanup_2026-12-11.md)
 - [r1262 野戦の操作待ち判定共通化・旧行動退避情報の解放（WAR-1262-01）](./r1262_field_input_phase_guard_2026-12-11.md)
