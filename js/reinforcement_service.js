@@ -155,13 +155,14 @@ class ReinforcementService {
         if (gold > 0) requesterCastle.gold -= gold;
     }
 
-    restoreCastleReinforcement(data) {
+    // 編成時には武将の行動済み状態を変更しないため、取消でも資源だけを戻す。
+    // 委任援軍の拒否時に限る既存の在庫上限適用は呼出元から指定する。
+    restoreCastleReinforcement(data, stockLimit = Infinity) {
         if (!data || !data.castle) return;
         const castle = data.castle;
-        castle.soldiers += Number(data.soldiers) || 0;
-        castle.rice += Number(data.rice) || 0;
-        castle.horses = (castle.horses || 0) + (Number(data.horses) || 0);
-        castle.guns = (castle.guns || 0) + (Number(data.guns) || 0);
+        for (const key of ['soldiers', 'rice', 'horses', 'guns']) {
+            castle[key] = Math.min(stockLimit, (castle[key] || 0) + (Number(data[key]) || 0));
+        }
     }
 
 }

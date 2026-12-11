@@ -2700,14 +2700,19 @@ class FieldWarManager {
         }
     }
 
-    // 野戦の非戦闘損耗は、援軍の戦闘損害を本隊から分離するためだけに記録する。
-    recordFieldNonCombatLoss(unit, loss) {
-        if (!unit.isReinforcement || loss <= 0) return;
+    // 非戦闘損耗は部隊別に把握し、援軍分は帰還時の帰属集計にも同期する。
+    // 回復時は負の差分を渡し、同じ窓口で両方の残存損耗を減らす。
+    adjustFieldNonCombatLoss(unit, delta) {
+        if (!delta) return;
+        const before = unit.fieldNonCombatLoss || 0;
+        const after = Math.max(0, before + delta);
+        unit.fieldNonCombatLoss = after;
+        if (!unit.isReinforcement) return;
         const key = unit.isAttacker
             ? (unit.isSelfReinforcement ? 'selfReinforcement' : 'reinforcement')
             : (unit.isSelfReinforcement ? 'defSelfReinforcement' : 'defReinforcement');
         const reinf = this.warState?.[key];
-        if (reinf) reinf.fieldNonCombatLoss = (reinf.fieldNonCombatLoss || 0) + loss;
+        if (reinf) reinf.fieldNonCombatLoss = (reinf.fieldNonCombatLoss || 0) + after - before;
     }
 
     // 手動・AI共通の大雪行軍減耗。表示の有無は従来の呼出側に従う。
@@ -2716,7 +2721,7 @@ class FieldWarManager {
         const lost = Math.floor(unit.soldiers * (unit.isAttacker ? 0.03 : 0.01));
         if (lost <= 0) return;
         const remaining = Math.max(1, unit.soldiers - lost);
-        this.recordFieldNonCombatLoss(unit, unit.soldiers - remaining);
+        this.adjustFieldNonCombatLoss(unit, unit.soldiers - remaining);
         unit.soldiers = remaining;
         if (showLog) this.log(`【大雪】猛吹雪の中を行軍したため、${unit.name}隊は${lost}の兵を失った。`);
     }
@@ -2735,7 +2740,7 @@ class FieldWarManager {
                 this.game?.warManager?.recordOtherWarProgressEvent?.('field', this.warState, `${u.name}隊の士気が崩壊`);
                 this.log(`士気が完全に崩壊し、${u.name}隊の兵士たちは戦場から逃亡した！`);
                 // 逃亡は戦闘損害総計に入らない。援軍分だけ帰還時の損害帰属に残す。
-                this.recordFieldNonCombatLoss(u, u.soldiers);
+                this.adjustFieldNonCombatLoss(u, u.soldiers);
                 u.soldiers = 0;
                 
                 // マップ上にアイコンが残っていたら隠します
@@ -2758,13 +2763,16 @@ class FieldWarManager {
         if (bonusRecovery > 0) {
             unit.soldiers += bonusRecovery;
             this.log(`【退き巧者】${unit.name}隊は被害を最小限に抑えて離脱した！（兵士が${bonusRecovery}回復）`);
-            // 大元の deadSoldiers から引いて、攻城戦終了時と二重に回復しないようにします
+            // 従来の回復総数は維持し、戦闘損害分のみ全軍の戦闘損害から控除する。
+            // 同じ技能式で戦闘分を切り捨て、残りを非戦闘分へ戻す。
+            const nonCombatLoss = Math.min(retreatLoss, unit.fieldNonCombatLoss || 0);
+            const combatRecovery = nonCombatLoss > 0
+                ? SkillManager.calcRetreatUnitBonusRecovery(unit, retreatLoss - nonCombatLoss, this.game)
+                : bonusRecovery;
+            this.adjustFieldNonCombatLoss(unit, -(bonusRecovery - combatRecovery));
             if (this.warState && this.warState.deadSoldiers) {
-                if (unit.isAttacker) {
-                    this.warState.deadSoldiers.attacker = Math.max(0, this.warState.deadSoldiers.attacker - bonusRecovery);
-                } else {
-                    this.warState.deadSoldiers.defender = Math.max(0, this.warState.deadSoldiers.defender - bonusRecovery);
-                }
+                const side = unit.isAttacker ? 'attacker' : 'defender';
+                this.warState.deadSoldiers[side] = Math.max(0, this.warState.deadSoldiers[side] - combatRecovery);
             }
         }
 

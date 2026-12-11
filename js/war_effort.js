@@ -1010,12 +1010,7 @@ Object.assign(WarManager.prototype, {
                 if (!isCurrentWar()) return;
                 
                 if (!isConfirmed) {
-                    const hc = selfReinforcementData.castle;
-                    hc.soldiers = Math.min(GameConfig.Limits.CastleStock, hc.soldiers + selfReinforcementData.soldiers);
-                    hc.rice = Math.min(GameConfig.Limits.CastleStock, hc.rice + selfReinforcementData.rice);
-                    hc.horses = Math.min(GameConfig.Limits.CastleStock, (hc.horses || 0) + (selfReinforcementData.horses || 0));
-                    hc.guns = Math.min(GameConfig.Limits.CastleStock, (hc.guns || 0) + (selfReinforcementData.guns || 0));
-                    selfReinforcementData.bushos.forEach(b => b.isActionDone = false);
+                    this.game.reinforcementService.restoreCastleReinforcement(selfReinforcementData, GameConfig.Limits.CastleStock);
                     selfReinforcementData = null; 
                 } else {
                     // ★追加：プレイヤーが参戦することになったので、透明化の魔法を解除して文字が見えるようにします！

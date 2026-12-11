@@ -37050,6 +37050,67 @@ test('r709 野戦で全滅した援軍の兵糧は陣営の継戦判定に含め
 });
 
 
+// WAR-1259-03: 個別撤退の技能回復は他部隊の戦闘損害を減らさない。
+test('退き巧者の個別撤退回復は戦闘・非戦闘損耗を区別して帰属させる', () => {
+    const ctx = createContext({ addEventListener() {}, document: { getElementById() { return null; } } });
+    loadScript(ctx, 'js/skill_manager.js');
+    loadScript(ctx, 'js/field_war.js');
+    loadScript(ctx, 'js/war.js');
+    loadScript(ctx, 'js/war_effort.js');
+    const Field = vm.runInContext('FieldWarManager', ctx);
+    const War = vm.runInContext('WarManager', ctx);
+    const manager = new War({});
+    for (const isAttacker of [true, false]) for (const group of ['main', 'self', 'ally'])
+        for (const skill of ['', '退き巧者', '天下布武']) for (const marches of [0, 1, 2])
+            for (const combatLoss of [0, 1, 3, 20, 100]) for (const siblingLoss of [0, 27]) {
+        const side = isAttacker ? 'attacker' : 'defender';
+        const otherSide = isAttacker ? 'defender' : 'attacker';
+        const isReinforcement = group !== 'main';
+        const isSelfReinforcement = group === 'self';
+        const key = isAttacker ? (isSelfReinforcement ? 'selfReinforcement' : 'reinforcement')
+            : (isSelfReinforcement ? 'defSelfReinforcement' : 'defReinforcement');
+        const field = new Field({ getBusho: id => ({ id, skill }) });
+        const unit = { id: 1, bushoId: 1, name: '撤退隊', isPlayer: true, isAttacker,
+            isReinforcement, isSelfReinforcement, soldiers: 1000, initialSoldiers: 1000 };
+        const sibling = { ...unit, id: 2, soldiers: 1000, name: '残存隊' };
+        field.units = [unit, sibling];
+        field.warState = { deadSoldiers: { [side]: 100 + combatLoss, [otherSide]: 77 } };
+        const reinf = { soldiers: 2000 };
+        if (isReinforcement) field.warState[key] = reinf;
+        field.log = () => {};
+        field.updateMenu = field.updateMap = field.updateStatus = field._scheduleFieldWarCallback = () => {};
+        field.isHeavySnowBattle = true;
+        if (siblingLoss) field.adjustFieldNonCombatLoss(sibling, siblingLoss);
+        sibling.soldiers -= siblingLoss;
+        for (let i = 0; i < marches; i++) field.applyMarchSnowCasualties(unit, true);
+        let expectedSnow = 0;
+        for (let i = 0; i < marches; i++) expectedSnow += Math.floor((1000 - expectedSnow) * (isAttacker ? 0.03 : 0.01));
+        assert.strictEqual(unit.soldiers, 1000 - expectedSnow);
+        // 戦闘損害の確定値はfixture。実際の行軍、技能資格、個別撤退、帰還集計を接続する。
+        unit.soldiers -= combatLoss;
+        const totalRecovery = skill ? Math.floor((expectedSnow + combatLoss) * 0.3) : 0;
+        const combatRecovery = skill ? Math.floor(combatLoss * 0.3) : 0;
+        const remainingSnow = expectedSnow - (totalRecovery - combatRecovery);
+        field.retreatUnit(unit);
+        assert.strictEqual(unit.soldiers, 1000 - expectedSnow - combatLoss + totalRecovery);
+        assert.strictEqual(field.warState.deadSoldiers[side], 100 + combatLoss - combatRecovery);
+        assert.strictEqual(field.warState.deadSoldiers[otherSide], 77);
+        assert.strictEqual(unit.fieldNonCombatLoss || 0, remainingSnow);
+        assert.strictEqual(sibling.fieldNonCombatLoss || 0, siblingLoss);
+        assert.strictEqual(field.retreatedUnits.length, 1);
+        if (isReinforcement) {
+            assert.strictEqual(reinf.fieldNonCombatLoss || 0, remainingSnow + siblingLoss);
+            reinf.fieldLoss = 2000 - unit.soldiers - sibling.soldiers;
+            reinf.soldiers = unit.soldiers + sibling.soldiers;
+            const counts = manager.getReinforcementReturnCounts(reinf, key, field.warState);
+            assert.strictEqual(counts.totalLoss, expectedSnow + combatLoss + siblingLoss - totalRecovery);
+            assert.strictEqual(counts.recordedLoss, combatLoss - combatRecovery);
+            assert.strictEqual(field.warState.deadSoldiers[side] - counts.recordedLoss, 100);
+        }
+    }
+});
+
+
 // r710: 野戦の撃破士気は、実際に敵を倒したグループに+3、他の味方グループに+1。
 // 片方の総大将が残存する通常の攻撃で、攻防どちらの陣営でも同じ規則を確認する。
 test('r710 野戦で敵部隊を壊滅させたグループの士気+3が他グループと区別される', async () => {
@@ -54756,6 +54817,69 @@ test('国主席の共通検索は同家・数値ID・軍団側の正本と検索
     assert.strictEqual(PersonnelRules.findCommanderLegion([], officer), null);
     assert.strictEqual(PersonnelRules.findCommanderLegion(undefined, officer), null);
     assert.strictEqual(PersonnelRules.findCommanderLegion(rows, null), null);
+});
+
+test('r1261 自家援軍取消・委任援軍拒否は資源だけを戻し既存の行動済み状態を保持する', async () => {
+    const ctx = createContext({document:{getElementById:()=>null}, MapGraphService:{isSeaRoute:()=>false}});
+    for (const f of ['config','constants','troop_allocation','reinforcement_service','war_preparation_controller','war','war_effort']) loadScript(ctx, `js/${f}.js`);
+    const {War, Prep, Service} = vm.runInContext('({War:WarManager,Prep:WarPreparationController,Service:ReinforcementService})',ctx);
+    const stock = c => [c.soldiers,c.rice,c.horses,c.guns];
+    const mismatches = [];
+    for (const delegated of [false,true]) for (const kunishu of [false,true]) for (const flags of [[false,false],[true,false],[false,true],[true,true]]) for (const accept of [false,true]) {
+        const atk={id:1,name:'出陣城',ownerClan:1,provinceId:1,isDelegated:delegated,soldiers:2000,rice:3000,horses:120,guns:100};
+        const helper={id:2,name:'援軍城',ownerClan:1,provinceId:1,isDelegated:false,soldiers:2400,rice:900,horses:300,guns:200};
+        const target={id:3,name:'対象',ownerClan:kunishu?-1:2,provinceId:2,isKunishu:kunishu,kunishuId:71,soldiers:1000,castellanId:30};
+        const leader={id:10,name:'主将',clan:1,status:'active',isActionDone:false};
+        const roster=flags.map((flag,i)=>({id:20+i,name:'家臣'+i,clan:1,status:'active',strength:80-i,isActionDone:flag}));
+        let confirm, selectedData, finalData, entered=false;
+        const k={id:71,soldiers:1000,getName:()=> '衆',leaderId:30};
+        const game={phase:'game',year:1570,month:4,playerClanId:1,
+            getCastle:id=>[atk,helper,target].find(c=>c.id===id),getCastleBushos:()=>roster,
+            getProvince:()=>null,getClan:id=>id>0?{name:'家',getArmyName:()=> '家軍'}:null,
+            getDaimyoHomeCastle:()=>null,getBusho:id=>[leader,...roster,{id:30,name:'守将'}].find(b=>b.id===id),
+            mapGraph:{getOwnedConnectedIds:()=>[1,2]},kunishuSystem:{getKunishu:()=>k},
+            diplomacyManager:{findAvailableReinforcements:self=>self?[helper]:[],changeStatus(){},updateSentiment(){}},
+            ui:{log(){},async showDialogAsync(){},showMapGuard(){},hideMapGuard(){},async playBattleBlink(){return true},restoreAIGuardText(){},cancelMapSelection(){},scrollToActiveCastle(){},
+                showDialog(msg, ask, ok, cancel, opts){
+                    if (opts?.choices) { assert.ok(delegated); opts.choices.find(x=>x.label===(accept?'応じる':'応じない')).onClick(); }
+                    else if(msg.includes('他の拠点から援軍')) ok();
+                    else {confirm=accept?ok:cancel;}
+                },showSelfReinforcementSelector(candidates,src,tgt,cb){
+                    prep.handleBushoSelectionForSelfReinf(helper.id,roster.map(b=>b.id),tgt,data=>{selectedData=data;cb(data)});
+                },openQuantitySelector(type, castles, unused, opts){opts.onConfirm({2:{soldiers:{num:{value:'1000'}},rice:{num:{value:'800'}},horses:{num:{value:'200'}},guns:{num:{value:'100'}}}});}
+            },eventManager:{async processEvents(type,state){if(type==='before_battle'){entered=true;finalData=state.selfReinforcement;game.warManager.abortForScenarioTransition();}}}};
+        game.reinforcementService=new Service(game);game.warManager=new War(game);
+        const prep=new Prep(game); const initial=stock(helper);
+        if(delegated){
+            selectedData=game.reinforcementService.createAutoSelfReinforcement(helper,{isSelf:true});
+            assert.deepStrictEqual(roster.map(b=>b.isActionDone),flags,'自動編成自体は行動状態を変えない');
+            await game.warManager.startWar(atk,target,[leader],1000,1000,0,0,null,selectedData);
+            assert.ok(entered,'正式開戦処理のbefore_battleまで到達');
+            assert.strictEqual(finalData,accept?selectedData:null);
+            assert.deepStrictEqual(stock(atk),[1000,2000,120,100]);
+        } else {
+            // 手動出陣確認の後段は開戦委譲の観測だけに留める。
+            game.warManager.startWar=(...args)=>{entered=true;finalData=args[8]};
+            prep.checkReinforcementAndStartWar(atk,target.id,[leader],1000,1000,0,0,kunishu?{isKunishu:true,kunishuId:71}:null);
+            assert.ok(confirm && selectedData,'数量確定後の出陣確認まで到達');
+            assert.deepStrictEqual(roster.map(b=>b.isActionDone),flags,'手動編成自体は行動状態を変えない');
+            confirm(); assert.strictEqual(entered,accept);
+            if(accept) assert.strictEqual(finalData,selectedData);
+            assert.deepStrictEqual(stock(atk),[2000,3000,120,100]);
+        }
+        assert.deepStrictEqual(stock(helper),accept?initial.map((v,i)=>v-[selectedData.soldiers,selectedData.rice,selectedData.horses,selectedData.guns][i]):initial);
+        if (JSON.stringify(roster.map(b=>b.isActionDone))!==JSON.stringify(flags)) mismatches.push({delegated,kunishu,flags,accept,actual:roster.map(b=>b.isActionDone)});
+    }
+    assert.deepStrictEqual(mismatches,[],JSON.stringify(mismatches));
+    // 手動取消には上限を新設せず、委任側の拒否時は従来どおり上限を適用する。
+    for (const capped of [false,true]) {
+        const castle={soldiers:99990,rice:99990,horses:99990,guns:99990};
+        const data={castle,soldiers:20,rice:20,horses:20,guns:20};
+        const service=new Service({});
+        if(capped) service.restoreCastleReinforcement(data,ctx.GameConfig.Limits.CastleStock);
+        else service.restoreCastleReinforcement(data);
+        assert.deepStrictEqual(stock(castle),Array(4).fill(capped?99999:100010));
+    }
 });
 
 Promise.all(pendingTests).then(() => {

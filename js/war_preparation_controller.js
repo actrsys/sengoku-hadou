@@ -106,7 +106,6 @@ class WarPreparationController {
                         // キャンセルした時
                         if (selfReinfData) {
                             this.game.reinforcementService.restoreCastleReinforcement(selfReinfData);
-                            selfReinfData.bushos.forEach(b => b.isActionDone = false);
                         }
                         this.game.ui.cancelMapSelection();
                         this.game.ui.scrollToActiveCastle(atkCastle);

@@ -1,3 +1,5 @@
+- [r1261 自家援軍取消時の行動済み状態保持（WAR-1261-01）](./r1261_reinforcement_cancel_action_state_2026-12-11.md)
+- [r1260 個別撤退の技能回復と非戦闘損耗の帰属是正（WAR-1259-03）](./r1260_retreat_recovery_loss_attribution_2026-12-11.md)
 - [r1259 野戦大雪行軍の損耗帰属是正（WAR-1259-01）](./r1259_field_march_snow_loss_attribution_2026-12-11.md)
 - [r1258 野戦の逃亡損耗と本隊負傷兵回復の帰属是正（WAR-1258-01）](./r1258_field_desertion_loss_attribution_2026-12-11.md)
 - [r1257 攻城戦の大雪減耗と本隊負傷兵回復の帰属是正（WAR-1257-01）](./r1257_siege_snow_loss_attribution_2026-12-11.md)
