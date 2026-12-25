@@ -14,7 +14,7 @@ Object.assign(WarManager.prototype, {
         if (!audio) return;
         const isBattleBgm = audio.currentBgmName === '08_Legend of bear slaying.ogg'
             || audio.currentBgmName === '07_Underworld dance.ogg';
-        if (isBattleBgm && audio.bgmPlayer) audio.stopBGM();
+        if (isBattleBgm) audio.stopBGM();
         audio.playSE(playerVictory ? 'victory.ogg' : 'event001.ogg');
     },
 

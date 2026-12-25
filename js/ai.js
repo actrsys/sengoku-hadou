@@ -947,9 +947,11 @@ class AIEngine {
         // ★自分がいる国が大雪かどうか調べます！
         const isSrcHeavySnow = heavySnowProvIds.has(myCastle.provinceId);
 
-        // この1回の攻撃候補比較中は城兵数も諸勢力関係も変化しません。
-        // 候補ごとに同じ勢力の全城reduce・自領全拠点の諸勢力走査を繰り返さない短命キャッシュです。
-        const clanSoldierTotalCache = new Map();
+        // 同期的な作戦評価中は城兵数が不変。同じ作戦の出撃元間でも実数の集計だけ共有する。
+        // スマホ向けyieldでは作戦部署が共有値を破棄し、単発判断では従来どおり一判断に閉じる。
+        // 誤差率・援軍戦力の加算・乱数は候補ごとに従来どおり計算する。
+        const clanSoldierTotalCache = operationDecisionContext
+            ? (operationDecisionContext.clanSoldierTotalCache ||= new Map()) : new Map();
         const getClanTotalSoldiersForDecision = (clanId) => {
             const id = Number(clanId) || 0;
             if (!clanSoldierTotalCache.has(id)) {
@@ -1683,10 +1685,10 @@ class AIEngine {
         // お城にいる動ける武将（自分の大名家で、活動中の人）をリストアップします
         // 行動回数の上限確定前と各行動直前に同じ資格を適用する。
         // 行動済み状態は途中で変わるので、候補配列は使い回さず毎回取得する。
-        const getActionableBushos = () => this.game.getCastleBushos(castle.id).filter(b =>
+        const getActionableBushos = bushos => bushos.filter(b =>
             !b.isActionDone && window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan)
         );
-        let availableBushos = getActionableBushos();
+        let availableBushos = getActionableBushos(this.game.getCastleBushos(castle.id));
 
         // まず、お城に動ける武将がいるか確認します。誰もいなければ何もできません
         if (availableBushos.length === 0) return;
@@ -1764,8 +1766,10 @@ class AIEngine {
             // ★毎回、AIが安全に使えるお金（給金と余裕分を引いた額）を計算します！
             const availableGold = EconomyRules.calcAvailableGoldForAI(castle, this.game);
 
-            // まだ動ける武将を再確認します
-            availableBushos = getActionableBushos();
+            // 毎行動の開始時に在城名簿を再取得し、同期した候補評価内だけで共有する。
+            // 実行武将の並べ替えはfilterで作った別配列に限定し、登用・褒美の名簿順は維持する。
+            const castleBushos = this.game.getCastleBushos(castle.id);
+            availableBushos = getActionableBushos(castleBushos);
 
             // --- 候補となる行動の点数（スコア）をつける表を作ります ---
             let actions = [];
@@ -2246,7 +2250,7 @@ class AIEngine {
             }
             
             // ★11. 登用（浪人がいる場合、やや優先度を上げる）
-            const firstRonin = this.game.getCastleBushos(castle.id).find(b => window.BushoStatusRules.isRonin(b));
+            const firstRonin = castleBushos.find(b => window.BushoStatusRules.isRonin(b));
             if (firstRonin) {
                 // 優先度をやや上げて15点にします（上げすぎず、ちょっとすぎないバランス）
                 actions.push({ type: 'employ', stat: 'charm', score: 15, cost: 0, targetRonin: firstRonin });
@@ -2304,7 +2308,7 @@ class AIEngine {
             
             // 褒美は家臣への人事行動。大名本人を候補に含めると居城の城主優先で自己褒美が成立する。
             const rewardTurnId = this.game.getCurrentTurnId();
-            for (const b of this.game.getCastleBushos(castle.id)) {
+            for (const b of castleBushos) {
                 if (b.isDaimyo || !window.BushoStatusRules.isActiveClanMember(b, castle.ownerClan)) continue;
                 // 今月の褒美は原則1回、忠誠70以下の場合のみ2回目を許容する。
                 if (b.lastRewardedTurnId === rewardTurnId) {

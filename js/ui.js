@@ -1750,6 +1750,82 @@ class UIManager {
             return !!(actionTarget && actionTarget.closest('input, select, textarea, option, [contenteditable="true"], .custom-scrollbar-thumb, .custom-scrollbar-track, .custom-scrollbar-btn'));
         };
 
+        // ポインター操作とキーボード操作で、遮断レイヤーの有効性を共通判定する。
+        const isActiveInputShield = selector => {
+            const shield = typeof selector === 'string' ? document.querySelector(selector) : selector;
+            if (!shield || shield.closest('.hidden')) return false;
+            const style = window.getComputedStyle(shield);
+            return style.display !== 'none'
+                && style.visibility !== 'hidden'
+                && style.pointerEvents !== 'none';
+        };
+
+        // 最前面モーダルの検索は右クリックとキー起動で共用する。
+        const getTopVisibleModal = () => {
+            const visibleModals = Array.from(document.querySelectorAll('.modal:not(.hidden)'))
+                .filter(modal => modal.offsetParent !== null && !modal.closest('.hidden'));
+            const topModal = visibleModals.reduce((best, modal) => {
+                if (!best) return modal;
+                const z = Number.parseInt(window.getComputedStyle(modal).zIndex, 10) || 0;
+                const bestZ = Number.parseInt(window.getComputedStyle(best).zIndex, 10) || 0;
+                return z >= bestZ ? modal : best;
+            }, null);
+            return topModal;
+        };
+
+        // 操作対象を持たない全面遮断レイヤーは、ポインターとキーボードで共通に扱う。
+        // AI・戦闘・イベント等は前面に操作可能な画面を持つ場合があるので、ここへ混ぜない。
+        const passiveInputShieldSelectors = [
+            '#global-loading-screen',
+            '#save-guard',
+            '#modal-handoff-backdrop'
+        ];
+        // 全面モーダル内のTab移動先は現在のDOMから取得する。閉じた画面の参照を保持しない。
+        const getModalTabBoundaryTarget = (modal, reverse) => {
+            const candidates = Array.from(modal.querySelectorAll('button, input, select, textarea, a[href], [tabindex], [contenteditable="true"]'))
+                .filter(el => el.tabIndex >= 0 && !el.matches(':disabled')
+                    && !el.closest('[inert], .hidden') && el.getClientRects().length > 0
+                    && window.getComputedStyle(el).visibility === 'visible')
+                .sort((a, b) => (a.tabIndex || Infinity) - (b.tabIndex || Infinity));
+            const ordered = reverse ? candidates.slice().reverse() : candidates;
+            // ラジオは選択済み要素を、未選択グループは移動方向の先頭だけをTab対象とする。
+            const stops = ordered.filter(el => {
+                if (!el.matches('input[type="radio"]') || !el.name) return true;
+                const group = ordered.filter(other => other.matches('input[type="radio"]')
+                    && other.name === el.name && other.form === el.form);
+                return el === (group.find(other => other.checked) || group[0]);
+            });
+            const index = stops.indexOf(document.activeElement);
+            // 内部の移動はブラウザ標準に任せ、背面からの進入・端の折返しだけを引き受ける。
+            if (index >= 0 && index < stops.length - 1) return undefined;
+            return stops[0] || null;
+        };
+
+        // 全面遮断と最前面モーダルを区別する。Spaceはkeyupでも起動する。
+        const blockCoveredKeyboard = e => {
+            if (e.key !== 'Tab' && e.key !== 'Enter' && e.key !== ' ') return;
+            if (e.key === 'Tab' && (e.ctrlKey || e.altKey || e.metaKey)) return;
+            if (!passiveInputShieldSelectors.some(isActiveInputShield)) {
+                const topModal = getTopVisibleModal();
+                if (!isActiveInputShield(topModal)) return;
+                if (e.key === 'Tab') {
+                    // IME変換中の前面フォームには介入しない。部分透過画面は上の判定で除外済み。
+                    if (e.type !== 'keydown' || (e.isComposing && topModal.contains(e.target))) return;
+                    const target = getModalTabBoundaryTarget(topModal, e.shiftKey);
+                    if (target === undefined) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (target) target.focus();
+                    return;
+                }
+                if (topModal.contains(e.target)) return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+        };
+        document.addEventListener('keydown', blockCoveredKeyboard, true);
+        document.addEventListener('keyup', blockCoveredKeyboard, true);
+
         // ★右クリックやスマホの長押しで実行する中身をひとまとめにします
         const executeContextMenuAction = (e) => {
             // ゲーム領域だけブラウザの右クリックメニューを抑止する。
@@ -1785,8 +1861,7 @@ class UIManager {
             // これらを貫通して背後の［戻る］や［命令終了］を実行しないよう、共通操作より先に止めます。
             // 観戦中だけは上の専用経路が安全地点への帰還予約を担当するため、このガードより先に処理します。
             const inputShieldSelectors = [
-                '#global-loading-screen',
-                '#save-guard',
+                ...passiveInputShieldSelectors,
                 '#ai-guard',
                 '#war-ai-guard',
                 '#cutin-overlay',
@@ -1794,14 +1869,7 @@ class UIManager {
                 '.event-map-overlay',
                 '#battle-blink-guard'
             ];
-            const hasActiveInputShield = inputShieldSelectors.some(selector => {
-                const shield = document.querySelector(selector);
-                if (!shield || shield.closest('.hidden')) return false;
-                const style = window.getComputedStyle(shield);
-                return style.display !== 'none'
-                    && style.visibility !== 'hidden'
-                    && style.pointerEvents !== 'none';
-            });
+            const hasActiveInputShield = inputShieldSelectors.some(isActiveInputShield);
             if (hasActiveInputShield) {
                 if (e && e.preventDefault) e.preventDefault();
                 return;
@@ -1815,14 +1883,7 @@ class UIManager {
                 // 背後のSelector等を保持したまま確認ダイアログを重ねる場合があるため、
                 // document全体から探すのではなく最前面の可視modalだけを検索します。
                 // 最前面に汎用キャンセルが無ければ、背後の［戻る］を誤って押しません。
-                const visibleModals = Array.from(document.querySelectorAll('.modal:not(.hidden)'))
-                    .filter(modal => modal.offsetParent !== null && !modal.closest('.hidden'));
-                const topModal = visibleModals.reduce((best, modal) => {
-                    if (!best) return modal;
-                    const z = Number.parseInt(window.getComputedStyle(modal).zIndex, 10) || 0;
-                    const bestZ = Number.parseInt(window.getComputedStyle(best).zIndex, 10) || 0;
-                    return z >= bestZ ? modal : best;
-                }, null);
+                const topModal = getTopVisibleModal();
                 const buttonScope = topModal || document;
                 const buttons = Array.from(buttonScope.querySelectorAll('button'));
 

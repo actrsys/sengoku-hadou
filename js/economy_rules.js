@@ -321,15 +321,15 @@ class EconomyRules {
         
         let targetIncome = 0;
         const sentiment = rel.sentiment;
-        
+        // 通常ゲームの城IDはモデルで数値化済み。既存の双方向隣接索引を使い、
+        // 複数自領との総当たりを避ける。所有者集合は今回の同期計算だけに保持する。
+        const ownIds = myCastles.length > 1 && game.mapGraph
+            ? new Set(myCastles.map(c => c.id)) : null;
+
         targetCastles.forEach(tc => {
-            let isAdjacentToMe = false;
-            for (let mc of myCastles) {
-                if (MapGraphService.isAdjacent(mc, tc)) {
-                    isAdjacentToMe = true;
-                    break;
-                }
-            }
+            const isAdjacentToMe = ownIds
+                ? game.mapGraph.getAdjacentIds(tc).some(id => ownIds.has(id))
+                : myCastles.some(mc => MapGraphService.isAdjacent(mc, tc));
             const baseIncome = Math.sqrt(tc.population) * (sentiment / 200);
             if (isAdjacentToMe) {
                 targetIncome += Math.floor(baseIncome);

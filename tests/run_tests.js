@@ -12048,7 +12048,9 @@ test('旧端末安全モードBGMはAACをHTML5ストリーミングし初回int
     assert.strictEqual(howl.lastVolume, 0.5, 'mobile AACはbaseVolumeを二重に掛けずユーザー音量だけ反映する');
     assert.strictEqual(howl.lastMute, false);
     ctx.AudioManager.setBgmVolume(0);
-    assert.strictEqual(howl.lastMute, true, 'volume固定端末でも0指定はmuteで無音にできる');
+    assert.strictEqual(ctx.AudioManager.bgmPlayer, null, 'volume固定端末でも0指定は再生を停止する');
+    ctx.AudioManager.setBgmVolume(0.5);
+    assert.notStrictEqual(ctx.AudioManager.bgmPlayer, howl);
 
     ctx.AudioManager.playBGM('SC_ex_Town1_Castle.ogg');
     const startZero = MockHowl.instances.at(-1);
@@ -16459,6 +16461,9 @@ test('フォーム部品上の右クリックと長押しはネイティブ入�
 
 test('右クリックと長押しは非モーダル入力遮断レイヤーを貫通しない', () => {
     const ui = read('js/ui.js');
+    const passive = ui.slice(ui.indexOf('const passiveInputShieldSelectors = ['), ui.indexOf('const blockCoveredKeyboard'));
+    const context = ui.slice(ui.indexOf('const inputShieldSelectors = ['), ui.indexOf('const hasActiveInputShield ='));
+    assert.ok(context.includes('...passiveInputShieldSelectors'), '全面遮断対象の定義をキーボードと共用する');
     for (const selector of [
         '#global-loading-screen',
         '#save-guard',
@@ -16467,9 +16472,10 @@ test('右クリックと長押しは非モーダル入力遮断レイヤーを�
         '#cutin-overlay',
         '#ending-screen',
         '.event-map-overlay',
-        '#battle-blink-guard'
+        '#battle-blink-guard',
+        '#modal-handoff-backdrop'
     ]) {
-        assert.ok(ui.includes(`'${selector}'`), `${selector} を共通操作の入力遮断対象に含める`);
+        assert.ok((passive + context).includes(`'${selector}'`), `${selector} を共通操作の入力遮断対象に含める`);
     }
     assert.ok(ui.includes("shield.closest('.hidden')"), '親画面ごと隠れた遮断レイヤーは有効扱いしない');
     assert.ok(ui.includes("style.pointerEvents !== 'none'"), '入力を実際に遮断するレイヤーだけを対象にする');
@@ -16479,6 +16485,143 @@ test('右クリックと長押しは非モーダル入力遮断レイヤーを�
     const shieldAt = ui.indexOf('const inputShieldSelectors = [', watchAt);
     const pcAt = ui.indexOf("if (document.body.classList.contains('is-pc'))", shieldAt);
     assert.ok(watchAt >= 0 && shieldAt > watchAt && pcAt > shieldAt, '観戦終了予約だけを例外として入力遮断判定より先に処理する');
+});
+
+// UI-1282-01: 共通引継ぎ暗幕も実際の右クリック・長押し入口で遮断する。
+test('モーダル引継ぎ暗幕中は右クリック・長押しによる背面命令終了を遮断する', () => {
+    for (const pc of [true, false]) {
+        const listeners = new Map();
+        let covered = true, calls = 0, watchRequests = 0, pending = null;
+        class Target { closest() { return null; } }
+        const shield = { closest: () => covered ? null : {} };
+        const finish = { offsetParent: {}, textContent: '命令終了', dataset: {}, closest: () => null, click: () => calls++ };
+        const document = {
+            body: { classList: { contains: () => pc } },
+            addEventListener: (name, fn) => listeners.set(name, fn),
+            querySelector: selector => selector === '#modal-handoff-backdrop' ? shield : null,
+            querySelectorAll: selector => ['button', '.cmd-btn.finish'].includes(selector) ? [finish] : []
+        };
+        const ctx = createContext({ document, Element: Target, addEventListener() {},
+            getComputedStyle: () => ({ display: 'block', visibility: 'visible', pointerEvents: 'auto' }),
+            setTimeout: fn => { pending = fn; return 1; }, clearTimeout: () => { pending = null; } });
+        loadScript(ctx, 'js/ui.js');
+        const ui = Object.create(vm.runInContext('UIManager.prototype', ctx));
+        ui.game = { isWatchMode: false, requestWatchReturn: () => { watchRequests++; return false; } };
+        ui.initContextMenu();
+        const send = () => {
+            const e = { type: pc ? 'contextmenu' : 'touchstart', target: new Target(), touches: [{}], cancelable: true, preventDefault() {} };
+            if (pc) listeners.get('contextmenu')(e);
+            else { listeners.get('touchstart')(e); pending(); listeners.get('touchend')(e); }
+        };
+        send(); assert.strictEqual(calls, 0, '暗幕表示中は背面命令を起動しない');
+        covered = false; send(); assert.strictEqual(calls, 1, '暗幕解除後の操作は維持する');
+        covered = true; ui.game.isWatchMode = true; send();
+        assert.strictEqual(watchRequests, 1, '観戦終了予約は従来どおり優先する');
+        assert.strictEqual(calls, 1);
+    }
+});
+
+// UI-1283-01 / UI-1284-01: 非操作の全面遮断中だけ背面キー操作を遮断する。
+test('引継ぎ暗幕・保存・ロードの全面遮断中だけキーボードによる背面操作を遮断する', () => {
+    const listeners = new Map();
+    let hidden = false, style = { display: 'block', visibility: 'visible', pointerEvents: 'auto' };
+    let activeSelector = '#modal-handoff-backdrop';
+    const shield = { closest: () => hidden ? {} : null };
+    const document = {
+        addEventListener: (name, fn, capture) => listeners.set(name, { fn, capture }),
+        querySelector: selector => selector === activeSelector ? shield : null,
+        querySelectorAll: () => []
+    };
+    const ctx = createContext({ document, addEventListener() {}, getComputedStyle: () => style });
+    loadScript(ctx, 'js/ui.js');
+    const ui = Object.create(vm.runInContext('UIManager.prototype', ctx));
+    ui.initContextMenu();
+    const send = (type, key, flags = {}) => {
+        let prevented = 0, stopped = 0;
+        const { fn, capture } = listeners.get(type);
+        assert.strictEqual(capture, true);
+        fn({ key, ...flags, preventDefault: () => prevented++, stopPropagation: () => stopped++ });
+        assert.strictEqual(stopped, prevented);
+        return prevented;
+    };
+    for (const selector of ['#modal-handoff-backdrop', '#save-guard', '#global-loading-screen']) {
+        activeSelector = selector;
+        hidden = false;
+        style = { display: 'block', visibility: 'visible', pointerEvents: 'auto' };
+        for (const type of ['keydown', 'keyup']) {
+            for (const key of ['Tab', 'Enter', ' ']) assert.strictEqual(send(type, key), 1, selector);
+            assert.strictEqual(send(type, 'Tab', { shiftKey: true }), 1);
+            assert.strictEqual(send(type, 'Tab', { ctrlKey: true }), 0);
+            assert.strictEqual(send(type, 'a'), 0);
+        }
+        for (const state of ['hidden', 'display', 'visibility', 'pointerEvents']) {
+            hidden = state === 'hidden';
+            style = { display: state === 'display' ? 'none' : 'block', visibility: state === 'visibility' ? 'hidden' : 'visible', pointerEvents: state === 'pointerEvents' ? 'none' : 'auto' };
+            for (const type of ['keydown', 'keyup']) for (const key of ['Tab', 'Enter', ' ']) assert.strictEqual(send(type, key), 0);
+        }
+    }
+    hidden = false;
+    style = { display: 'block', visibility: 'visible', pointerEvents: 'auto' };
+    for (const selector of ['#ai-guard', '#war-ai-guard', '#cutin-overlay', '#ending-screen', '.event-map-overlay', '#battle-blink-guard', null]) {
+        activeSelector = selector;
+        for (const type of ['keydown', 'keyup']) for (const key of ['Tab', 'Enter', ' ']) assert.strictEqual(send(type, key), 0, selector);
+    }
+});
+
+// UI-1285-01: 通常モーダルの前面操作を維持しながら背面ボタン起動を防ぐ。
+test('最前面の全面モーダルは背面起動を遮断しTabを前面で循環させる', () => {
+    const listeners = new Map();
+    const back = {}, front = {}, underlying = {};
+    const makeControl = (id, tabIndex = 0, disabled = false) => ({ id, tabIndex,
+        matches: selector => selector === ':disabled' && disabled,
+        closest: () => null, getClientRects: () => [1], style: { visibility: 'visible' },
+        focus() { document.activeElement = this; }
+    });
+    const first = makeControl('first'), last = makeControl('last'), disabled = makeControl('disabled', 0, true);
+    const makeModal = (zIndex, target, pointerEvents = 'auto') => ({
+        offsetParent: {}, closest: () => null, contains: el => el === target || el === first || el === last,
+        querySelectorAll: () => [first, disabled, last],
+        style: { zIndex: String(zIndex), display: 'flex', visibility: 'visible', pointerEvents }
+    });
+    const low = makeModal(7000, underlying), high = makeModal(9900, front);
+    let modals = [low, high];
+    const document = { addEventListener: (name, fn) => listeners.set(name, fn),
+        querySelector: () => null, querySelectorAll: () => modals, activeElement: back };
+    const ctx = createContext({ document, addEventListener() {}, getComputedStyle: el => el.style });
+    loadScript(ctx, 'js/ui.js');
+    Object.create(vm.runInContext('UIManager.prototype', ctx)).initContextMenu();
+    const send = (type, key, target, flags = {}) => {
+        let prevented = 0, stopped = 0;
+        listeners.get(type)({ type, key, target, ...flags, preventDefault: () => prevented++, stopPropagation: () => stopped++ });
+        assert.strictEqual(prevented, stopped);
+        return prevented;
+    };
+    for (const type of ['keydown', 'keyup']) for (const key of ['Enter', ' ']) {
+        modals = [low, high];
+        assert.strictEqual(send(type, key, back), 1);
+        assert.strictEqual(send(type, key, underlying), 1);
+        assert.strictEqual(send(type, key, front), 0);
+        document.activeElement = back;
+        assert.strictEqual(send(type, 'Tab', back), type === 'keydown' ? 1 : 0);
+        modals = [low];
+        assert.strictEqual(send(type, key, underlying), 0);
+        assert.strictEqual(send(type, key, back), 1);
+        modals = [makeModal(5000, front, 'none')];
+        assert.strictEqual(send(type, key, back), 0);
+        modals = [];
+        assert.strictEqual(send(type, key, back), 0);
+    }
+    modals = [low, high]; document.activeElement = back;
+    assert.strictEqual(send('keydown', 'Tab', back), 1); assert.strictEqual(document.activeElement, first);
+    assert.strictEqual(send('keydown', 'Tab', first), 0); // 内部移動はブラウザ標準
+    document.activeElement = last;
+    assert.strictEqual(send('keydown', 'Tab', last), 1); assert.strictEqual(document.activeElement, first);
+    assert.strictEqual(send('keydown', 'Tab', first, { shiftKey: true }), 1); assert.strictEqual(document.activeElement, last);
+    assert.strictEqual(send('keydown', 'Tab', last, { isComposing: true }), 0);
+    assert.strictEqual(send('keydown', 'Tab', last, { ctrlKey: true }), 0);
+    modals = [makeModal(5000, front, 'none')];
+    assert.strictEqual(send('keydown', 'Tab', back), 0);
+    modals = []; assert.strictEqual(send('keydown', 'Tab', back), 0);
 });
 
 test('確認取消の具体文言は役割が取消の場合だけcancel意味を宣言する', () => {
@@ -18064,12 +18207,15 @@ test('外交の血縁・二条経路BFSはArray.shift再詰めを避け探索順
 });
 
 
-test('AI攻撃候補比較は不変な勢力兵数・領内敵対諸勢力を一判断内だけ再利用する', () => {
+test('AI攻撃候補比較は実兵数を同期作戦区間内・領内敵対諸勢力を一判断内で再利用する', () => {
     const ai = read('js/ai.js');
     const at = ai.indexOf('decideAttackTarget(myCastle, myGeneral, enemies, operationDecisionContext = null)');
     const end = ai.indexOf('\n    //', at + 100);
     const block = ai.slice(at, end > at ? end : at + 17000);
-    assert.ok(block.includes('const clanSoldierTotalCache = new Map();'));
+    assert.ok(block.includes('operationDecisionContext.clanSoldierTotalCache ||= new Map()'));
+    assert.ok(block.includes(': new Map();'), '単発判断は独立した集計を持つ');
+    const op = read('js/ai_operation.js');
+    assert.ok(/operationDecisionContext\.clanSoldierTotalCache\?\.clear\(\);\s*await new Promise\(resolve => setTimeout\(resolve, 0\)\);/.test(op), '制御譲渡前に共有実兵数を破棄する');
     assert.ok(block.includes('const getClanTotalSoldiersForDecision = (clanId) => {'));
     assert.ok(block.includes('this.game.getClanTotalSoldiers(id) || 0'));
     assert.ok(block.includes('const getHostileKunishuCountForDecision = () => {'));
@@ -31716,7 +31862,7 @@ test('r585 1560年のAI褒美候補に大名本人を含めず、通常の家臣
         PersonnelRules: { calcAffinityDiff: (a, b) => Math.min(Math.abs(Number(a) - Number(b)), 100 - Math.abs(Number(a) - Number(b))) }
     });
     loadScript(ctx, 'js/constants.js');
-    const buildCandidates = vm.runInContext(`(function(castle, daimyo) { ${section} return rewardTarget; })`, ctx);
+    const buildCandidates = vm.runInContext(`(function(castle, daimyo) { const castleBushos=this.game.getCastleBushos(castle.id); ${section} return rewardTarget; })`, ctx);
     const game = {
         getCastleBushos: id => Number(id) === Number(castle.id) ? members : [],
         getCurrentTurnId: () => 1
@@ -35484,11 +35630,14 @@ test('r662 AI内政の武将候補は同一資格を事前・行動直前に用�
     const start = src.indexOf('async execInternalAffairs(');
     const end = src.indexOf('\n    async ', start + 10);
     const block = src.slice(start, end > start ? end : src.length);
-    const declaration = block.match(/const getActionableBushos = \(\) => this\.game\.getCastleBushos\(castle\.id\)\.filter\(b =>\s*!b\.isActionDone && window\.BushoStatusRules\.isActiveClanMember\(b, castle\.ownerClan\)\s*\);/);
+    const declaration = block.match(/const getActionableBushos = bushos => bushos\.filter\(b =>\s*!b\.isActionDone && window\.BushoStatusRules\.isActiveClanMember\(b, castle\.ownerClan\)\s*\);/);
     assert.ok(declaration, '候補資格は同一局所窓口に保持');
-    assert.strictEqual((block.match(/getCastleBushos\(castle\.id\)\.filter\(b =>\s*!b\.isActionDone/g) || []).length, 1, '同一資格の独立実装を残さない');
-    assert.ok(block.includes('let availableBushos = getActionableBushos();'));
-    assert.ok(block.includes('availableBushos = getActionableBushos();'), '行動直前に再取得');
+    assert.strictEqual((block.match(/bushos\.filter\(b =>\s*!b\.isActionDone/g) || []).length, 1, '同一資格の独立実装を残さない');
+    assert.ok(block.includes('let availableBushos = getActionableBushos(this.game.getCastleBushos(castle.id));'));
+    assert.ok(block.includes('availableBushos = getActionableBushos(castleBushos);'), '行動直前に再取得');
+    assert.ok(block.includes("const castleBushos = this.game.getCastleBushos(castle.id);"));
+    assert.ok(block.includes("const firstRonin = castleBushos.find("));
+    assert.ok(block.includes("for (const b of castleBushos)"));
     const castle = { id: 8, ownerClan: 2 };
     const mine = { id: 1, clan: 2, status: 'active', isActionDone: false };
     const alreadyUsed = { id: 2, clan: 2, status: 'active', isActionDone: true };
@@ -35499,10 +35648,11 @@ test('r662 AI内政の武将候補は同一資格を事前・行動直前に用�
     const game = { getCastleBushos(id) { lookedUp.push(id); return current; } };
     const rulesContext = createContext();
     loadScript(rulesContext, 'js/constants.js');
-    const getActionableBushos = new Function('castle', 'window',
+    const filterActionableBushos = new Function('castle', 'window',
         'return function () {' + declaration[0] + 'return getActionableBushos; }'
     ).call({ game }, castle, rulesContext)
       .call({ game });
+    const getActionableBushos = () => filterActionableBushos(game.getCastleBushos(castle.id));
     assert.deepStrictEqual(Array.from(getActionableBushos(), b => b.id), [1]);
     mine.isActionDone = true;
     alreadyUsed.isActionDone = false;
@@ -35510,6 +35660,11 @@ test('r662 AI内政の武将候補は同一資格を事前・行動直前に用�
     current = [{ id: 5, clan: 2, status: 'active', isActionDone: false }];
     assert.deepStrictEqual(Array.from(getActionableBushos(), b => b.id), [5], '異動・名簿変更後も古い配列を流用しない');
     assert.deepStrictEqual(lookedUp, [8, 8, 8]);
+    const roster = current.slice();
+    const candidates = filterActionableBushos(roster);
+    assert.notStrictEqual(candidates, roster);
+    candidates.pop();
+    assert.deepStrictEqual(roster.map(b => b.id), [5]);
     current = [
         {id: 6, clan: '2', status: 'active'},
         {id: 7, clan: 2, status: 'dead'},
@@ -37932,7 +38087,7 @@ test('r901 AI戦争のリザルトは平時BGMを止めず結果SEだけを鳴�
     audio.currentBgmName = '08_Legend of bear slaying.ogg';
     audio.bgmPlayer = null; // 再生失敗・停止済みでも、結果音まで落とさない
     war.prepareWarResultAudio(true);
-    assert.deepStrictEqual(calls, ['se:victory.ogg'], '戦闘曲が既に停止していても結果SEを鳴らす');
+    assert.deepStrictEqual(calls, ['stop', 'se:victory.ogg'], '無音中の再生要求も解除し、結果SEを鳴らす');
 
     calls.length = 0;
     audio.currentBgmName = '07_Underworld dance.ogg';
@@ -51949,6 +52104,59 @@ test('交易収入は威信更新と月初入金で取得済み自領を再利�
     }
 });
 
+test('交易収入は双方向隣接索引と現行所有地から旧総当たりと同じ収入・端数・外交照会を返す', () => {
+    const ctx = createContext({addEventListener(){}});
+    for (const file of ['config','constants','map_graph','economy_rules']) loadScript(ctx, `js/${file}.js`);
+    const Graph = ctx.MapGraphService;
+    const economy = ctx.EconomyRules;
+    const castles = [
+        {id:1,ownerClan:1,population:1000,adjacentCastleIds:[3]},
+        {id:2,ownerClan:1,population:9000,adjacentCastleIds:[]},
+        {id:3,ownerClan:2,population:12345,adjacentCastleIds:[]},
+        {id:4,ownerClan:2,population:23456,adjacentCastleIds:[2]},
+        {id:5,ownerClan:2,population:34567,adjacentCastleIds:[]},
+        {id:6,ownerClan:3,population:45678,adjacentCastleIds:[1]}
+    ];
+    const clans = [1,2,3].map(id=>({id}));
+    let relationReads = [], sentiment = 83, status = '友好';
+    const game = {castles,clans,getClan:id=>clans.find(c=>c.id===id),
+        getClanCastles:id=>castles.filter(c=>c.ownerClan===id),
+        getRelation:(a,b)=>{relationReads.push([a,b]);return {status,sentiment};}};
+    game.mapGraph = new Graph(game);
+    const direct = Graph.isAdjacent, indexed = game.mapGraph.getAdjacentIds.bind(game.mapGraph);
+    let directReads=0, indexReads=0;
+    Graph.isAdjacent = (...args)=>{directReads++;return direct(...args);};
+    game.mapGraph.getAdjacentIds = castle=>{indexReads++;return indexed(castle);};
+    for (const changed of [false,true]) {
+        if (changed) castles[0].ownerClan=3;
+        for (const nextStatus of ['友好','同盟','支配','従属','和睦','普通','敵対']) {
+            status=nextStatus;
+            for (const nextSentiment of [0,83,100]) {
+                sentiment=nextSentiment;
+                for (const [a,b] of [[1,2],[2,1],[1,3],[3,1]]) {
+                    const own=game.getClanCastles(a), targets=game.getClanCastles(b);
+                    const friendly=ctx.DiplomacyRules.isFriendly(status);
+                    const expected=friendly ? targets.reduce((sum,tc)=>sum+Math.floor(
+                        own.some(mc=>direct(mc,tc)) ? Math.sqrt(tc.population)*(sentiment/200)
+                            : Math.sqrt(tc.population)*(sentiment/200)/3),0) : 0;
+                    relationReads=[];directReads=0;indexReads=0;
+                    assert.strictEqual(economy.calcTradeIncomeWithTarget(a,b,game),expected);
+                    assert.deepStrictEqual(relationReads,[[a,b]]);
+                    if (friendly && own.length>1) {
+                        assert.strictEqual(directReads,0,'複数城では総当たりをしない');
+                        assert.strictEqual(indexReads,targets.length,'相手城の隣接索引を一度だけ参照');
+                    } else if (!friendly) {
+                        assert.strictEqual(directReads+indexReads,0,'交易資格なしの地図探索は不要');
+                    }
+                    const graph=game.mapGraph; game.mapGraph=null;
+                    assert.strictEqual(economy.calcTradeIncomeWithTarget(a,b,game),expected);
+                    game.mapGraph=graph;
+                }
+            }
+        }
+    }
+});
+
 test('AI内政開始の売買相場は基準相場と商人割引を一度だけ取得する', async () => {
     const ctx = createContext();
     for (const file of ['config','constants','economy_rules','ai']) loadScript(ctx, `js/${file}.js`);
@@ -52061,7 +52269,7 @@ test('AI守備能力・浪人登用・諸勢力親善候補の一走査化は資
     };
     const defense = new Function('window', 'target', 'let prob=30;\n'
         + section('// 守備側武将の能力による攻撃確率低下', '// 友好度による補正 (50基準') + 'return prob;');
-    const candidates = new Function('window', 'PersonnelRules', 'castle', 'castellan', 'availableGold', 'const actions=[];\n'
+    const candidates = new Function('window', 'PersonnelRules', 'castle', 'castellan', 'availableGold', 'const actions=[];const castleBushos=this.game.getCastleBushos(castle.id);\n'
         + section('// ★11. 登用（浪人がいる場合', '// ★12. 褒美（承認欲求') + 'return actions;');
     const bushos = [
         {id:1,clan:1,status:'active',leadership:100,intelligence:70},
@@ -52118,7 +52326,7 @@ test('AI出陣数上限・徴兵確定人口・褒美月IDの走査削減は資�
     const draft = new Function('reachableMyCastles', 'for(let i=0;i<1;i++){'+
         section('// 実行時点の対象人口から候補と総人口を一度の走査で確定する。','let draftCost = action.cost;')+
         'return {ids:draftableCastles.map(c=>c.id),actualTotalPop};} return null;');
-    const reward = new Function('window','PersonnelRules','Math','castle','daimyo','availableGold','const actions=[];'+
+    const reward = new Function('window','PersonnelRules','Math','castle','daimyo','availableGold','const actions=[];const castleBushos=this.game.getCastleBushos(castle.id);'+
         section('// ★12. 褒美（承認欲求','// ★13. 計略（スコア')+'return actions;');
     let activeChecks=0, turnReads=0, randomReads=0;
     const roster = Array.from({length:10},(_,i)=>({id:i+1,clan:1,status:'active',loyalty:80,affinity:50,recognitionNeed:0}));
@@ -52707,7 +52915,7 @@ test('AI褒美は行動優先度と実行対象を区別し、候補順・乱数
     const selectStart=source.indexOf('const targetBusho = action.targetBusho;',end),selectEnd=source.indexOf('if (availableGold >= window.MainParams.CommandCost.Reward)',selectStart);
     assert.ok(start>=0 && end>start && selectStart>=0 && selectEnd>selectStart);
     const evaluate=new Function('window','PersonnelRules','Math','castle','daimyo','availableGold',
-        'const actions=[];'+source.slice(start,end)+'if(!actions.length)return null; const action=actions[0];'+source.slice(selectStart,selectEnd)+'return {id:targetBusho.id,score:action.score};');
+        'const actions=[];const castleBushos=this.game.getCastleBushos(castle.id);'+source.slice(start,end)+'if(!actions.length)return null; const action=actions[0];'+source.slice(selectStart,selectEnd)+'return {id:targetBusho.id,score:action.score};');
     const castle={id:1,ownerClan:1,castellanId:2};
     const make=(id,loyalty,recognitionNeed,extra={})=>({id,loyalty,recognitionNeed,clan:1,status:'active',affinity:50,...extra});
     const a=make(1,50,40),b=make(2,100,40),c=make(3,50,60),d=make(4,50,60),e=make(5,40,0,{isDaimyo:true}),f=make(6,30,-1),g=make(7,20,0,{lastRewardedTurnId:10,rewardedCountThisMonth:2}),h=make(8,80,0);
@@ -55678,6 +55886,83 @@ test('ロード幕の公開直前に操作権を再照合し、旧タブの画�
     ui.showLoadingScreen(); done=ui.hideLoadingScreen();
     for(let i=0;i<8;i++) await tick();
     assert.strictEqual(await done,true); assert.ok(cover.classList.contains('hidden'));
+});
+
+// 音量0は音声管理だけで処理し、無音時の要求と明示停止を区別する。
+test('音量0のBGM/SEは素材準備と再生を省略し、片方の音だけ独立して復帰する', async () => {
+    const sounds = [];
+    const timers = new Set();
+    class MockHowl {
+        constructor(opts) { this.opts=opts; this.plays=0; this.unloads=0; this.stops=0; this.events={}; sounds.push(this); }
+        state() { return this.unloads ? 'unloaded' : 'loaded'; }
+        play() { this.plays++; return 1; }
+        stop() { this.stops++; }
+        unload() { this.unloads++; }
+        volume() {}
+        once(n,cb) { this.events[n]=cb; }
+        off(n) { delete this.events[n]; }
+    }
+    let fetches=0, suspensions=0;
+    const ctx=createContext({Howl:MockHowl,Howler:{codecs:()=>true,_autoSuspend:()=>{suspensions++;}},UserSettings:{bgmVolume:0,seVolume:0,setBgmVolume(){},setSeVolume(){}},
+        fetch:async()=>{fetches++;return {ok:true,arrayBuffer:async()=>new ArrayBuffer(0)};},
+        setTimeout:fn=>{timers.add(fn);return fn;},clearTimeout:fn=>timers.delete(fn)});
+    loadScript(ctx,'js/audio.js');
+    const a=ctx.AudioManager, progress=[];
+    a.playBGM('SC_ex_Town1_Castle.ogg'); a.playSE('choice.ogg');
+    assert.strictEqual(await a.prepareGameAudio(p=>progress.push(p)),true);
+    assert.strictEqual(progress.at(-1),1); assert.strictEqual(sounds.length,0); assert.strictEqual(fetches,0);
+    a.playBGM('SC_ex_Town2_Fortress.ogg'); a.memorizeCurrentBgm(); a.playBGM('SC_ex_Scene1_Duel.ogg');
+    a.setBgmVolume(0.5); const bgm=a.bgmPlayer; assert.strictEqual(bgm.plays,1); assert.ok(bgm.opts.src[0].includes('Duel'));
+    a.playSE('choice.ogg'); assert.strictEqual(sounds.length,1);
+    a.setSeVolume(0.5); a.playSE('choice.ogg'); const se=sounds.at(-1); assert.strictEqual(se.plays,1); assert.strictEqual(timers.size,1);
+    a.setSeVolume(0); assert.strictEqual(se.unloads,1); assert.strictEqual(timers.size,0); assert.strictEqual(a.bgmPlayer,bgm); assert.strictEqual(suspensions,0);
+    se.opts.onloaderror(); assert.strictEqual(sounds.length,2,'旧SEの失敗通知は再取得しない');
+    a.setBgmVolume(0); assert.strictEqual(bgm.stops,1); assert.strictEqual(bgm.unloads,1); assert.strictEqual(a.bgmPlayer,null); assert.strictEqual(suspensions,1);
+    a.restoreMemorizedBgm(); a.setBgmVolume(0.7); assert.ok(a.bgmPlayer.opts.src[0].includes('Fortress'));
+    a.setBgmVolume(0); a.stopBGM(); a.setBgmVolume(0.7); assert.strictEqual(a.bgmPlayer,null,'明示停止後は音量を戻しても再開しない');
+    a.setSeVolume(0.6); await a.prepareCommonSe(); assert.strictEqual(a._preparedSe.size,Object.keys(a.seList).length);
+    const cached=Array.from(a._preparedSe.values()); a.setSeVolume(0); assert.strictEqual(a._preparedSe.size,0); assert.ok(cached.every(x=>x.unloads===1));
+});
+
+test('音量0への変更で準備中の音声を解放し、旧読込通知は再保持しない', async () => {
+    const sounds=[];
+    class MockHowl {
+        constructor(opts){this.opts=opts;this.events={};this.unloads=0;sounds.push(this);}
+        state(){return 'loading';} once(n,cb){this.events[n]=cb;} off(n){delete this.events[n];}
+        unload(){this.unloads++;} stop(){} play(){return 1;}
+    }
+    const ctx=createContext({Howl:MockHowl,Howler:{codecs:()=>true}}); loadScript(ctx,'js/audio.js');
+    const a=ctx.AudioManager;
+    const sePromise=a._prepareSingleSe('choice.ogg'); const se=sounds.at(-1);
+    a.setSeVolume(0); assert.strictEqual(await sePromise,false); a.setSeVolume(1); se.opts.onload();
+    assert.strictEqual(a._preparedSe.size,0); assert.strictEqual(se.unloads,1);
+    const bgmPromise=a._prepareMainBgm(); const bgm=sounds.at(-1); const late=bgm.events.load;
+    a.setBgmVolume(0); assert.strictEqual(await bgmPromise,false); a.setBgmVolume(1); late();
+    assert.strictEqual(a._preparedGameBgm,null); assert.strictEqual(bgm.unloads,1);
+});
+
+test('BGM音量0への変更は進行中の圧縮BGM先行取得を中止し、次の曲を取得しない', async () => {
+    let startFetch;
+    const entered = new Promise(resolve=>{startFetch=resolve;});
+    let requests=0;
+    class MockHowl {
+        constructor(opts) { this.opts=opts; }
+        state() { return 'loaded'; } once(){} off(){} stop(){} unload(){}
+    }
+    const ctx=createContext({Howl:MockHowl,Howler:{codecs:()=>true},AbortController,
+        fetch:(_url,opts)=>new Promise((_resolve,reject)=>{
+            requests++; startFetch(opts.signal);
+            opts.signal.addEventListener('abort',()=>reject(new Error('aborted')), {once:true});
+        })});
+    loadScript(ctx,'js/audio.js');
+    const a=ctx.AudioManager, progress=[]; a.setSeVolume(0);
+    const pending=a.prepareGameAudio(p=>progress.push(p));
+    const signal=await entered;
+    a.setBgmVolume(0);
+    assert.strictEqual(signal.aborted,true); assert.strictEqual(await pending,true);
+    assert.strictEqual(progress.at(-1),1); assert.strictEqual(requests,1);
+    assert.strictEqual(a._gameBgmWarmComplete,false); assert.strictEqual(a._preparedGameBgm,null);
+    assert.strictEqual(a._bgmWarmAbort,null);
 });
 
 Promise.all(pendingTests).then(() => {

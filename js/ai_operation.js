@@ -1011,6 +1011,8 @@ class AIOperationManager {
         for (const myCastle of myClanCastles) {
             scannedOperationBases++;
             if (!isPC && scannedOperationBases % 4 === 0) {
+                // 同期区間で共有した実兵数は制御譲渡をまたいで持ち越さない。
+                operationDecisionContext.clanSoldierTotalCache?.clear();
                 await new Promise(resolve => setTimeout(resolve, 0));
                 if (!isCurrentPlanning()) return;
             }

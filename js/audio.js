@@ -4,11 +4,16 @@
 class AudioManager {
     constructor() {
         this.bgmPlayer = null;
-        this.currentBgmName = null; // 今鳴っている曲の名前を入れておく箱
+        this.currentBgmName = null; // 場面が最後に要求した曲名（明示停止後も参照用に維持）
         this.memoBgmName = null;    // 元の曲を覚えておくためのメモ帳
         // 短いSEは一度だけロード／decodeし、再生ごとにHowlを作り直さない。
         // 長いBGMは全曲のPCMを常駐させず、ゲーム本編の曲だけdecode保持する。
         this._preparedSe = new Map();
+        // 音量0で処理中の音声も解放する。個別の終了処理を同じ窓口で取消可能にする。
+        this._pendingSeCleanup = new Set();
+        this._cancelPreparedMain = null;
+        this._bgmWarmAbort = null;
+        this._requestedBgm = null; // 無音中も場面の再生要求を維持。明示停止とは区別する。
         this._preparedGameBgm = null;
         this._preparedGameAudioPromise = null;
         this._gameBgmWarmComplete = false;
@@ -378,7 +383,6 @@ class AudioManager {
         compatiblePlayer = new window.Howl(options);
         this.bgmPlayer = compatiblePlayer;
         this._bgmUsesBakedBaseVolume = true;
-        if (!(this.userBgmVolume > 0) && typeof compatiblePlayer.mute === 'function') compatiblePlayer.mute(true);
         compatiblePlayer.play();
         return compatiblePlayer;
     }
@@ -401,14 +405,18 @@ class AudioManager {
     // 短尺SEはページ寿命。初回と開始時の失敗復旧に同じ窓口を使う。
     // タッチ端末ではユーザー操作前のAudioContext/HTML5音声準備を増やさない。
     async prepareCommonSe(onProgress = () => {}, isCurrent = () => true, beforeGesture = false) {
+        if (!isCurrent()) return false;
+        if (!(this.userSeVolume > 0)) { onProgress(1); return true; }
         if (beforeGesture && this._isTouchAudioDevice()) return false;
         try { await this._howlerReadyPromise; }
         catch (error) { console.warn('効果音の事前読込を実行できません:', error); return false; }
         if (!isCurrent()) return false;
+        if (!(this.userSeVolume > 0)) { onProgress(1); return true; }
         const names = Object.keys(this.seList).filter(name => !this._preparedSe.has(name));
         const batchSize = this._isMobileLowMemoryAudioMode() ? 2 : 4;
         for (let i = 0; i < names.length; i += batchSize) {
             if (!isCurrent()) return false;
+            if (!(this.userSeVolume > 0)) { onProgress(1); return true; }
             await Promise.all(names.slice(i, i + batchSize).map(name => this._prepareSingleSe(name)));
             if (!isCurrent()) return false;
             onProgress(Math.min(1, (i + batchSize) / names.length));
@@ -424,7 +432,7 @@ class AudioManager {
         await this._prepareMainBgm(isCurrent);
         if (!isCurrent()) return false;
         onProgress(0.72);
-        if (this._shouldUseCompatibleBgmStreaming() || typeof fetch !== 'function') {
+        if (!(this.userBgmVolume > 0) || this._shouldUseCompatibleBgmStreaming() || typeof fetch !== 'function') {
             onProgress(1);
             return true;
         }
@@ -433,23 +441,34 @@ class AudioManager {
         // 保持するArrayBufferは作らず、曲ごとに読み終えて手放す。
         if (this._gameBgmWarmComplete) { onProgress(1); return true; }
         const namesToFetch = Object.keys(this.bgmList).filter(name => name !== 'SC_ex_Town2_Fortress.ogg');
-        for (let i = 0; i < namesToFetch.length; i++) {
-            if (!isCurrent()) return false;
-            try {
-                const response = await fetch(`data/music/bgm/${namesToFetch[i]}`, { cache: 'force-cache' });
-                if (!response.ok) throw new Error(String(response.status));
-                await response.arrayBuffer();
-            } catch (error) {
-                console.warn('BGMの先行取得に失敗しました（再生時に再試行します）:', namesToFetch[i], error);
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        this._bgmWarmAbort = controller;
+        try {
+            for (let i = 0; i < namesToFetch.length; i++) {
+                if (!isCurrent()) return false;
+                if (!(this.userBgmVolume > 0) || controller?.signal.aborted) { onProgress(1); return true; }
+                try {
+                    const options = { cache: 'force-cache' };
+                    if (controller) options.signal = controller.signal;
+                    const response = await fetch(`data/music/bgm/${namesToFetch[i]}`, options);
+                    if (!response.ok) throw new Error(String(response.status));
+                    await response.arrayBuffer();
+                } catch (error) {
+                    if (!controller?.signal.aborted) console.warn('BGMの先行取得に失敗しました（再生時に再試行します）:', namesToFetch[i], error);
+                }
+                if (!isCurrent()) return false;
+                if (!(this.userBgmVolume > 0) || controller?.signal.aborted) { onProgress(1); return true; }
+                onProgress(0.72 + 0.28 * (i + 1) / namesToFetch.length);
             }
-            if (!isCurrent()) return false;
-            onProgress(0.72 + 0.28 * (i + 1) / namesToFetch.length);
+            if (isCurrent()) this._gameBgmWarmComplete = true;
+            return true;
+        } finally {
+            if (this._bgmWarmAbort === controller) this._bgmWarmAbort = null;
         }
-        if (isCurrent()) this._gameBgmWarmComplete = true;
-        return true;
     }
 
     _prepareSingleSe(fileName) {
+        if (!(this.userSeVolume > 0)) return Promise.resolve(false);
         if (this._preparedSe.has(fileName)) return Promise.resolve(true);
         return new Promise(resolve => {
             const original = `data/music/se/${fileName}`;
@@ -463,10 +482,14 @@ class AudioManager {
             const finish = (success) => {
                 if (settled) return;
                 settled = true;
-                if (success) this._preparedSe.set(fileName, sound);
+                this._pendingSeCleanup.delete(cancel);
+                const usable = success && this.userSeVolume > 0;
+                if (usable) this._preparedSe.set(fileName, sound);
                 else { try { sound && sound.unload(); } catch (_) {} }
-                resolve(success);
+                resolve(usable);
             };
+            const cancel = () => finish(false);
+            this._pendingSeCleanup.add(cancel);
             try {
                 sound = new window.Howl({
                     src: sources, preload: true, volume: 0,
@@ -498,7 +521,7 @@ class AudioManager {
 
     async _prepareMainBgm(isCurrent = () => true) {
         if (!isCurrent()) return false;
-        if (this._shouldUseCompatibleBgmStreaming()) return true;
+        if (!(this.userBgmVolume > 0) || this._shouldUseCompatibleBgmStreaming()) return true;
         if (this._preparedGameBgm && this._preparedGameBgm.state() === 'loaded') return true;
         return new Promise(resolve => {
             let sound;
@@ -513,11 +536,14 @@ class AudioManager {
                     sound.off('loaderror', onLoadError);
                 }
                 // タイトル復帰後に旧ロードの完了が届いてもPCMを再保持しない。
-                const usable = ok && isCurrent();
+                if (this._cancelPreparedMain === cancel) this._cancelPreparedMain = null;
+                const usable = ok && isCurrent() && this.userBgmVolume > 0;
                 if (usable) this._preparedGameBgm = sound;
                 else { try { sound && sound.unload(); } catch (_) {} }
                 resolve(usable);
             };
+            const cancel = () => finish(false);
+            this._cancelPreparedMain = cancel;
             try {
                 sound = this._createPreparedMainBgm();
                 sound.once('load', onLoad);
@@ -529,14 +555,17 @@ class AudioManager {
 
     // BGMを鳴らす魔法
     playBGM(fileName, fallbackStart = 0, fallbackEnd = 0) {
-        if (this._retryWhenHowlerReady(() => this.playBGM(fileName, fallbackStart, fallbackEnd))) return;
-        // HTML5 Audioを使う互換BGMでも、再生直前にambient方針を再確認する。
-        this._applySystemSilentModePolicy();
-
-        // 前の曲名を保持したまま停止させ、休止する本編BGMを見分ける。
-        // 先に currentBgmName を上書きすると、旧曲のリソース種別が失われる。
+        // 前の曲名を保持したまま停止し、場面の要求を更新する。無音時は取得・再生しない。
         this.stopBGM();
         this.currentBgmName = fileName;
+        const request = { fallbackStart, fallbackEnd };
+        this._requestedBgm = request;
+        if (!(this.userBgmVolume > 0)) return;
+        if (this._retryWhenHowlerReady(() => {
+            if (this._requestedBgm === request && this.userBgmVolume > 0) this.playBGM(fileName, fallbackStart, fallbackEnd);
+        })) return;
+        // HTML5 Audioを使う互換BGMでも、再生直前にambient方針を再確認する。
+        this._applySystemSilentModePolicy();
 
         const bgmData = this.bgmList[fileName];
         const loopStart = bgmData && bgmData.start !== undefined ? bgmData.start : fallbackStart;
@@ -593,6 +622,11 @@ class AudioManager {
     }
 
     stopBGM() {
+        this._requestedBgm = null;
+        this._stopBgmPlayer();
+    }
+
+    _stopBgmPlayer() {
         const previous = this.bgmPlayer;
         if (previous) {
             // 停止した曲の所有権を先に外して、古いfade等が新しい曲へ干渉しないようにする。
@@ -601,7 +635,7 @@ class AudioManager {
             const wasPreparedMain = this.currentBgmName === 'SC_ex_Town2_Fortress.ogg'
                 && !this._bgmUsesBakedBaseVolume
                 && typeof previous.state === 'function' && previous.state() === 'loaded';
-            if (wasPreparedMain) {
+            if (wasPreparedMain && this.userBgmVolume > 0) {
                 // ゲーム開始前にdecode済みの本編曲は、合戦・イベント中だけ休止する。
                 // ここでunloadすると平時復帰のたびに再decodeされてしまう。
                 if (this._preparedGameBgm && this._preparedGameBgm !== previous) {
@@ -615,7 +649,7 @@ class AudioManager {
         this._bgmUsesBakedBaseVolume = false;
     }
 
-    // タイトルでは長尺PCMを常駐させない。タイトルへ戻る正規UI窓口だけが呼ぶ。
+    // タイトル復帰とBGM音量0では長尺PCMを常駐させない。
     releaseGameAudioCache() {
         if (!this._preparedGameBgm) return;
         const cached = this._preparedGameBgm;
@@ -626,6 +660,7 @@ class AudioManager {
 
     // BGMをゆっくり消す魔法（指定した秒数かけてフェードアウトします）
     fadeOutBgm(durationInSeconds = 1) {
+        this._requestedBgm = null;
         if (this.bgmPlayer) {
             const fadingPlayer = this.bgmPlayer;
             const currentVol = fadingPlayer.volume();
@@ -641,9 +676,22 @@ class AudioManager {
     
     // BGMの音量を変える（設定画面から呼ばれる魔法です）
     setBgmVolume(ratio) {
+        const wasSilent = !(this.userBgmVolume > 0);
         this.userBgmVolume = ratio;
         if (window.UserSettings) window.UserSettings.setBgmVolume(ratio);
-        
+        if (!(this.userBgmVolume > 0)) {
+            this._stopBgmPlayer();
+            if (this._cancelPreparedMain) this._cancelPreparedMain();
+            if (this._bgmWarmAbort) this._bgmWarmAbort.abort();
+            this.releaseGameAudioCache();
+            this._suspendIfSilent();
+            return;
+        }
+        if (wasSilent && this._requestedBgm) {
+            const {fallbackStart, fallbackEnd} = this._requestedBgm;
+            this.playBGM(this.currentBgmName, fallbackStart, fallbackEnd);
+            return;
+        }
         // 今鳴っているBGMがあれば、リアルタイムに音量を変えます
         if (this.bgmPlayer) {
             // Howler内部の _src は読込後に配列から文字列へ変わり得るため参照しない。
@@ -662,12 +710,36 @@ class AudioManager {
     setSeVolume(ratio) {
         this.userSeVolume = ratio;
         if (window.UserSettings) window.UserSettings.setSeVolume(ratio);
+        if (!(this.userSeVolume > 0)) {
+            for (const cancel of this._pendingSeCleanup) cancel();
+            for (const [name, sound] of this._preparedSe) {
+                this._preparedSe.delete(name);
+                try { sound.unload(); } catch (_) {}
+            }
+            this._suspendIfSilent();
+        }
+    }
+
+    _suspendIfSilent() {
+        if (this.userBgmVolume > 0 || this.userSeVolume > 0) return;
+        // AudioContextの再開競合を増やさず、Howler既存のアイドル休止に委ねる。
+        const howler = window.Howler;
+        if (howler && typeof howler._autoSuspend === 'function') howler._autoSuspend();
     }
     
     // SEを鳴らす魔法
     playSE(fileName) {
+        if (!(this.userSeVolume > 0)) return;
         if (this._isMobileLowMemoryAudioMode() && this._lowMemoryMutedUiSeNames.has(fileName)) return;
-        if (this._retryWhenHowlerReady(() => this.playSE(fileName))) return;
+        if (!window.Howl) {
+            const cancel = () => this._pendingSeCleanup.delete(cancel);
+            this._pendingSeCleanup.add(cancel);
+            this._retryWhenHowlerReady(() => {
+                if (this._pendingSeCleanup.delete(cancel)) this.playSE(fileName);
+            });
+            this._howlerReadyPromise.catch(cancel);
+            return;
+        }
         this._applySystemSilentModePolicy();
 
         const seData = this.seList[fileName];
@@ -696,12 +768,14 @@ class AudioManager {
             : [originalSource];
 
         const playAttempt = (sources, allowCompatibleRetry) => {
+            if (!(this.userSeVolume > 0)) return;
             let se = null;
             let safetyTimer = null;
             let cleaned = false;
             const cleanup = () => {
                 if (cleaned) return;
                 cleaned = true;
+                this._pendingSeCleanup.delete(cleanup);
                 if (safetyTimer) {
                     clearTimeout(safetyTimer);
                     safetyTimer = null;
@@ -711,11 +785,13 @@ class AudioManager {
                 se = null;
             };
             const onLoadError = () => {
+                if (cleaned) return;
                 cleanup();
                 // codec判定が誤陽性でも、OGG読み込み失敗時だけ互換MP3を1回試す。
                 if (allowCompatibleRetry && compatibleSource) playAttempt([compatibleSource], false);
             };
 
+            this._pendingSeCleanup.add(cleanup);
             se = new window.Howl({
                 src: sources,
                 volume: finalVolume,
